@@ -98,6 +98,7 @@
 #include <wx/timer.h>
 #include <wx/tokenzr.h>
 #include <wx/aui/aui.h>
+#include <wx/display.h>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Format/STL.hpp"
@@ -149,6 +150,7 @@
 #include "libslic3r/NozzleStripModel.hpp"
 #include "libslic3r/PrinterSectionLayout.hpp"
 #include "libslic3r/SidebarLayout.hpp"
+#include "libslic3r/SidebarSections.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
 
@@ -168,6 +170,7 @@
 #include "ExtruderSettingsDialog.hpp"
 #include "Widgets/FilamentSwatches.hpp"
 #include "Widgets/NozzleStrip.hpp"
+#include "Widgets/SidebarColumn.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
 #include "libslic3r/MaxFlowTest.hpp"
 #include "CalibPresetSave.hpp"
@@ -1556,7 +1559,14 @@ struct Sidebar::priv
 {
     Plater *plater;
 
-    wxPanel *scrolled;
+    SidebarColumn *scrolled;
+    // The Printer, Filaments and Process sections, by SidebarSections::Section.
+    std::array<wxPanel *, SidebarSections::COUNT> sections{};
+    // The columns the sections are in: 0 is `scrolled`, the others are windows beside the sidebar, hidden while they are empty.
+    std::array<SidebarColumn *, SidebarSections::COUNT> columns{};
+    SidebarSections::Arrangement                        arrangement;
+    std::array<wxWeakRef<wxWindow>, SidebarSections::COUNT> column_refs;    // columns 1 and 2: not children of the sidebar
+    std::array<wxWeakRef<wxWindow>, SidebarSections::COUNT> frozen_columns; // see Sidebar::DoFreeze()
     PlaterPresetComboBox *combo_print = nullptr; // Ultra: never created in this fork (the Process tab owns the process combo); keep it null, not garbage
     std::vector<PlaterPresetComboBox*> combos_filament;
     int editing_filament = -1;
@@ -1753,6 +1763,7 @@ void Sidebar::priv::jump_to_object(ObjectDataViewModelNode* item)
 void Sidebar::priv::can_search()
 {
     if (m_search_bar->IsShown()) {
+        plater->raise_sidebar_section(SidebarSections::Section::Process);
         m_search_item->SetFocus();
     }
 }
@@ -2721,41 +2732,57 @@ Sidebar::Sidebar(Plater *parent)
     // Object filament overrides: physical filaments only (design 4.4); 0 is "Default" (every filament).
     Choice::register_dynamic_list("obj_override_filament", &dynamic_filament_list);
 
-    p->scrolled = new wxPanel(this);
-    p->scrolled->SetBackgroundColour(*wxWHITE);
-
+    p->scrolled = new SidebarColumn(this, "sidebar_column_1");
 
     SetFont(wxGetApp().normal_font());
 #ifndef __APPLE__
 #ifdef _WIN32
     wxGetApp().UpdateDarkUI(this);
-    wxGetApp().UpdateDarkUI(p->scrolled);
 #else
     SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
 #endif
 #endif
 
     int em = wxGetApp().em_unit();
-    //BBS refine layout and styles
-    // Sizer in the scrolled area
-    auto* scrolled_sizer = m_scrolled_sizer = new wxBoxSizer(wxVERTICAL);
-    p->scrolled->SetSizer(scrolled_sizer);
-
     wxColour title_bg = wxColour(248, 248, 248);
     wxColour inactive_text = wxColour(86, 86, 86);
     wxColour active_text = wxColour(0, 0, 0);
     wxColour static_line_col = wxColour(166, 169, 170);
 
-#ifdef __WINDOWS__
-    p->scrolled->SetDoubleBuffered(true);
-#endif //__WINDOWS__
+    p->columns[0] = p->scrolled;
+    for (size_t i = 1; i < SidebarSections::COUNT; ++i) {
+        p->columns[i] = new SidebarColumn(parent, "sidebar_column_" + std::to_string(i + 1));
+        p->columns[i]->SetFont(wxGetApp().normal_font());
+        p->columns[i]->SetMinSize(wxSize(42 * wxGetApp().room_em_unit(), -1));
+        p->columns[i]->Hide();
+        p->column_refs[i] = p->columns[i];
+    }
+
+    // One panel per section, one above the other: a section moves as a whole (tests/design_separate_sidebar_sections.md).
+    for (const SidebarSections::Section section : SidebarSections::ALL) {
+        auto *panel = new wxPanel(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE,
+                                  "sidebar_section_" + std::string(SidebarSections::name(section)));
+        panel->SetBackgroundColour(*wxWHITE);
+#ifdef _WIN32
+        wxGetApp().UpdateDarkUI(panel);
+#endif
+        panel->SetSizer(new wxBoxSizer(wxVERTICAL));
+        p->sections[size_t(section)] = panel;
+    }
+    fill_columns();
+    wxPanel *printer_section   = section_panel(SidebarSections::Section::Printer);
+    wxPanel *filaments_section = section_panel(SidebarSections::Section::Filaments);
+    wxPanel *process_section   = section_panel(SidebarSections::Section::Process);
+    wxSizer *printer_sizer     = printer_section->GetSizer();
+    wxSizer *filaments_sizer   = filaments_section->GetSizer();
+    wxSizer *process_sizer     = process_section->GetSizer();
 
     profile.mark("dynamic lists/scrolled panel");
     // add printer
     {
         /***************** 1. create printer title bar    **************/
         // 1.1 create title bar resources
-        p->m_panel_printer_title = new StaticBox(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
+        p->m_panel_printer_title = new StaticBox(printer_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
         p->m_panel_printer_title->SetBackgroundColor(title_bg);
         p->m_panel_printer_title->SetBackgroundColor2(0xF1F1F1);
         // A 1 px outline marks the whole bar as clickable (it folds the section).
@@ -2978,11 +3005,14 @@ Sidebar::Sidebar(Plater *parent)
         h_sizer_title->Add(p->m_printer_setting, 0, wxALIGN_CENTER);
         h_sizer_title->AddSpacer(FromDIP(SidebarProps::TitlebarMargin()));
 
+        p->m_panel_printer_title->Bind(wxEVT_CONTEXT_MENU, [this](wxContextMenuEvent &e) {
+            popup_section_menu(SidebarSections::Section::Printer, p->m_panel_printer_title, e.GetPosition());
+        });
         p->m_panel_printer_title->SetSizer(h_sizer_title);
         p->m_panel_printer_title->Layout();
 
         // add printer title
-        scrolled_sizer->Add(p->m_panel_printer_title, 0, wxEXPAND | wxALL, 0);
+        printer_sizer->Add(p->m_panel_printer_title, 0, wxEXPAND | wxALL, 0);
         // Fold on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP. Selection dialogs
         // close on mouse-down, so a leftover LEFT_UP would land on this title
         // and collapse the section.
@@ -2995,13 +3025,13 @@ Sidebar::Sidebar(Plater *parent)
         p->m_printer_chevron->Bind(wxEVT_BUTTON, toggle_printer_section); // Space on the focused chevron
 
         // add spliter 2
-        auto spliter_2 = new ::StaticLine(p->scrolled);
+        auto spliter_2 = new ::StaticLine(printer_section);
         spliter_2->SetLineColour("#CECECE");
-        scrolled_sizer->Add(spliter_2, 0, wxEXPAND);
+        printer_sizer->Add(spliter_2, 0, wxEXPAND);
 
 
         /*************************** 2. add printer content ************************/
-        p->m_panel_printer_content = new wxPanel(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
+        p->m_panel_printer_content = new wxPanel(printer_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
         p->m_panel_printer_content->SetBackgroundColour(wxColour(255, 255, 255));
 
         StateColor panel_bd_col(std::pair<wxColour, int>(wxColour(0x00AE42), StateColor::Pressed),
@@ -3148,7 +3178,7 @@ Sidebar::Sidebar(Plater *parent)
 
         p->m_panel_printer_content->SetSizer(vsizer_printer);
         p->m_panel_printer_content->Layout();
-        scrolled_sizer->Add(p->m_panel_printer_content, 0, wxEXPAND, 0);
+        printer_sizer->Add(p->m_panel_printer_content, 0, wxEXPAND, 0);
 
         // Nozzle section (tests/design_bambu29_mixed_nozzle_compare.md 4.2): a line that folds it, and under it one tile per physical
         // nozzle on printers with two or more nozzles, else the notebook with the Diameter / Flow boxes.
@@ -3185,7 +3215,7 @@ Sidebar::Sidebar(Plater *parent)
 
     {
     // add filament title
-    p->m_panel_filament_title = new StaticBox(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
+    p->m_panel_filament_title = new StaticBox(filaments_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
     p->m_panel_filament_title->SetBackgroundColor(title_bg);
     p->m_panel_filament_title->SetBackgroundColor2(0xF1F1F1);
     // A 1 px outline marks the whole bar as clickable (it folds the section).
@@ -3244,15 +3274,18 @@ Sidebar::Sidebar(Plater *parent)
         update_filament_title();
     });
 
+    p->m_panel_filament_title->Bind(wxEVT_CONTEXT_MENU, [this](wxContextMenuEvent &e) {
+        popup_section_menu(SidebarSections::Section::Filaments, p->m_panel_filament_title, e.GetPosition());
+    });
     p->m_panel_filament_title->SetSizer( bSizer39 );
     p->m_panel_filament_title->Layout();
-    auto spliter_1 = new ::StaticLine(p->scrolled);
+    auto spliter_1 = new ::StaticLine(filaments_section);
     spliter_1->SetLineColour("#A6A9AA");
-    scrolled_sizer->Add(spliter_1, 0, wxEXPAND);
-    scrolled_sizer->Add(p->m_panel_filament_title, 0, wxEXPAND | wxALL, 0);
-    auto spliter_2 = new ::StaticLine(p->scrolled);
+    filaments_sizer->Add(spliter_1, 0, wxEXPAND);
+    filaments_sizer->Add(p->m_panel_filament_title, 0, wxEXPAND | wxALL, 0);
+    auto spliter_2 = new ::StaticLine(filaments_section);
     spliter_2->SetLineColour("#CECECE");
-    scrolled_sizer->Add(spliter_2, 0, wxEXPAND);
+    filaments_sizer->Add(spliter_2, 0, wxEXPAND);
 
     // The short form of a text button of this title: the same command.
     auto add_icon_form = [this](Button *button, const std::string &icon, const wxString &tip) {
@@ -3321,7 +3354,7 @@ Sidebar::Sidebar(Plater *parent)
         // BEFORE opening the dialog, using the same RichMessageDialog style as the
         // filament-sync prompts (caption "Color Mixing Match", "Got it" button, screen-centred).
         if (p->plater->model().objects.empty()) {
-            RichMessageDialog dlg(this,
+            RichMessageDialog dlg(column_window(SidebarSections::Section::Filaments),
                 _L("No model detected. Import a multi-color model to continue."),
                 _L("Color Mixing Match"), wxOK);
             dlg.SetOKLabel(_L("Got it"));
@@ -3332,7 +3365,7 @@ Sidebar::Sidebar(Plater *parent)
         ConfigOptionStrings* co = wxGetApp().preset_bundle->project_config.option<ConfigOptionStrings>("filament_colour");
         const std::vector<std::string> colors = co ? co->values : std::vector<std::string>{};
         if (colors.size() < 2) {
-            RichMessageDialog dlg(this,
+            RichMessageDialog dlg(column_window(SidebarSections::Section::Filaments),
                 _L("Color Mixing Match is unavailable when only one filament is added to Filament Management."),
                 _L("Color Mixing Match"), wxOK);
             dlg.SetOKLabel(_L("Got it"));
@@ -3340,7 +3373,7 @@ Sidebar::Sidebar(Plater *parent)
             dlg.ShowModal();
             return;
         }
-        MixedFilamentBatchDialog dlg(this);
+        MixedFilamentBatchDialog dlg(column_window(SidebarSections::Section::Filaments));
         if (dlg.ShowModal() != wxID_OK) return;
         const BatchMatchResult& result = dlg.GetResult();
         if (!result.success) return;
@@ -3778,7 +3811,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_batch_match_icon = add_icon_form(p->m_btn_batch_match, "color_match", _L("Color Mixing Match") + "\n" + batch_match_tip);
 
     // add filament content
-    p->m_panel_filament_content = new wxPanel( p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
+    p->m_panel_filament_content = new wxPanel( filaments_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
     p->m_panel_filament_content->SetBackgroundColour( wxColour( 255, 255, 255 ) );
 
     //wxBoxSizer* bSizer_filament_content;
@@ -3859,7 +3892,7 @@ Sidebar::Sidebar(Plater *parent)
     ScalableButton* spool_btn = new ScalableButton(p->m_panel_filament_title, wxID_ANY, "spool");
     spool_btn->SetToolTip(_L("Spool Manager"));
     spool_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        SpoolmanDialog dlg(this);
+        SpoolmanDialog dlg(column_window(SidebarSections::Section::Filaments));
         dlg.ShowModal();
     });
     p->m_bpButton_spool = spool_btn;
@@ -4098,7 +4131,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_filament_content->SetSizer(sizer_filaments2);
     apply_filament_section_sizes();
     p->m_panel_filament_content->Layout();
-    scrolled_sizer->Add(p->m_panel_filament_content, 0, wxEXPAND, 0);
+    filaments_sizer->Add(p->m_panel_filament_content, 0, wxEXPAND, 0);
     apply_filament_section_fold();
     update_filament_title();
     }
@@ -4107,7 +4140,7 @@ Sidebar::Sidebar(Plater *parent)
     // --- Mixed Filaments Panel (Collapsible) ---
     {
     // Create title bar (StaticBox for collapsible header)
-    p->m_panel_mixed_filaments_title = new StaticBox(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
+    p->m_panel_mixed_filaments_title = new StaticBox(filaments_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
     p->m_panel_mixed_filaments_title->SetBackgroundColor(title_bg);
     p->m_panel_mixed_filaments_title->SetBackgroundColor2(0xF1F1F1);
 
@@ -4133,7 +4166,7 @@ Sidebar::Sidebar(Plater *parent)
             if (ConfigOptionString *opt = wxGetApp().preset_bundle->project_config.option<ConfigOptionString>("mixed_filament_definitions"))
                 opt->value = mgr.serialize_custom_entries();
             update_mixed_filament_panel(false);
-            m_scrolled_sizer->Layout();
+            relayout_section(SidebarSections::Section::Filaments);
         }
     });
 
@@ -4159,7 +4192,7 @@ Sidebar::Sidebar(Plater *parent)
             if (ConfigOptionString *opt = wxGetApp().preset_bundle->project_config.option<ConfigOptionString>("mixed_filament_definitions"))
                 opt->value = mgr.serialize_custom_entries();
             update_mixed_filament_panel(false);
-            m_scrolled_sizer->Layout();
+            relayout_section(SidebarSections::Section::Filaments);
         }
     });
 
@@ -4176,11 +4209,11 @@ Sidebar::Sidebar(Plater *parent)
             return;
 
         const MixedColorMatchRecipeResult recipe =
-            prompt_best_color_match_recipe(this, colors, Plater::get_next_color_for_filament());
+            prompt_best_color_match_recipe(column_window(SidebarSections::Section::Filaments), colors, Plater::get_next_color_for_filament());
         if (recipe.cancelled)
             return;
         if (!recipe.valid) {
-            show_error(this, _L("Unable to create a color match from the current physical filament colors."));
+            show_error(column_window(SidebarSections::Section::Filaments), _L("Unable to create a color match from the current physical filament colors."));
             return;
         }
 
@@ -4204,7 +4237,7 @@ Sidebar::Sidebar(Plater *parent)
         if (ConfigOptionString *opt = wxGetApp().preset_bundle->project_config.option<ConfigOptionString>("mixed_filament_definitions"))
             opt->value = mgr.serialize_custom_entries();
         update_mixed_filament_panel(false);
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
     });
 
     // Create "Add Color" button
@@ -4222,20 +4255,20 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_mixed_filaments_title->Layout();
 
     // Add splitter line before title
-    auto spliter_mixed_1 = new ::StaticLine(p->scrolled);
+    auto spliter_mixed_1 = new ::StaticLine(filaments_section);
     spliter_mixed_1->SetLineColour("#A6A9AA");
-    scrolled_sizer->Add(spliter_mixed_1, 0, wxEXPAND);
+    filaments_sizer->Add(spliter_mixed_1, 0, wxEXPAND);
 
     // Add title bar to scrolled sizer
-    scrolled_sizer->Add(p->m_panel_mixed_filaments_title, 0, wxEXPAND | wxALL, 0);
+    filaments_sizer->Add(p->m_panel_mixed_filaments_title, 0, wxEXPAND | wxALL, 0);
 
     // Add splitter line after title
-    auto spliter_mixed_2 = new ::StaticLine(p->scrolled);
+    auto spliter_mixed_2 = new ::StaticLine(filaments_section);
     spliter_mixed_2->SetLineColour("#CECECE");
-    scrolled_sizer->Add(spliter_mixed_2, 0, wxEXPAND);
+    filaments_sizer->Add(spliter_mixed_2, 0, wxEXPAND);
 
     // Create content panel (collapsible)
-    p->m_panel_mixed_filaments_content = new wxPanel(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
+    p->m_panel_mixed_filaments_content = new wxPanel(filaments_section, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
     {
         const bool is_dark = wxGetApp().dark_mode();
         p->m_panel_mixed_filaments_content->SetBackgroundColour(is_dark ? wxColour(45, 45, 49) : wxColour(255, 255, 255));
@@ -4248,7 +4281,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_mixed_filaments_content->Layout();
 
     // Add content panel to scrolled sizer
-    scrolled_sizer->Add(p->m_panel_mixed_filaments_content, 0, wxEXPAND, 0);
+    filaments_sizer->Add(p->m_panel_mixed_filaments_content, 0, wxEXPAND, 0);
 
     // Bind collapse/expand on LEFT_DOWN (and LEFT_DCLICK), not LEFT_UP.
     // Mixed-filament dialogs close on mouse-down; a leftover LEFT_UP on this
@@ -4270,7 +4303,7 @@ Sidebar::Sidebar(Plater *parent)
             p->m_panel_mixed_filaments_content->SetMaxSize({-1, -1});
         else
             p->m_panel_mixed_filaments_content->SetMaxSize({-1, 0});
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
     };
     p->m_panel_mixed_filaments_title->Bind(wxEVT_LEFT_DOWN, toggle_mixed_filament_section);
     p->m_panel_mixed_filaments_title->Bind(wxEVT_LEFT_DCLICK, toggle_mixed_filament_section);
@@ -4290,24 +4323,24 @@ Sidebar::Sidebar(Plater *parent)
     // (attach_params_panel), as the panel is the window's, not the project's.
     const bool take_params = params_panel != nullptr && params_panel->GetParent() == frame->m_tabpanel;
     if (params_panel) {
-        auto spliter_1 = new ::StaticLine(p->scrolled);
+        auto spliter_1 = new ::StaticLine(process_section);
         spliter_1->SetLineColour("#A6A9AA");
-        scrolled_sizer->Add(spliter_1, 0, wxEXPAND);
+        process_sizer->Add(spliter_1, 0, wxEXPAND);
         p->params_anchor = spliter_1;
         if (take_params) {
-            params_panel->get_top_panel()->Reparent(p->scrolled);
-            scrolled_sizer->Add(params_panel->get_top_panel(), 0, wxEXPAND);
+            params_panel->get_top_panel()->Reparent(process_section);
+            process_sizer->Add(params_panel->get_top_panel(), 0, wxEXPAND);
         }
-        auto spliter_2 = new ::StaticLine(p->scrolled);
+        auto spliter_2 = new ::StaticLine(process_section);
         spliter_2->SetLineColour("#CECECE");
-        scrolled_sizer->Add(spliter_2, 0, wxEXPAND);
+        process_sizer->Add(spliter_2, 0, wxEXPAND);
     }
 
     //add project content
     p->sizer_params = new wxBoxSizer(wxVERTICAL);
 
     // ORCA: Update search box to modern style
-    p->m_search_bar = new StaticBox(p->scrolled);
+    p->m_search_bar = new StaticBox(process_section);
     p->m_search_bar->SetCornerRadius(0);
     p->m_search_bar->SetBorderColor(wxColour("#CECECE"));
 
@@ -4345,7 +4378,7 @@ Sidebar::Sidebar(Plater *parent)
     search_sizer->Fit(p->m_search_bar);
 
     profile.mark("search bar");
-    p->m_object_list = new ObjectList(p->scrolled);
+    p->m_object_list = new ObjectList(process_section);
     profile.mark("ObjectList");
     p->m_object_list->Bind(wxCUSTOMEVT_EXIT_SEARCH, [this](wxCommandEvent&) {
 #ifdef __WXGTK__
@@ -4357,26 +4390,26 @@ Sidebar::Sidebar(Plater *parent)
 
     p->sizer_params->Add(p->m_search_bar, 0, wxALL | wxEXPAND, 0);
     p->sizer_params->Add(p->m_object_list, 1, wxEXPAND | wxTOP, 0);
-    scrolled_sizer->Add(p->sizer_params, 2, wxEXPAND | wxLEFT, 0);
+    process_sizer->Add(p->sizer_params, 2, wxEXPAND | wxLEFT, 0);
     p->m_object_list->Hide();
     p->m_search_bar->Hide();
     // Frequently Object Settings
-    p->object_settings = new ObjectSettings(p->scrolled);
+    p->object_settings = new ObjectSettings(process_section);
 
-    p->dia = new Search::SearchObjectDialog(p->m_object_list, p->scrolled->GetParent(), p->m_search_item);
+    p->dia = new Search::SearchObjectDialog(p->m_object_list, process_section, p->m_search_item);
 #if !NEW_OBJECT_SETTING
     p->object_settings->Hide();
     p->sizer_params->Add(p->object_settings->get_sizer(), 0, wxEXPAND | wxTOP, 5 * em / 10);
 #else
     if (params_panel && take_params) {
-        params_panel->Reparent(p->scrolled);
-        scrolled_sizer->Add(params_panel, 3, wxEXPAND);
+        params_panel->Reparent(process_section);
+        process_sizer->Add(params_panel, 3, wxEXPAND);
     }
 #endif
     }
 
     profile.mark("ObjectSettings/SearchObjectDialog");
-    p->object_layers = new ObjectLayers(p->scrolled);
+    p->object_layers = new ObjectLayers(process_section);
     p->object_layers->Hide();
     p->sizer_params->Add(p->object_layers->get_sizer(), 0, wxEXPAND | wxTOP, 0);
 
@@ -4387,26 +4420,172 @@ Sidebar::Sidebar(Plater *parent)
     update_filament_list_height();
 }
 
-Sidebar::~Sidebar() {}
+Sidebar::~Sidebar()
+{
+    // The sections go with the sidebar, whichever window they were in. (A column that is gone took its sections along.)
+    for (size_t i = 1; i < SidebarSections::COUNT; ++i)
+        if (wxWindow *column = p->column_refs[i].get(); column != nullptr && !p->arrangement.column(i).empty()) {
+            static_cast<SidebarColumn *>(column)->release();
+            for (const SidebarSections::Section section : p->arrangement.column(i)) {
+                section_panel(section)->Hide();
+                section_panel(section)->Reparent(p->scrolled);
+            }
+        }
+}
+
+wxPanel *Sidebar::section_panel(SidebarSections::Section section) const { return p->sections[size_t(section)]; }
+
+SidebarColumn *Sidebar::column(size_t index) const { return p->columns[index]; }
+
+wxWindow *Sidebar::column_window(size_t index) const
+{
+    return index == 0 ? static_cast<wxWindow *>(const_cast<Sidebar *>(this)) : p->columns[index];
+}
+
+wxWindow *Sidebar::column_window(SidebarSections::Section section) const { return column_window(p->arrangement.column_of(section)); }
+
+const SidebarSections::Arrangement &Sidebar::arrangement() const { return p->arrangement; }
+
+void Sidebar::fill_columns()
+{
+    for (SidebarColumn *column : p->columns)
+        column->release();
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        std::vector<wxWindow *> panels;
+        wxWindow *              growing = nullptr;
+        for (const SidebarSections::Section section : p->arrangement.column(i)) {
+            panels.push_back(section_panel(section));
+            // The Process section takes the height the others leave.
+            if (section == SidebarSections::Section::Process)
+                growing = panels.back();
+        }
+        p->columns[i]->hold(panels, growing);
+    }
+}
+
+void Sidebar::place_sections(const SidebarSections::Arrangement &arrangement)
+{
+    if (arrangement == p->arrangement)
+        return;
+    // The keyboard leaves a section that moves: a value that is being typed is taken over first.
+    if (wxWindow *focus = wxWindow::FindFocus(); focus != nullptr)
+        for (const SidebarSections::Section section : SidebarSections::ALL)
+            if (section_panel(section)->IsDescendant(focus))
+                if (GLCanvas3D *canvas = p->plater->get_current_canvas3D(); canvas != nullptr && canvas->get_wxglcanvas() != nullptr) {
+                    canvas->get_wxglcanvas()->SetFocus();
+                    break;
+                }
+    p->arrangement = arrangement;
+    fill_columns();
+}
+
+void Sidebar::DoFreeze()
+{
+    wxPanel::DoFreeze();
+    for (size_t i = 1; i < SidebarSections::COUNT; ++i)
+        // wxWidgets calls this again when a hidden frozen window is shown: each column is frozen once.
+        if (wxWindow *column = p->column_refs[i].get(); column != nullptr && p->frozen_columns[i].get() != column) {
+            column->Freeze();
+            p->frozen_columns[i] = column;
+        }
+}
+
+void Sidebar::DoThaw()
+{
+    for (wxWeakRef<wxWindow> &frozen : p->frozen_columns)
+        if (wxWindow *column = frozen.get(); column != nullptr) {
+            frozen = nullptr;
+            column->Thaw();
+        }
+    wxPanel::DoThaw();
+}
+
+wxString Sidebar::section_title(SidebarSections::Section section)
+{
+    switch (section) {
+    case SidebarSections::Section::Printer: return _L("Printer");
+    case SidebarSections::Section::Filaments: return _L("Filaments");
+    case SidebarSections::Section::Process: return _L("Process");
+    }
+    return {};
+}
+
+wxString Sidebar::section_move_label(SidebarSections::Move move)
+{
+    using SidebarSections::Move;
+    switch (move) {
+    case Move::Window: return _L("Move to its own window");
+    case Move::LeftColumn: return _L("Own column on the left");
+    case Move::RightColumn: return _L("Own column on the right");
+    case Move::Up: return _L("Move up");
+    case Move::Down: return _L("Move down");
+    case Move::Back: return _L("Back to the sidebar");
+    }
+    return {};
+}
+
+void Sidebar::popup_section_menu(SidebarSections::Section section, wxWindow *title, const wxPoint &screen_pos)
+{
+    if (!p->plater->is_sidebar_enabled())
+        return;
+    // From the keyboard there is no position: below the title.
+    const wxPoint pos = screen_pos.IsFullySpecified() ? screen_pos : title->ClientToScreen(wxPoint(0, title->GetSize().GetHeight()));
+    wxMenu        menu;
+    for (const SidebarSections::Move move : SidebarSections::MOVES) {
+        if (move == SidebarSections::Move::Up || move == SidebarSections::Move::Back)
+            menu.AppendSeparator();
+        wxMenuItem *item = menu.Append(wxID_ANY, section_move_label(move));
+        item->Enable(p->plater->can_move_sidebar_section(section, move));
+        menu.Bind(wxEVT_MENU, [plater = p->plater, section, move, pos](wxCommandEvent &) { plater->move_sidebar_section(section, move, pos); },
+                  item->GetId());
+    }
+    menu.AppendSeparator();
+    wxMenuItem *reset = menu.Append(wxID_ANY, _L("Reset Window Layout"));
+    // Not in the menu's own event: the title it opened from may move to another window.
+    menu.Bind(wxEVT_MENU, [plater = p->plater](wxCommandEvent &) { plater->CallAfter([plater] { plater->reset_window_layout(); }); },
+              reset->GetId());
+    popup_menu(title, &menu, title->ScreenToClient(pos));
+}
+
+void Sidebar::relayout_section(SidebarSections::Section section)
+{
+    wxPanel *panel = section_panel(section);
+    if (panel == nullptr)
+        return;
+    // The window around it first: it gives the section its new height. Then the section itself: a panel whose size did not
+    // change is not laid out by its parent.
+    if (wxWindow *column = panel->GetParent(); column != nullptr)
+        column->Layout();
+    panel->Layout();
+}
+
+void Sidebar::relayout_sections()
+{
+    for (const SidebarSections::Section section : SidebarSections::ALL)
+        relayout_section(section);
+}
 
 void Sidebar::detach_params_panel()
 {
     ParamsPanel *params = wxGetApp().params_panel();
-    if (params == nullptr || m_scrolled_sizer == nullptr)
+    if (params == nullptr)
         return;
-    if (wxWindow *top = params->get_top_panel(); top != nullptr && m_scrolled_sizer->GetItem(top) != nullptr)
-        m_scrolled_sizer->Detach(top);
-    if (m_scrolled_sizer->GetItem(params) != nullptr)
-        m_scrolled_sizer->Detach(params);
+    wxSizer *sizer = section_panel(SidebarSections::Section::Process)->GetSizer();
+    if (wxWindow *top = params->get_top_panel(); top != nullptr && sizer->GetItem(top) != nullptr)
+        sizer->Detach(top);
+    if (sizer->GetItem(params) != nullptr)
+        sizer->Detach(params);
 }
 
 void Sidebar::attach_params_panel()
 {
     ParamsPanel *params = wxGetApp().params_panel();
-    if (params == nullptr || m_scrolled_sizer == nullptr || p->params_anchor == nullptr)
+    if (params == nullptr || p->params_anchor == nullptr)
         return;
-    auto index_of = [this](auto match) {
-        const wxSizerItemList &items = m_scrolled_sizer->GetChildren();
+    wxPanel *section  = section_panel(SidebarSections::Section::Process);
+    wxSizer *sizer    = section->GetSizer();
+    auto     index_of = [sizer](auto match) {
+        const wxSizerItemList &items = sizer->GetChildren();
         int                    i     = 0;
         for (const wxSizerItem *item : items) {
             if (match(item))
@@ -4415,24 +4594,25 @@ void Sidebar::attach_params_panel()
         }
         return -1;
     };
-    if (wxWindow *top = params->get_top_panel(); top != nullptr && m_scrolled_sizer->GetItem(top) == nullptr) {
-        if (top->GetParent() != p->scrolled)
-            top->Reparent(p->scrolled);
+    if (wxWindow *top = params->get_top_panel(); top != nullptr && sizer->GetItem(top) == nullptr) {
+        if (top->GetParent() != section)
+            top->Reparent(section);
         const int at = index_of([this](const wxSizerItem *item) { return item->GetWindow() == p->params_anchor; });
         if (at >= 0)
-            m_scrolled_sizer->Insert(size_t(at + 1), top, 0, wxEXPAND);
+            sizer->Insert(size_t(at + 1), top, 0, wxEXPAND);
         else
-            m_scrolled_sizer->Add(top, 0, wxEXPAND);
+            sizer->Add(top, 0, wxEXPAND);
     }
-    if (m_scrolled_sizer->GetItem(params) == nullptr) {
-        if (params->GetParent() != p->scrolled)
-            params->Reparent(p->scrolled);
+    if (sizer->GetItem(params) == nullptr) {
+        if (params->GetParent() != section)
+            params->Reparent(section);
         const int at = index_of([this](const wxSizerItem *item) { return item->GetSizer() == p->sizer_params; });
         if (at >= 0)
-            m_scrolled_sizer->Insert(size_t(at + 1), params, 3, wxEXPAND);
+            sizer->Insert(size_t(at + 1), params, 3, wxEXPAND);
         else
-            m_scrolled_sizer->Add(params, 3, wxEXPAND);
+            sizer->Add(params, 3, wxEXPAND);
     }
+    relayout_section(SidebarSections::Section::Process);
     // Every project tab switch lands here: the tab's filament list is sized again and its section laid out, whatever changed
     // while the tab was hidden (it may have been built or loaded while another tab was on screen).
     update_filament_list_height();
@@ -5114,6 +5294,8 @@ void Sidebar::change_top_border_for_mode_sizer(bool increase_border)
 void Sidebar::msw_rescale()
 {
     SetMinSize(wxSize(42 * wxGetApp().room_em_unit(), -1));
+    for (size_t i = 1; i < SidebarSections::COUNT; ++i)
+        p->columns[i]->SetMinSize(GetMinSize());
     p->m_printer_icon->msw_rescale();
     if (p->m_printer_chevron) p->m_printer_chevron->msw_rescale();
     if (p->m_filament_chevron) p->m_filament_chevron->msw_rescale();
@@ -5184,7 +5366,7 @@ void Sidebar::msw_rescale()
     p->btn_export_gcode->SetMinSize(wxSize(-1, scaled_height));
     p->btn_reslice     ->SetMinSize(wxSize(-1, scaled_height));
 #endif
-    p->scrolled->Layout();
+    relayout_sections();
     // The filament rows' pixel height changed with the DPI: the list's cached height follows.
     update_filament_list_height();
 
@@ -5254,7 +5436,7 @@ void Sidebar::sys_color_changed()
 //    p->btn_eject_device->msw_rescale();
     //p->btn_export_gcode_removable->msw_rescale();
 
-    p->scrolled->Layout();
+    relayout_sections();
 
     p->searcher.dlg_sys_color_changed();
 }
@@ -6074,11 +6256,7 @@ void Sidebar::relayout_printer_section()
         p->m_panel_printer_content->InvalidateBestSize();
         p->m_panel_printer_content->Layout();
     }
-    if (p->scrolled != nullptr) {
-        p->scrolled->Layout();
-        if (auto *sw = dynamic_cast<wxScrolledWindow *>(p->scrolled))
-            sw->FitInside();
-    }
+    relayout_section(SidebarSections::Section::Printer);
     Layout();
 }
 
@@ -6090,11 +6268,7 @@ void Sidebar::relayout_params_section()
         params->InvalidateBestSize();
         params->Layout();
     }
-    if (p->scrolled != nullptr) {
-        p->scrolled->Layout();
-        if (auto *sw = dynamic_cast<wxScrolledWindow *>(p->scrolled))
-            sw->FitInside();
-    }
+    relayout_section(SidebarSections::Section::Process);
     Layout();
     Refresh();
 }
@@ -6192,7 +6366,7 @@ void Sidebar::apply_printer_section_folds()
     const bool       nozzles = config->get_bool("nozzle_section_collapsed");
     if (section == !p->m_panel_printer_content->IsShown() && nozzles == p->m_nozzle_strip->is_collapsed())
         return;
-    wxWindowUpdateLocker no_updates(p->scrolled);
+    wxWindowUpdateLocker no_updates(section_panel(SidebarSections::Section::Printer)->GetParent());
     // A control about to be hidden does not keep the keyboard.
     if (wxWindow *focus = wxWindow::FindFocus(); section && focus != nullptr && p->m_panel_printer_content->IsDescendant(focus))
         p->m_printer_chevron->SetFocus();
@@ -6200,7 +6374,7 @@ void Sidebar::apply_printer_section_folds()
     p->m_nozzle_strip->set_collapsed(nozzles);
     // The rows keep an old width while they are hidden: the tiles are laid out for the one they get now, so the sections below
     // move once.
-    if (const int width = p->scrolled->GetClientSize().x - 2 * FromDIP(PrinterSection::SIDE_MARGIN); !section && width > FromDIP(2 * PrinterSection::TILE_MIN_W))
+    if (const int width = section_panel(SidebarSections::Section::Printer)->GetClientSize().x - 2 * FromDIP(PrinterSection::SIDE_MARGIN); !section && width > FromDIP(2 * PrinterSection::TILE_MIN_W))
         p->m_nozzle_strip->fit_width(width);
     p->update_section_chevrons();
     update_printer_title();
@@ -6243,7 +6417,7 @@ void Sidebar::apply_filament_section_fold()
     const bool collapsed = wxGetApp().app_config->get_bool("filament_section_collapsed");
     if (collapsed == !p->m_panel_filament_content->IsShown())
         return;
-    wxWindowUpdateLocker no_updates(p->scrolled);
+    wxWindowUpdateLocker no_updates(section_panel(SidebarSections::Section::Filaments)->GetParent());
     // A control about to be hidden does not keep the keyboard.
     if (wxWindow *focus = wxWindow::FindFocus(); collapsed && focus != nullptr && p->m_panel_filament_content->IsDescendant(focus))
         p->m_filament_chevron->SetFocus();
@@ -8969,7 +9143,7 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
         wxGetApp().plater()->post_slice_state_change_update();
         wxGetApp().plater()->on_filaments_change(p->combos_filament.size());
         update_color_mix_panel();
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
     });
 
     // Delete button: remove last custom entry
@@ -8990,7 +9164,7 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
         wxGetApp().plater()->post_slice_state_change_update();
         wxGetApp().plater()->on_filaments_change(p->combos_filament.size());
         update_color_mix_panel();
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
     });
 
     // Initial visibility: hide if fewer than 2 physical filaments
@@ -9014,8 +9188,7 @@ void Sidebar::update_color_mix_panel()
     p->m_scrolled_color_mix->Show(show);
     if (!show) {
         // The Color Mixing header went away (fewer than two filaments): the section is shorter.
-        if (m_scrolled_sizer != nullptr)
-            m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
         return;
     }
 
@@ -9072,7 +9245,7 @@ void Sidebar::update_color_mix_panel()
         p->m_scrolled_color_mix->Hide();
         p->m_btn_del_color_mix->Hide();
         p->m_btn_add_color_mix->SetBitmap_("icon_add_circle");
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
         return;
     }
     p->m_scrolled_color_mix->Show();
@@ -9280,7 +9453,7 @@ void Sidebar::update_color_mix_panel()
                 Sidebar* sidebar = weak_this.get();
                 if (sidebar) {
                     sidebar->update_color_mix_panel();
-                    sidebar->m_scrolled_sizer->Layout();
+                    sidebar->relayout_section(SidebarSections::Section::Filaments);
                 }
             });
         });
@@ -9334,7 +9507,7 @@ void Sidebar::update_color_mix_panel()
                     Sidebar* sidebar = weak_this.get();
                     if (sidebar) {
                         sidebar->update_color_mix_panel();
-                        sidebar->m_scrolled_sizer->Layout();
+                        sidebar->relayout_section(SidebarSections::Section::Filaments);
                     }
                 });
             }, edit_id);
@@ -9440,7 +9613,7 @@ void Sidebar::update_color_mix_panel()
                     Sidebar* sidebar = weak_this.get();
                     if (sidebar) {
                         sidebar->update_color_mix_panel();
-                        sidebar->m_scrolled_sizer->Layout();
+                        sidebar->relayout_section(SidebarSections::Section::Filaments);
                     }
                 });
             }, del_id);
@@ -9485,7 +9658,7 @@ void Sidebar::update_color_mix_panel()
     p->m_scrolled_color_mix->SetMinSize({-1, desired_h});
     p->m_scrolled_color_mix->SetMaxSize({-1, desired_h});
     
-    m_scrolled_sizer->Layout();
+    relayout_section(SidebarSections::Section::Filaments);
     wxWeakRef<Sidebar> weak_this(this);
     wxTheApp->CallAfter([weak_this]() {
         Sidebar* sidebar = weak_this.get();
@@ -10384,7 +10557,7 @@ void Sidebar::update_mixed_filament_panel(bool sync_manager)
             rows_scroller->FitInside();
             adjust_rows_scroller_height();
             p->m_panel_mixed_filaments_content->Layout();
-            m_scrolled_sizer->Layout();
+            relayout_section(SidebarSections::Section::Filaments);
             Layout();
         };
 
@@ -10538,7 +10711,7 @@ void Sidebar::update_mixed_filament_panel(bool sync_manager)
     content_sizer->Add(rows_scroller, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(2));
     content_sizer->AddSpacer(FromDIP(2));
     p->m_panel_mixed_filaments_content->Layout();
-    m_scrolled_sizer->Layout();
+    relayout_section(SidebarSections::Section::Filaments);
     Layout();
     refresh_model_canvas_colors();
     update_color_mix_panel();
@@ -10617,8 +10790,7 @@ void Sidebar::update_filament_list_height()
     p->m_scrolled_filaments->FitInside();
     // The scrolled area first (it gives the section its new height), then the section itself: a panel whose size did not
     // change is not laid out by its parent.
-    if (m_scrolled_sizer != nullptr)
-        m_scrolled_sizer->Layout();
+    relayout_section(SidebarSections::Section::Filaments);
     if (p->m_panel_filament_content != nullptr)
         p->m_panel_filament_content->Layout();
     Layout();
@@ -10917,7 +11089,7 @@ void Sidebar::merge_mixed_filament(size_t from_id, size_t to_id,
     // Update UI
     update_color_mix_panel();
     if (!skip_update) {
-        m_scrolled_sizer->Layout();
+        relayout_section(SidebarSections::Section::Filaments);
         wxGetApp().plater()->update();
     }
 }
@@ -11615,7 +11787,7 @@ void Sidebar::sync_ams_list()
             return;
     }
     if (list.empty()) {
-        MessageDialog dlg(this,
+        MessageDialog dlg(column_window(SidebarSections::Section::Filaments),
             _L("No AMS filaments. Please select a printer in 'Device' page to load AMS info."),
             _L("Sync filaments with AMS"), wxOK);
         dlg.ShowModal();
@@ -11637,7 +11809,7 @@ void Sidebar::sync_ams_list()
             }
             add_button(wxID_CANCEL, false, _L("Cancel"));
         }
-    } dlg(this, ams_filament_ids.empty());
+    } dlg(column_window(SidebarSections::Section::Filaments), ams_filament_ids.empty());
     auto res = dlg.ShowModal();
     if (res == wxID_CANCEL) return;
     wxGetApp().preset_bundle->mark_ams_changes(ams_filament_ids, res == wxID_YES);
@@ -11656,7 +11828,7 @@ void Sidebar::sync_ams_list()
     std::vector<PresetBundle::AmsStandIn> stand_ins;
     auto n = wxGetApp().preset_bundle->sync_ams_list(unknowns, &stand_ins);
     if (n == 0) {
-        MessageDialog dlg(this,
+        MessageDialog dlg(column_window(SidebarSections::Section::Filaments),
             _L("There are no compatible filaments, and sync is not performed."),
             _L("Sync filaments with AMS"), wxOK);
         dlg.ShowModal();
@@ -11674,7 +11846,7 @@ void Sidebar::sync_ams_list()
         }
         if (!wrong_material.empty())
             text += "\n\n" + _L("No preset of their material was found for these slots. Choose the right filament for them before you slice:") + wrong_material;
-        MessageDialog dlg(this, text,
+        MessageDialog dlg(column_window(SidebarSections::Section::Filaments), text,
             _L("Sync filaments with AMS"), wxOK);
         dlg.ShowModal();
     }
@@ -11728,7 +11900,7 @@ int Sidebar::load_ams_snapshot(const std::string &preferred_dev_id, wxString &as
     const BambuConnectStatus::Snapshot &snap = all.at(dev_id);
     as_of = wxString::Format(_L("%s as of %s"), from_u8(snap.printer_name),
                              from_u8(BambuConnectStatus::time_label(snap.saved_at, std::time(nullptr))));
-    MessageDialog ask(this,
+    MessageDialog ask(column_window(SidebarSections::Section::Filaments),
         wxString::Format(_L("No printer is connected. Use the AMS of %s? It may have changed since; you can change any "
                             "filament in the list afterwards."), as_of),
         _L("Sync filaments with AMS"), wxYES_NO | wxYES_DEFAULT | wxICON_QUESTION);
@@ -11815,7 +11987,7 @@ void Sidebar::show_sync_filament_dialog()
     }
 
     if (!host && !device_machine) {
-        SyncRichConfirmDialog dlg(this,
+        SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments),
             _L("No printer is connected. Please connect your U1 from the Device page before syncing."),
             wxYES_NO);
         dlg.SetYesNoLabels(_L("Connect Now"), _L("Later"));
@@ -11849,7 +12021,7 @@ void Sidebar::show_sync_filament_dialog()
         bool is_white_listed_type = white_list_machine_types.find(machine_type) != white_list_machine_types.end();
 
         if (got_machine_info && !machine_type.empty() && !is_white_listed_type) {
-            SyncRichConfirmDialog dlg(this,
+            SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments),
                 _L("The connected printer is not U1. Unable to sync filament information. Please switch to U1 and try again."),
                 wxYES_NO);
             dlg.SetYesNoLabels(_L("Connect Now"), _L("Later"));
@@ -11875,7 +12047,7 @@ void Sidebar::show_sync_filament_dialog()
         return false;
     };
     if (machineFilamentList.empty() || !nonEmptyFilaments(machineFilamentList)) {
-        SyncRichConfirmDialog dlg(this,
+        SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments),
             _L("No filaments detected on the printer. Please preload the filaments before syncing."),
             wxOK);
         dlg.SetOKLabel(_L("Got it"));
@@ -11897,16 +12069,16 @@ void Sidebar::show_canvas_sync_dialog()
     std::string       token;
     const std::string address = canvas_address_for_current_printer(&token);
     if (address.empty()) {
-        SyncRichConfirmDialog dlg(this, _L("This printer has no address yet. Add one in its connection settings, then sync again."), wxOK);
+        SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments), _L("This printer has no address yet. Add one in its connection settings, then sync again."), wxOK);
         dlg.SetOKLabel(_L("Got it"));
         dlg.CentreOnScreen();
         dlg.ShowModal();
         return;
     }
     const std::string model = wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_string("printer_model");
-    const CanvasQueryResult result = query_canvas_with_progress(this, address, model, token);
+    const CanvasQueryResult result = query_canvas_with_progress(column_window(SidebarSections::Section::Filaments), address, model, token);
     if (!result.ok) {
-        SyncRichConfirmDialog dlg(this, canvas_failure_text(result), wxOK);
+        SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments), canvas_failure_text(result), wxOK);
         dlg.SetOKLabel(_L("Got it"));
         dlg.CentreOnScreen();
         dlg.ShowModal();
@@ -11914,7 +12086,7 @@ void Sidebar::show_canvas_sync_dialog()
     }
     std::vector<FilamentData> machineFilamentList = canvas_machine_filaments(result.info);
     if (result.info.loaded_count() == 0) {
-        SyncRichConfirmDialog dlg(this, _L("The CANVAS reports no loaded trays. Load the filaments, then sync again."), wxOK);
+        SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments), _L("The CANVAS reports no loaded trays. Load the filaments, then sync again."), wxOK);
         dlg.SetOKLabel(_L("Got it"));
         dlg.CentreOnScreen();
         dlg.ShowModal();
@@ -11957,7 +12129,7 @@ void Sidebar::show_cfs_sync_dialog()
         }
     }
     if (address.empty()) {
-        SyncRichConfirmDialog dlg(this, _L("This printer has no address yet. Add one in its connection settings, then sync again."), wxOK);
+        SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments), _L("This printer has no address yet. Add one in its connection settings, then sync again."), wxOK);
         dlg.SetOKLabel(_L("Got it"));
         dlg.CentreOnScreen();
         dlg.ShowModal();
@@ -12015,7 +12187,7 @@ void Sidebar::show_cfs_sync_dialog()
     if (aborted)
         return;
     if (!reached) {
-        SyncRichConfirmDialog dlg(this,
+        SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments),
             format_wxstr(_L("The printer did not answer (%1%). Check that it is on and on the network."),
                          from_u8(info_err.empty() ? std::string("no /info") : info_err)),
             wxOK);
@@ -12026,7 +12198,7 @@ void Sidebar::show_cfs_sync_dialog()
     }
     const CrealityPrintModel::CfsParseResult parsed = CrealityPrintModel::parse_cfs_response(boxs);
     if (!parsed.ok || parsed.box_count == 0) {
-        SyncRichConfirmDialog dlg(this,
+        SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments),
             parsed.ok ? _L("The printer reports no CFS attached. Load the filaments, then sync again.") :
                         format_wxstr(_L("The printer did not answer (%1%). Check that it is on and on the network."),
                                      from_u8(parsed.error.empty() ? std::string("no boxsInfo") : parsed.error)),
@@ -12073,7 +12245,7 @@ void Sidebar::show_cfs_sync_dialog()
         machineFilamentList.push_back(std::move(fd));
     }
     if (loaded == 0) {
-        SyncRichConfirmDialog dlg(this, _L("The CFS reports no loaded slots. Load the filaments, then sync again."), wxOK);
+        SyncRichConfirmDialog dlg(column_window(SidebarSections::Section::Filaments), _L("The CFS reports no loaded slots. Load the filaments, then sync again."), wxOK);
         dlg.SetOKLabel(_L("Got it"));
         dlg.CentreOnScreen();
         dlg.ShowModal();
@@ -12119,7 +12291,7 @@ void Sidebar::show_multiace_sync_dialog()
         labels.push_back(preset.label(false));
     }
 
-    MultiAceSyncDialog dlg(this, addresses, candidates, labels);
+    MultiAceSyncDialog dlg(column_window(SidebarSections::Section::Filaments), addresses, candidates, labels);
     if (dlg.ShowModal() != wxID_OK)
         return;
     wxGetApp().app_config->set("multiace", "host", dlg.address());
@@ -12131,7 +12303,7 @@ void Sidebar::show_multiace_sync_dialog()
         return;
     // Mixed filaments are numbered after the physical ones: a new count would move them onto other filaments.
     if (plan.filament_count != current && preset_bundle->mixed_filaments.enabled_count() > 0) {
-        MessageDialog(this, _L("This project has mixed filaments, so Read from multiACE cannot change the number of filaments. Tick only "
+        MessageDialog(column_window(SidebarSections::Section::Filaments), _L("This project has mixed filaments, so Read from multiACE cannot change the number of filaments. Tick only "
                                "tools the project already has, or remove the mixed filaments, then read again."),
                       _L("Read from multiACE"), wxOK | wxICON_WARNING)
             .ShowModal();
@@ -12209,7 +12381,7 @@ void Sidebar::apply_machine_filament_sync(std::vector<FilamentData>& machineFila
     }
 
     wxGetApp().plater()->update_all_plate_thumbnails(true);
-    SyncFilamentColorDialog dlg(this, designFilamentList, machineFilamentList);
+    SyncFilamentColorDialog dlg(column_window(SidebarSections::Section::Filaments), designFilamentList, machineFilamentList);
     dlg.setHasMixedFilaments(preset_bundle->mixed_filaments.enabled_count() > 0);
     dlg.setMixedFilamentInfos(mixedInfos);
     {
@@ -12979,7 +13151,7 @@ bool Sidebar::show_object_list(bool show) const
         p->object_layers->Show(false);
     else
         p->m_object_list->part_selection_changed();
-    p->scrolled->Layout();
+    p->sections[size_t(SidebarSections::Section::Process)]->Layout();
     return true;
 }
 
@@ -13311,6 +13483,9 @@ enum ExportingStatus{
 class DockArt : public wxAuiDefaultDockArt
 {
 public:
+    // Every floating window has its own copy.
+    wxAuiDockArt *Clone() override { return new DockArt(*this); }
+
     void DrawGripper(wxDC &dc, wxWindow *window, const wxRect &rect, wxAuiPaneInfo &) override
     {
         dc.SetPen(*wxTRANSPARENT_PEN);
@@ -13324,7 +13499,12 @@ public:
     }
 };
 
-// TODO: listen on dark ui change
+// The panes of the sidebar's columns. An empty column has a hidden pane.
+static const char *const COLUMN_PANES[SidebarSections::COUNT] = {"sidebar", "sidebar_2", "sidebar_3"};
+static const char *const SECTIONS_KEY = "sidebar_sections"; // AppConfig, see SidebarSections::save()
+
+static void dock_from_window(wxWindow *managed, wxWindow *pane_window); // below
+
 class FloatFrame : public wxAuiFloatingFrame
 {
 public:
@@ -13337,9 +13517,9 @@ public:
                                  wxFRAME_FLOAT_ON_PARENT | wxCLIP_CHILDREN)
     {
         wxGetApp().UpdateFrameDarkUI(this);
-        // The title bar of this window moves it: no grip as well.
-        if (wxAuiManager *inner = wxAuiManager::GetManager(this))
-            inner->GetArtProvider()->SetMetric(wxAUI_DOCKART_GRIPPER_SIZE, 0);
+        // The title bar of this window moves it: no grip as well. (GetManager(this) is the main window's manager, not this
+        // window's own.)
+        GetAuiManager().GetArtProvider()->SetMetric(wxAUI_DOCKART_GRIPPER_SIZE, 0);
         // Bound handlers run before wxAuiFloatingFrame's own, which closes the pane.
         Bind(wxEVT_CLOSE_WINDOW, [this, pane_window = pane.window](wxCloseEvent& evt) {
             wxAuiManager*  mgr     = GetOwnerManager();
@@ -13351,16 +13531,7 @@ public:
             }
             evt.Veto();
             // Docking destroys this frame, so it waits until the close event is done with it.
-            managed->CallAfter([managed, pane_window] {
-                wxAuiManager* owner = wxAuiManager::GetManager(managed);
-                if (owner == nullptr)
-                    return;
-                wxAuiPaneInfo& floating = owner->GetPane(pane_window);
-                if (floating.IsOk() && floating.IsFloating()) {
-                    floating.Dock();
-                    owner->Update();
-                }
-            });
+            managed->CallAfter([managed, pane_window] { dock_from_window(managed, pane_window); });
         });
     }
 };
@@ -13370,11 +13541,139 @@ class AuiMgr : public wxAuiManager
 public:
     AuiMgr() : wxAuiManager(){}
 
+    // The windows of the sidebar's columns (by SidebarSections' column number). Set by Plater::priv.
+    std::array<wxWindow *, SidebarSections::COUNT> columns{};
+    // The close button of a floating column.
+    std::function<void(size_t column)> on_close_column;
+    // A column was dropped on another one, above or below its sections.
+    std::function<void(size_t from, size_t into, bool above)> on_join_columns;
+
+    // -1: not a column.
+    int column_of(const wxWindow *window) const
+    {
+        const auto it = std::find(columns.begin(), columns.end(), window);
+        return window == nullptr || it == columns.end() ? -1 : int(it - columns.begin());
+    }
+
+    // The docks of the columns take their width from the panes' best size again. Update() has to follow.
+    void forget_column_docks()
+    {
+        for (size_t d = m_docks.GetCount(); d-- > 0;) {
+            const wxAuiDockInfo &dock  = m_docks[d];
+            bool                 ours  = false;
+            bool                 other = false;
+            for (size_t i = 0; i < m_panes.GetCount(); ++i) {
+                const wxAuiPaneInfo &pane = m_panes[i];
+                if (pane.dock_direction == dock.dock_direction && pane.dock_layer == dock.dock_layer && pane.dock_row == dock.dock_row)
+                    (column_of(pane.window) >= 0 ? ours : other) = true;
+            }
+            // Without a pane: where a column was before.
+            const bool side = dock.dock_direction == wxAUI_DOCK_LEFT || dock.dock_direction == wxAUI_DOCK_RIGHT;
+            if (!other && (ours || side))
+                m_docks.RemoveAt(d);
+        }
+    }
+
+    // Two columns are never docked one above the other with a sash between them: a column dropped there joins the other one.
+    bool ProcessDockResult(wxAuiPaneInfo &target, const wxAuiPaneInfo &new_pos) override
+    {
+        const int from = column_of(target.window);
+        if (from >= 0 && new_pos.IsDocked() && target.name != "__HINT__") // the hint shows the place above or below
+            for (size_t i = 0; i < m_panes.GetCount(); ++i) {
+                const wxAuiPaneInfo &pane = m_panes[i];
+                const int            into = column_of(pane.window);
+                if (into < 0 || into == from || !pane.IsShown() || !pane.IsDocked() || pane.dock_direction != new_pos.dock_direction ||
+                    pane.dock_layer != new_pos.dock_layer || pane.dock_row != new_pos.dock_row)
+                    continue;
+                if (on_join_columns)
+                    on_join_columns(size_t(from), size_t(into), new_pos.dock_pos < pane.dock_pos);
+                return false; // it floats until then
+            }
+        return wxAuiManager::ProcessDockResult(target, new_pos);
+    }
+
     virtual wxAuiFloatingFrame* CreateFloatingFrame(wxWindow* parent, const wxAuiPaneInfo& p) override
     {
         return new FloatFrame(parent, this, p);
     }
+
+    static void apply_colours(wxAuiManager &mgr, bool is_dark)
+    {
+        const wxColour sash = is_dark ? wxColour(38, 46, 48) : wxColour(206, 206, 206);
+        wxAuiDockArt  *art  = mgr.GetArtProvider();
+        art->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR, sash);
+        art->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR, *wxWHITE);
+        art->SetColour(wxAUI_DOCKART_SASH_COLOUR, sash);
+        art->SetColour(wxAUI_DOCKART_BORDER_COLOUR, is_dark ? *wxBLACK : wxColour(165, 165, 165));
+    }
+
+    // After a light/dark or theme change, the floating windows too.
+    void apply_colours(bool is_dark)
+    {
+        apply_colours(*this, is_dark);
+        const wxAuiPaneInfoArray &panes = GetAllPanes();
+        for (size_t i = 0; i < panes.GetCount(); ++i)
+            if (auto *frame = dynamic_cast<wxAuiFloatingFrame *>(panes[i].frame); frame != nullptr) {
+                apply_colours(frame->GetAuiManager(), is_dark);
+                wxGetApp().UpdateFrameDarkUI(frame);
+                frame->Refresh();
+            }
+    }
+
+    // A project that is not on screen has no windows on screen either. Update() shows them again.
+    void hide_floating_frames()
+    {
+        const wxAuiPaneInfoArray &panes = GetAllPanes();
+        for (size_t i = 0; i < panes.GetCount(); ++i)
+            if (panes[i].frame != nullptr)
+                panes[i].frame->Hide();
+    }
+
+    // After a perspective was loaded, before Update(): a floating window saved on a monitor that is gone opens on one that is
+    // there.
+    void keep_floating_panes_on_screen()
+    {
+        std::vector<SidebarSections::Rect> screens;
+        for (unsigned int i = 0; i < wxDisplay::GetCount(); ++i) {
+            const wxDisplay display(i);
+            const wxRect    area = display.GetClientArea();
+            if (area.IsEmpty())
+                continue;
+            screens.insert(display.IsPrimary() ? screens.begin() : screens.end(), {area.x, area.y, area.width, area.height});
+        }
+        wxAuiPaneInfoArray &panes = GetAllPanes();
+        for (size_t i = 0; i < panes.GetCount(); ++i) {
+            wxAuiPaneInfo &pane = panes[i];
+            if (!pane.IsFloating() || !pane.floating_pos.IsFullySpecified())
+                continue;
+            const wxSize                size  = pane.floating_size.IsFullySpecified() ? pane.floating_size : pane.best_size;
+            const SidebarSections::Rect saved{pane.floating_pos.x, pane.floating_pos.y, size.x, size.y};
+            const SidebarSections::Rect shown = SidebarSections::rect_on_screens(saved, screens, GetManagedWindow()->FromDIP(30),
+                                                                                 GetManagedWindow()->FromDIP(80));
+            if (shown == saved)
+                continue;
+            BOOST_LOG_TRIVIAL(info) << "window layout: the window of \"" << pane.name.ToUTF8().data() << "\" was saved off the screens; moved";
+            pane.FloatingPosition(shown.x, shown.y);
+            pane.FloatingSize(shown.w, shown.h);
+        }
+    }
 };
+
+static void dock_from_window(wxWindow *managed, wxWindow *pane_window)
+{
+    wxAuiManager *owner = wxAuiManager::GetManager(managed);
+    if (owner == nullptr)
+        return;
+    wxAuiPaneInfo &floating = owner->GetPane(pane_window);
+    if (!floating.IsOk() || !floating.IsFloating())
+        return;
+    if (auto *mgr = dynamic_cast<AuiMgr *>(owner); mgr != nullptr && mgr->on_close_column && mgr->column_of(pane_window) >= 0) {
+        mgr->on_close_column(size_t(mgr->column_of(pane_window)));
+        return;
+    }
+    floating.Dock();
+    owner->Update();
+}
 
 // H2C flush fix PR 2 (design D4): the last project load found a damaged flushing volume matrix
 // (PresetBundle::flush_matrix_needs_recalc(): a non-zero diagonal, as an earlier version left in projects made from
@@ -13581,6 +13880,26 @@ struct Plater::priv
         bool                  is_collapsed{false};
         bool                  show{false};
     } sidebar_layout;
+    // Where the sidebar's columns are, by SidebarSections' column number. One layout for the window: each project's Plater
+    // takes it over as it is shown.
+    struct ColumnsLayout
+    {
+        SidebarSections::Arrangement arrangement;
+        SidebarSections::Placements  places;
+        // Of the columns that hold sections.
+        bool same(const ColumnsLayout &other) const
+        {
+            if (arrangement != other.arrangement)
+                return false;
+            for (size_t i = 0; i < SidebarSections::COUNT; ++i)
+                if (!arrangement.column(i).empty() && !(places[i] == other.places[i]))
+                    return false;
+            return true;
+        }
+    };
+    static inline std::optional<ColumnsLayout> s_columns_layout;
+    std::optional<ColumnsLayout>               m_columns_seen; // what was saved last
+    bool                                       m_fit_columns{false}; // a column was laid out: fit_floating_columns() is due
     Bed3D bed;
     Camera camera;
     //BBS: partplate related structure
@@ -13825,6 +14144,14 @@ struct Plater::priv
     void reset_window_layout();
     // The grip above the sidebar in place of a caption; a saved window layout brings the caption back.
     void apply_sidebar_grip();
+    ColumnsLayout columns_layout() const;
+    void place_columns(const ColumnsLayout &layout);  // the panes only; Update() has to follow
+    void apply_columns(ColumnsLayout layout);
+    void change_columns(const ColumnsLayout &layout); // the user's change: applied and saved
+    void fit_floating_columns();
+    void watch_columns();
+    void save_window_layout();
+    Sidebar::DockingState column_docking_state(size_t column) const;
     Sidebar::DockingState get_sidebar_docking_state();
 
     bool is_view3D_layers_editing_enabled() const { return (current_panel == view3D) && view3D->get_canvas3d()->is_layers_editing_enabled(); }
@@ -14439,6 +14766,26 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                                    .BottomDockable(false)
                                    .Floatable(true)
                                    .BestSize(wxSize(42 * wxGetApp().room_em_unit(), 90 * wxGetApp().room_em_unit())));
+    // Sections that were taken out of the sidebar (tests/design_separate_sidebar_sections.md): hidden while no section is in them.
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        m_aui_mgr.columns[i] = sidebar->column_window(i);
+        if (i > 0)
+            m_aui_mgr.AddPane(sidebar->column_window(i), wxAuiPaneInfo(m_aui_mgr.GetPane(sidebar)).Window(sidebar->column_window(i))
+                                                             .Name(COLUMN_PANES[i]).Layer(int(i)).Hide());
+    }
+    m_aui_mgr.on_close_column = [this](size_t column) {
+        ColumnsLayout layout = columns_layout();
+        SidebarSections::close_window(layout.arrangement, layout.places, column);
+        change_columns(layout);
+    };
+    m_aui_mgr.on_join_columns = [this](size_t from, size_t into, bool above) {
+        // Not in wxAUI's own drop.
+        this->q->CallAfter([this, from, into, above] {
+            ColumnsLayout layout = columns_layout();
+            SidebarSections::merge(layout.arrangement, layout.places, from, into, above);
+            change_columns(layout);
+        });
+    };
 
     // UV editor pane for GLGizmoTextureDisplacement's LSCM unwrap preview - a resizable/dockable
     // sibling of "sidebar"/"main" like everything else registered on this same AUI manager, not a
@@ -14493,19 +14840,36 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
             sidebar_layout.is_collapsed = !sidebar.IsShown();
         }
-        apply_sidebar_grip();
+        // The sections beside the sidebar.
+        ColumnsLayout columns = columns_layout();
+        if (SidebarSections::load(cfg->get(SECTIONS_KEY), columns.arrangement, columns.places)) {
+            const int saved_text_size = TextSize::parse(cfg->get(TextSize::LAYOUT_KEY));
+            for (size_t i = 1; i < SidebarSections::COUNT; ++i) {
+                SidebarSections::Placement &place = columns.places[i];
+                place.width    = TextSize::layout_width(place.width, saved_text_size, TextSize::percent());
+                place.window.w = TextSize::layout_width(place.window.w, saved_text_size, TextSize::percent());
+            }
+            SidebarSections::separate(columns.arrangement, columns.places);
+            this->sidebar->place_sections(columns.arrangement);
+        }
+        place_columns(columns);
+        for (size_t i = 0; i < SidebarSections::COUNT; ++i)
+            this->sidebar->column(i)->on_layout = [this]() {
+                // Not at once: wxAUI lays a column out while it still makes its window, before the window has its size.
+                m_fit_columns = true;
+                wxWakeUpIdle();
+            };
 
         // Keep tracking the current sidebar size, by storing it using `best_size`, which will be stored
         // in the config and re-applied when the app is opened again.
-        this->sidebar->Bind(wxEVT_IDLE, [&sidebar, this](wxIdleEvent& e) {
-            if (sidebar.IsShown() && sidebar.IsDocked() && sidebar.rect.GetWidth() > 0) {
-                sidebar.BestSize(sidebar.rect.GetWidth(), sidebar.best_size.GetHeight());
-            }
+        this->sidebar->Bind(wxEVT_IDLE, [this](wxIdleEvent& e) {
+            watch_columns();
             e.Skip();
         });
 
         // Hide sidebar initially, will re-show it after initialization when we got proper window size
-        sidebar.Hide();
+        for (size_t i = 0; i < SidebarSections::COUNT; ++i)
+            m_aui_mgr.GetPane(this->sidebar->column_window(i)).Hide();
         m_aui_mgr.Update();
     }
 
@@ -14518,8 +14882,12 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
     if (wxGetApp().is_editor()) {
         // Preset change event
-        sidebar->Bind(wxEVT_COMBOBOX, &priv::on_combobox_select, this);
-        sidebar->Bind(EVT_OBJ_LIST_OBJECT_SELECT, [this](wxEvent&) { priv::selection_changed(); });
+        // On the sections, not on the sidebar around them: a section may sit in another window.
+        for (const SidebarSections::Section section : SidebarSections::ALL) {
+            wxPanel *panel = sidebar->section_panel(section);
+            panel->Bind(wxEVT_COMBOBOX, &priv::on_combobox_select, this);
+            panel->Bind(EVT_OBJ_LIST_OBJECT_SELECT, [this](wxEvent&) { priv::selection_changed(); });
+        }
         // BBS: should bind BACKGROUND_PROCESS event to plater
         q->Bind(EVT_SCHEDULE_BACKGROUND_PROCESS, [this](SimpleEvent&) { this->schedule_background_process(); });
         // jump to found option from SearchDialog
@@ -14923,6 +15291,9 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
 Plater::priv::~priv()
 {
+    // The windows outlive this.
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i)
+        sidebar->column(i)->on_layout = nullptr;
     if (realistic_env_map_id != 0) {
         glsafe(::glDeleteTextures(1, &realistic_env_map_id));
         realistic_env_map_id = 0;
@@ -15143,18 +15514,16 @@ void Plater::priv::update_sidebar(bool force_update) {
     }
     bool  needs_update = force_update;
 
-    if (!sidebar_layout.is_enabled || is_showcase_shown()) {
-        // Showcase has its own panel on the right; the print settings are not for it.
-        if (sidebar.IsShown()) {
-            sidebar.Hide();
-            needs_update = true;
-        }
-    } else {
-        // Only hide if collapsed or is floating and is not 3d view
-        const bool should_hide = sidebar_layout.is_collapsed || (sidebar.IsFloating() && !sidebar_layout.show);
+    // Showcase has its own panel on the right; the print settings are not for it.
+    const bool off = !sidebar_layout.is_enabled || is_showcase_shown();
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        wxAuiPaneInfo &pane = m_aui_mgr.GetPane(this->sidebar->column_window(i));
+        // Only hide if empty, collapsed or is floating and is not 3d view
+        const bool should_hide = off || this->sidebar->arrangement().column(i).empty() || sidebar_layout.is_collapsed ||
+                                 (pane.IsFloating() && !sidebar_layout.show);
         const bool should_show = !should_hide;
-        if (should_show != sidebar.IsShown()) {
-            sidebar.Show(should_show);
+        if (should_show != pane.IsShown()) {
+            pane.Show(should_show);
             needs_update = true;
         }
     }
@@ -15162,34 +15531,185 @@ void Plater::priv::update_sidebar(bool force_update) {
     if (needs_update) {
         notification_manager->set_sidebar_collapsed(sidebar.IsShown());
         m_aui_mgr.Update();
+        if (!q->is_active_project())
+            m_aui_mgr.hide_floating_frames();
+        fit_floating_columns();
     }
 }
 
 void Plater::priv::reset_window_layout()
 {
+    sidebar->place_sections(SidebarSections::Arrangement());
     m_aui_mgr.LoadPerspective(m_default_window_layout, false);
-    apply_sidebar_grip();
+    place_columns(columns_layout());
     sidebar_layout.is_collapsed = false;
     update_sidebar(true);
+    sidebar->relayout_sections();
+    save_window_layout();
 }
 
 void Plater::priv::apply_sidebar_grip()
 {
     m_aui_mgr.GetArtProvider()->SetMetric(wxAUI_DOCKART_GRIPPER_SIZE, q->FromDIP(::Slic3r::SidebarLayout::GRIP_H));
-    m_aui_mgr.GetPane(this->sidebar).CaptionVisible(false).Gripper(true).GripperTop(true);
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        wxString caption;
+        for (const SidebarSections::Section section : sidebar->arrangement().column(i))
+            caption += (caption.empty() ? "" : ", ") + Sidebar::section_title(section);
+        // The caption is the title of the window while the column floats.
+        m_aui_mgr.GetPane(sidebar->column_window(i)).Caption(caption).CaptionVisible(false).Gripper(true).GripperTop(true);
+    }
+}
+
+Plater::priv::ColumnsLayout Plater::priv::columns_layout() const
+{
+    ColumnsLayout layout;
+    layout.arrangement = sidebar->arrangement();
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        const wxAuiPaneInfo &       pane  = const_cast<AuiMgr &>(m_aui_mgr).GetPane(sidebar->column_window(i));
+        SidebarSections::Placement &place = layout.places[i];
+        place.floating                    = pane.IsFloating();
+        place.side                        = pane.dock_direction == wxAUI_DOCK_RIGHT ? SidebarSections::Side::Right : SidebarSections::Side::Left;
+        place.layer                       = pane.dock_layer;
+        place.row                         = pane.dock_row;
+        place.width                       = pane.best_size.GetWidth();
+        if (pane.frame != nullptr) {
+            const wxRect rect = pane.frame->GetRect();
+            place.window      = {rect.x, rect.y, rect.width, rect.height};
+        } else if (pane.floating_pos.IsFullySpecified() && pane.floating_size.IsFullySpecified())
+            place.window = {pane.floating_pos.x, pane.floating_pos.y, pane.floating_size.x, pane.floating_size.y};
+    }
+    return layout;
+}
+
+void Plater::priv::place_columns(const ColumnsLayout &layout)
+{
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        wxAuiPaneInfo &                   pane  = m_aui_mgr.GetPane(sidebar->column_window(i));
+        const SidebarSections::Placement &place = layout.places[i];
+        pane.Direction(place.side == SidebarSections::Side::Right ? wxAUI_DOCK_RIGHT : wxAUI_DOCK_LEFT).Layer(place.layer).Row(place.row);
+        if (place.width > 0)
+            pane.BestSize(place.width, pane.best_size.GetHeight());
+        if (place.window.w > 0 && place.window.h > 0)
+            pane.FloatingPosition(place.window.x, place.window.y).FloatingSize(place.window.w, place.window.h);
+        if (place.floating)
+            pane.Float();
+        else
+            pane.Dock();
+    }
+    apply_sidebar_grip();
+    m_aui_mgr.keep_floating_panes_on_screen();
+}
+
+void Plater::priv::apply_columns(ColumnsLayout layout)
+{
+    SidebarSections::separate(layout.arrangement, layout.places);
+    sidebar->place_sections(layout.arrangement);
+    place_columns(layout);
+    m_aui_mgr.forget_column_docks();
+    update_sidebar(true);
+    sidebar->relayout_sections();
+}
+
+void Plater::priv::change_columns(const ColumnsLayout &layout)
+{
+    apply_columns(layout);
+    save_window_layout();
+    // Kept even if the program ends unexpectedly.
+    wxGetApp().app_config->save();
+    if (GLCanvas3D *canvas = q->get_current_canvas3D(); canvas != nullptr) {
+        canvas->set_as_dirty();
+        canvas->request_extra_frame();
+    }
+}
+
+// The window of a column without the Process section is as high as its sections; one with it has a smallest height.
+void Plater::priv::fit_floating_columns()
+{
+    m_fit_columns = false;
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        const wxAuiPaneInfo &pane  = m_aui_mgr.GetPane(sidebar->column_window(i));
+        wxFrame *            frame = pane.IsOk() && pane.IsFloating() ? pane.frame : nullptr;
+        if (frame == nullptr || sidebar->arrangement().column(i).empty())
+            continue;
+        const SidebarColumn *column = sidebar->column(i);
+        const wxSize         decor  = frame->GetSize() - frame->GetClientSize();
+        const int            min_w  = 42 * wxGetApp().room_em_unit() + decor.x;
+        const int            screen = std::max(0, wxDisplay::GetFromWindow(frame)); // wxNOT_FOUND while it is off the screens
+        const int            max_h  = wxDisplay(unsigned(screen)).GetClientArea().GetHeight();
+        // With the Process section: its title, the preset, the page tabs and a few settings.
+        const int height = std::min(column->fixed_height() + decor.y + (column->grows() ? 10 * SidebarProps::RowHeight(sidebar) : 0), max_h);
+        const wxSize smallest(min_w, height), largest(wxDefaultCoord, column->grows() ? wxDefaultCoord : height);
+        if (frame->GetMinSize() != smallest || frame->GetMaxSize() != largest)
+            frame->SetSizeHints(smallest, largest);
+        const wxSize size = frame->GetSize(), wanted(std::max(size.x, min_w), column->grows() ? std::max(size.y, height) : height);
+        if (wanted != size)
+            frame->SetSize(wanted);
+    }
+}
+
+// wxAUI has no event for a column that was dragged somewhere else or made wider.
+void Plater::priv::watch_columns()
+{
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+        wxAuiPaneInfo &pane = m_aui_mgr.GetPane(sidebar->column_window(i));
+        if (pane.IsShown() && pane.IsDocked() && pane.rect.GetWidth() > 0)
+            pane.BestSize(pane.rect.GetWidth(), pane.best_size.GetHeight());
+    }
+    if (m_fit_columns)
+        fit_floating_columns();
+    if (!sidebar_layout.is_enabled || !q->is_active_project() || wxGetMouseState().LeftIsDown())
+        return;
+    const ColumnsLayout now = columns_layout();
+    if (m_columns_seen && m_columns_seen->same(now))
+        return;
+    const bool first = !m_columns_seen;
+    fit_floating_columns();
+    if (first) {
+        m_columns_seen   = now;
+        s_columns_layout = now;
+    } else
+        save_window_layout();
+}
+
+void Plater::priv::save_window_layout()
+{
+    if (!sidebar_layout.is_enabled)
+        return;
+    // Reset show state
+    auto &     sidebar = m_aui_mgr.GetPane(this->sidebar);
+    const bool shown   = sidebar.IsShown();
+    sidebar.Show(!sidebar_layout.is_collapsed);
+    // Saved with a caption bar and no text in it, and without the other columns, as earlier versions know it.
+    sidebar.Caption("").CaptionVisible(true).Gripper(false).GripperTop(false);
+    const std::string layout = SidebarSections::without_panes(m_aui_mgr.SavePerspective().utf8_string(), {COLUMN_PANES[1], COLUMN_PANES[2]});
+    sidebar.Show(shown);
+    apply_sidebar_grip();
+    AppConfig *         config  = wxGetApp().app_config;
+    const ColumnsLayout columns = columns_layout();
+    config->set("window_layout", layout);
+    if (const std::string sections = SidebarSections::save(columns.arrangement, columns.places); !sections.empty())
+        config->set(SECTIONS_KEY, sections);
+    else if (config->has(SECTIONS_KEY))
+        config->erase("app", SECTIONS_KEY);
+    if (!TextSize::is_default() || config->has(TextSize::LAYOUT_KEY))
+        config->set(TextSize::LAYOUT_KEY, std::to_string(TextSize::percent()));
+    m_columns_seen = columns;
+    if (q->is_active_project())
+        s_columns_layout = columns;
+}
+
+Sidebar::DockingState Plater::priv::column_docking_state(size_t column) const
+{
+    const wxAuiPaneInfo &pane = const_cast<AuiMgr &>(m_aui_mgr).GetPane(sidebar->column_window(column));
+    if (!sidebar_layout.is_enabled || pane.IsFloating())
+        return Sidebar::None;
+    return pane.dock_direction == wxAUI_DOCK_RIGHT ? Sidebar::Right : Sidebar::Left;
 }
 
 Sidebar::DockingState Plater::priv::get_sidebar_docking_state() {
-    if (!sidebar_layout.is_enabled) {
-        return Sidebar::None;
-    }
-
-    const auto& sidebar = m_aui_mgr.GetPane(this->sidebar);
-    if(sidebar.IsFloating()) {
-        return Sidebar::None;
-    }
-
-    return sidebar.dock_direction == wxAUI_DOCK_RIGHT ? Sidebar::Right : Sidebar::Left;
+    const ColumnsLayout layout = columns_layout();
+    const auto          column = SidebarSections::main_column(layout.arrangement, layout.places);
+    return column ? column_docking_state(*column) : Sidebar::None;
 }
 
 void Plater::priv::reset_all_gizmos()
@@ -17848,21 +18368,9 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     // BBS
     m_saved_timestamp = m_backup_timestamp = size_t(-1);
 
-    // Save window layout
-    if (sidebar_layout.is_enabled) {
-        // Reset show state
-        auto& sidebar = m_aui_mgr.GetPane(this->sidebar);
-        if (!sidebar_layout.is_collapsed && !sidebar.IsShown()) {
-            sidebar.Show();
-        }
-        // Saved with a caption, as earlier versions know it.
-        sidebar.CaptionVisible(true).Gripper(false).GripperTop(false);
-        auto layout = m_aui_mgr.SavePerspective();
-        apply_sidebar_grip();
-        wxGetApp().app_config->set("window_layout", layout.utf8_string());
-        if (!TextSize::is_default() || wxGetApp().app_config->has(TextSize::LAYOUT_KEY))
-            wxGetApp().app_config->set(TextSize::LAYOUT_KEY, std::to_string(TextSize::percent()));
-    }
+    // The layout is the window's: a project in the background may have an older one.
+    if (q->is_active_project())
+        save_window_layout();
 }
 
 void Plater::priv::center_selection()
@@ -20628,7 +21136,7 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
                     // here). This showed a dialog with no text and then used the null pointer; say what is
                     // wrong, put the combo back on the printer that is selected and leave everything as it is.
                     BOOST_LOG_TRIVIAL(error) << "on_select_preset: no system printer preset for the model " << preset_name;
-                    MessageDialog dlg(this->sidebar, _L("The printer preset was not found, please reselect."),
+                    MessageDialog dlg(this->sidebar->column_window(SidebarSections::Section::Printer), _L("The printer preset was not found, please reselect."),
                                       wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Warning"), wxOK | wxICON_WARNING);
                     dlg.ShowModal();
                     combo->update();
@@ -21971,11 +22479,7 @@ void Plater::priv::apply_color_mode()
     const bool is_dark         = wxGetApp().dark_mode();
     wxColour   orca_color      = wxColour(59, 68, 70);//wxColour(ColorRGBA::ORCA().r_uchar(), ColorRGBA::ORCA().g_uchar(), ColorRGBA::ORCA().b_uchar());
     orca_color                 = is_dark ? StateColor::darkModeColorFor(orca_color) : StateColor::lightModeColorFor(orca_color);
-    wxColour sash_color = is_dark ? wxColour(38, 46, 48) : wxColour(206, 206, 206);
-    m_aui_mgr.GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR, sash_color);
-    m_aui_mgr.GetArtProvider()->SetColour(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR, *wxWHITE);
-    m_aui_mgr.GetArtProvider()->SetColour(wxAUI_DOCKART_SASH_COLOUR, sash_color);
-    m_aui_mgr.GetArtProvider()->SetColour(wxAUI_DOCKART_BORDER_COLOUR, is_dark ? *wxBLACK : wxColour(165, 165, 165));
+    m_aui_mgr.apply_colours(is_dark);
 
     if (sidebar)
         sidebar->update_color_mix_panel();
@@ -23918,6 +24422,9 @@ void Plater::on_project_hidden()
     }
     p->auto_reslice_timer.Stop();
     p->auto_reslice_pending = false;
+    if (p->sidebar_layout.is_enabled)
+        Plater::priv::s_columns_layout = p->columns_layout(); // the next project takes it over
+    p->m_aui_mgr.hide_floating_frames();                      // on_project_shown() brings them back
 }
 
 void Plater::on_project_shown()
@@ -23932,7 +24439,10 @@ void Plater::on_project_shown()
     if (MainFrame *frame = wxGetApp().mainframe; frame != nullptr && frame->m_tabpanel != nullptr) {
         const int sel          = frame->m_tabpanel->GetSelection();
         p->sidebar_layout.show = sel == MainFrame::tp3DEditor || sel == MainFrame::tpPreview;
-        p->update_sidebar(true);
+        if (const auto &columns = Plater::priv::s_columns_layout; columns && !columns->same(p->columns_layout()))
+            p->apply_columns(*columns);
+        else
+            p->update_sidebar(true);
     }
     if (GLCanvas3D *canvas = get_current_canvas3D())
         canvas->set_as_dirty();
@@ -27476,6 +27986,50 @@ void Plater::enable_sidebar(bool enabled) { p->enable_sidebar(enabled); }
 bool Plater::is_sidebar_collapsed() const { return p->sidebar_layout.is_collapsed; }
 void Plater::collapse_sidebar(bool collapse) { p->collapse_sidebar(collapse); }
 Sidebar::DockingState Plater::get_sidebar_docking_state() const { return p->get_sidebar_docking_state(); }
+
+Sidebar::DockingState Plater::get_section_docking_state(SidebarSections::Section section) const
+{
+    return p->column_docking_state(p->sidebar->arrangement().column_of(section));
+}
+
+bool Plater::can_move_sidebar_section(SidebarSections::Section section, SidebarSections::Move move) const
+{
+    const priv::ColumnsLayout layout = p->columns_layout();
+    return p->sidebar_layout.is_enabled && SidebarSections::can_move(layout.arrangement, layout.places, section, move);
+}
+
+void Plater::move_sidebar_section(SidebarSections::Section section, SidebarSections::Move move, const wxPoint &screen_pos)
+{
+    // After the menu's event and any 3D frame: the panes are laid out again.
+    CallAfter([this, section, move, screen_pos] {
+        priv::ColumnsLayout layout = p->columns_layout();
+        const wxWindow *    panel  = p->sidebar->section_panel(section);
+        // The new window opens with the section's title under the pointer.
+        const wxPoint at = screen_pos.IsFullySpecified() ? screen_pos - FromDIP(wxPoint(40, 12)) :
+                                                           panel->GetScreenPosition() + FromDIP(wxPoint(40, 40));
+        const wxSize  size(panel->GetSize().GetWidth() + FromDIP(16), std::max(panel->GetSize().GetHeight() + FromDIP(40), FromDIP(200)));
+        if (SidebarSections::apply_move(layout.arrangement, layout.places, section, move, {at.x, at.y, size.x, size.y}))
+            p->change_columns(layout);
+        // It is in sight, wherever it is now.
+        reveal_sidebar_section(section);
+    });
+}
+
+void Plater::raise_sidebar_section(SidebarSections::Section section)
+{
+    const wxAuiPaneInfo &pane = p->m_aui_mgr.GetPane(p->sidebar->column_window(section));
+    if (pane.IsFloating() && pane.frame != nullptr && pane.frame->IsShown())
+        pane.frame->Raise();
+}
+
+void Plater::reveal_sidebar_section(SidebarSections::Section section)
+{
+    if (!p->sidebar_layout.is_enabled)
+        return;
+    if (p->sidebar_layout.is_collapsed)
+        p->collapse_sidebar(false);
+    raise_sidebar_section(section);
+}
 
 void Plater::reset_window_layout() { p->reset_window_layout(); }
 
@@ -32959,6 +33513,7 @@ void Plater::sys_color_changed()
 {
     p->preview->sys_color_changed();
     p->sidebar->sys_color_changed();
+    p->m_aui_mgr.apply_colours(wxGetApp().dark_mode());
     p->menus.sys_color_changed();
     if (p->m_select_machine_dlg) p->m_select_machine_dlg->sys_color_changed();
 
