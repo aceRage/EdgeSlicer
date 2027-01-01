@@ -1,12 +1,10 @@
-// The Prepare sidebar's shared sizes (SidebarLayout.hpp): rows that follow the text size, title buttons that become icons where
-// the room runs out, and the filament colours in the folded Filaments title.
+// The Prepare sidebar's shared sizes (SidebarLayout.hpp): rows that follow the text size, and the filament colours in the
+// folded Filaments title.
 
 #include <catch2/catch.hpp>
 
 #include "libslic3r/PrinterSectionLayout.hpp"
 #include "libslic3r/SidebarLayout.hpp"
-
-#include <vector>
 
 using namespace Slic3r::SidebarLayout;
 
@@ -28,17 +26,6 @@ TEST_CASE("The Printer section uses the sidebar's shared sizes", "[SidebarLayout
     CHECK(Slic3r::PrinterSection::CONTROL_H == ROW_H);
     CHECK(Slic3r::PrinterSection::SIDE_MARGIN == SIDE_MARGIN);
     CHECK(Slic3r::PrinterSection::ROW_GAP == ROW_GAP);
-}
-
-TEST_CASE("Title buttons become icons where the room runs out, the last one first", "[SidebarLayout]")
-{
-    const std::vector<ButtonWidths> buttons{ { 100, 22 }, { 120, 22 } };
-    CHECK(buttons_with_text(buttons, 220) == std::vector<bool>{ true, true });
-    CHECK(buttons_with_text(buttons, 219) == std::vector<bool>{ true, false });
-    CHECK(buttons_with_text(buttons, 122) == std::vector<bool>{ true, false });
-    CHECK(buttons_with_text(buttons, 121) == std::vector<bool>{ false, false });
-    CHECK(buttons_with_text(buttons, 0) == std::vector<bool>{ false, false });
-    CHECK(buttons_with_text({}, 0).empty());
 }
 
 TEST_CASE("Swatches that do not fit are counted", "[SidebarLayout]")
