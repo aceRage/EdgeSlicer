@@ -197,7 +197,7 @@ ViewMenuEntry place_entry(Tab& tab, const wxString& text, const FrequentPage& pa
     return out;
 }
 
-// What to do with a section of "Frequent". One without settings here is not on the page: it is passed in one go.
+// What to do with a section of "Frequent". One that is not on show here is passed in one go.
 std::vector<ViewMenuEntry> frequent_section_entries(Tab& tab, const Page& page, const CustomViewSets& sets, const std::string& id)
 {
     std::vector<ViewMenuEntry> out;
@@ -206,11 +206,8 @@ std::vector<ViewMenuEntry> frequent_section_entries(Tab& tab, const Page& page, 
         return out;
     out.push_back(name_entry(tab, _L("Rename section") + dots, frequent_section_title(sets.frequent_list()[at]),
                              [id](CustomViewSets& s, const std::string& name) { s.rename_frequent_section(id, name); }));
-    std::vector<std::string> shown;
-    for (const ConfigOptionsGroupShp& group : page.m_optgroups)
-        if (sets.frequent_section(group->view_key) > 0)
-            shown.push_back(group->view_key);
-    const auto here = std::find(shown.begin(), shown.end(), id);
+    const std::vector<std::string> shown = tab.foldable_sections(page);
+    const auto                     here  = std::find(shown.begin(), shown.end(), id);
     for (const bool up : {true, false}) {
         const bool        can   = here != shown.end() && (up ? here != shown.begin() : here + 1 != shown.end());
         const std::string other = can ? *(up ? here - 1 : here + 1) : std::string();
