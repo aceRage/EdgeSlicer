@@ -61,7 +61,7 @@ TEST_CASE("Print settings carry: key classification", "[Preset][PrintSettingsCar
                              "process_flow_support", "standby_temperature_delta", "ooze_prevention", "enable_prime_tower", "prime_volume",
                              "prime_tower_width", "prime_tower_brim_width", "wipe_tower_rotation_angle", "wipe_tower_x", "wipe_tower_no_sparse_layers",
                              "filename_format", "enable_arc_fitting", "timelapse_type", "exclude_object", "gcode_label_objects",
-                             "flush_into_infill", "toolchange_ordering", "default_jerk", "default_junction_deviation", "post_process",
+                             "flush_into_infill", "flush_light_wall_protection", "toolchange_ordering", "default_jerk", "default_junction_deviation", "post_process",
                              "xy_hole_compensation", "elefant_foot_compensation", "elefant_foot_layers_density" }) {
         INFO(key);
         CHECK(print_carry_is_printer_coupled(key));

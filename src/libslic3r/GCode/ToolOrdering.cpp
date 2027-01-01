@@ -484,6 +484,9 @@ unsigned int LayerTools::extruder(const ExtrusionEntityCollection &extrusions, c
     // collection that never prints with it.
     if (extrusions.image_row_extruder_1based != 0)
         return resolve_mixed_1based(extrusions.image_row_extruder_1based) - 1;
+    // EdgeSlicer, light wall protection: the band prints with the walls' filament.
+    if (extrusions.light_wall_band)
+        return wall_filament(region);
     if (extrusions.has_infill()) {
         const ExtrusionRole role = extrusions.entities.empty() ? erNone : extrusions.entities.front()->role();
         if (internal_solid_infill_uses_sparse_filament(region, role))
@@ -1444,6 +1447,14 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                     layer_tools.extruders.emplace_back(resolve_mixed(fill->image_row_extruder_1based,
                                                                       layerCount, float(layer->print_z),
                                                                       float(layer->height), &object));
+                    layer_tools.has_object = true;
+                    continue;
+                }
+
+                // EdgeSlicer, light wall protection: the band needs the walls' filament on this layer even where flushing
+                // into objects leaves the walls to other filaments. The G-code asks the same LayerTools::wall_filament().
+                if (fill->light_wall_band) {
+                    layer_tools.extruders.emplace_back(layer_tools.wall_filament(region) + 1);
                     layer_tools.has_object = true;
                     continue;
                 }
@@ -3667,6 +3678,11 @@ int WipingExtrusions::last_nonsoluble_extruder_on_layer(const PrintConfig& print
 // Decides whether this entity could be overridden
 bool WipingExtrusions::is_overriddable(const ExtrusionEntityCollection& eec, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) const
 {
+    // EdgeSlicer, light wall protection: the band hides flushed colours, so it never takes one, also not when the whole
+    // object may (flush_into_objects).
+    if (eec.light_wall_band)
+        return false;
+
     if (print_config.filament_soluble.get_at(m_layer_tools->extruder(eec, region)))
         return false;
 

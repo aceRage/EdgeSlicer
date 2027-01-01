@@ -8963,6 +8963,24 @@ CustomViewStore& GUI_App::custom_view()
     return m_custom_view;
 }
 
+const SettingsFolds& GUI_App::settings_folds()
+{
+    if (!m_settings_folds_read) {
+        m_settings_folds_read = true;
+        m_settings_folds.parse(app_config->get(SettingsFolds::config_key));
+    }
+    return m_settings_folds;
+}
+
+bool GUI_App::fold_settings_section(SettingsFoldKind kind, const std::string& page, const std::string& section, bool folded)
+{
+    settings_folds();
+    if (!m_settings_folds.set(kind, page, section, folded))
+        return false;
+    app_config->set(SettingsFolds::config_key, m_settings_folds.text());
+    return true;
+}
+
 ViewChoice GUI_App::custom_view_base()
 {
     return custom_view().has_layout() ? m_custom_view.layout().base : view_choice(app_config->get("user_mode"), std::string());

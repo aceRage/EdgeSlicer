@@ -34,6 +34,7 @@ ExtrusionEntityCollection& ExtrusionEntityCollection::operator=(const ExtrusionE
     this->print_before_walls = other.print_before_walls;
     this->image_row_extruder_1based = other.image_row_extruder_1based;
     this->ironed_surface            = other.ironed_surface;
+    this->light_wall_band           = other.light_wall_band;
     return *this;
 }
 
@@ -44,6 +45,7 @@ void ExtrusionEntityCollection::swap(ExtrusionEntityCollection &c)
     std::swap(this->print_before_walls, c.print_before_walls);
     std::swap(this->image_row_extruder_1based, c.image_row_extruder_1based);
     std::swap(this->ironed_surface, c.ironed_surface);
+    std::swap(this->light_wall_band, c.light_wall_band);
 }
 
 void ExtrusionEntityCollection::clear()

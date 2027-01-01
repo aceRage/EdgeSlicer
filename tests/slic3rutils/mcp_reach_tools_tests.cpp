@@ -50,17 +50,17 @@ std::string check(const char* name, const char* args) { return validate_argument
 
 TEST_CASE("the settings reach commands are registered as reads and changes", "[Mcp][McpReach]")
 {
-    for (const char* name : {"settings_list_pages", "project_get_settings"}) {
+    for (const char* name : {"settings_list_pages", "settings_groups", "project_get_settings"}) {
         INFO(name);
         CHECK(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Inspect);
     }
-    for (const char* name : {"settings_page_select", "project_set_settings", "view_set", "window_set", "settings_set", "project_open"}) {
+    for (const char* name : {"settings_page_select", "settings_group_fold", "project_set_settings", "view_set", "window_set", "settings_set", "project_open"}) {
         INFO(name);
         CHECK_FALSE(tool(name).read_only);
         CHECK(tool(name).guard == GuardClass::Mutate);
     }
-    for (const char* name : {"settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings"}) {
+    for (const char* name : {"settings_list_pages", "settings_page_select", "settings_groups", "settings_group_fold", "project_get_settings", "project_set_settings"}) {
         INFO(name);
         CHECK(tool(name).listed);
         CHECK(tool(name).description.size() > 100);
@@ -96,6 +96,21 @@ TEST_CASE("settings_list_pages and settings_page_select take the panel's words",
     CHECK_FALSE(check("settings_page_select", R"({"region": "object"})").empty());
     CHECK_FALSE(check("settings_page_select", R"({"page": 3})").empty());
     CHECK_FALSE(check("settings_page_select", R"({"tab": "Support"})").empty());
+    CHECK(check("settings_page_select", R"({"region": "global", "setting": "seam_position"})").empty());
+    CHECK_FALSE(check("settings_page_select", R"({"setting": 1})").empty());
+}
+
+TEST_CASE("settings_groups and settings_group_fold take a window and a group", "[Mcp][McpReach]")
+{
+    CHECK(check("settings_groups", "{}").empty());
+    CHECK(check("settings_groups", R"({"where": "filament"})").empty());
+    CHECK_FALSE(check("settings_groups", R"({"where": "object"})").empty());
+
+    CHECK(check("settings_group_fold", R"({"expanded": false})").empty());
+    CHECK(check("settings_group_fold", R"({"group": "Seam", "expanded": true, "where": "process"})").empty());
+    CHECK_FALSE(check("settings_group_fold", R"({"group": "Seam"})").empty()); // expanded is required
+    CHECK_FALSE(check("settings_group_fold", R"({"expanded": "no"})").empty());
+    CHECK(gcode_viewer_rule("settings_group_fold") == GcodeViewerRule::Runs);
 }
 
 TEST_CASE("project_get_settings and project_set_settings take a plate and the tower keys", "[Mcp][McpReach]")

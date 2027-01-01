@@ -88,8 +88,11 @@ std::string first_letter(const std::string &name)
 
 int SettingsPageTabs::render(ImGuiWrapper &imgui, bool dark, const ImVec4 &changes_colour, const IconSource &icons)
 {
-    if (!shown())
+    m_right_clicked = -1;
+    if (!shown()) {
+        m_right_pressed = -1;
         return -1;
+    }
     const Metrics &m       = m_metrics;
     const Colours  c       = colours();
     const float    line    = m.gap;
@@ -148,6 +151,14 @@ int SettingsPageTabs::render(ImGuiWrapper &imgui, bool dark, const ImVec4 &chang
             const Box dot = mark_box(cell, mark, 0.f, m);
             list.AddCircleFilled({dot.x + dot.width / 2, dot.y + dot.height / 2}, dot.width / 2, changed);
         }
+    }
+    // A right-click as the tabs take it: pressed and released on one icon.
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+        m_right_pressed = hovered;
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+        if (hovered == m_right_pressed)
+            m_right_clicked = hovered;
+        m_right_pressed = -1;
     }
     imgui.end();
     ImGui::PopStyleVar(3);
