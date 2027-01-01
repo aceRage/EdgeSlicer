@@ -565,6 +565,16 @@ TEST_CASE("Where a dragged section lands", "[SidebarSections]")
         const Dragged floating{1, Printer};
         CHECK(drop_at(a, places, floating, 950, 510, true, scene) == Drop{Drop::Kind::Window});
         CHECK(drop_at(a, places, floating, 300, 100, true, scene) == joins(0, 0));
+        // Dragged by its title bar it is always under the pointer: what lies below it counts.
+        for (const Dragged &what : {floating, Dragged{1, {}}}) {
+            CAPTURE(what.section.has_value());
+            places[1].window = {1690, 480, 420, 240};
+            CHECK(drop_at(a, places, what, 2099, 500, true, scene_of(a, places)) == docks(Side::Right, 0));
+            CHECK(drop_at(a, places, what, 2099, 500, false, scene_of(a, places)) == Drop{Drop::Kind::Window});
+            CHECK(drop_at(a, places, what, 1800, 500, true, scene_of(a, places)) == Drop{Drop::Kind::Window});
+            places[1].window = {250, 90, 420, 240};
+            CHECK(drop_at(a, places, what, 300, 100, true, scene_of(a, places)) == joins(0, 0));
+        }
         // Over a window the docked column below it does not count.
         places[1].window = {90, 60, 420, 240};
         const Scene over = scene_of(a, places);
