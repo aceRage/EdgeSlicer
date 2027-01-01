@@ -751,6 +751,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/BirdsEyeCamera.hpp
     GUI/FilamentCommands.hpp
     GUI/SnapmakerLan.hpp
+    GUI/U1LanSend.cpp
+    GUI/U1LanSend.hpp
     GUI/RemoteHub.cpp
     GUI/RemoteHub.hpp
     GUI/HubEventDedupe.hpp

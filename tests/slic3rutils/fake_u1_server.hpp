@@ -114,6 +114,8 @@ private:
                 sys["product_info"] = { { "machine_type", m_setup.model }, { "serial_number", m_setup.serial }, { "device_name", m_setup.name } };
             return { 200, json{ { "result", { { "system_info", sys } } } }.dump() };
         }
+        if (path == "/server/info")
+            return { 200, json{ { "result", { { "klippy_state", "ready" }, { "klippy_connected", true } } } }.dump() };
         if (path == "/printer/info")
             return { 200, json{ { "result", { { "hostname", m_setup.name }, { "state", "ready" } } } }.dump() };
         if (path == "/printer/objects/query")

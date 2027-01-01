@@ -1479,9 +1479,10 @@ void prefer_lan(json& printers)
 // --------------------------------------------------------------- sending ----
 
 bool upload(const Device& d, const std::string& source_path, const std::string& filename, std::function<void(int)> progress,
-            std::string& error, int stall_s)
+            std::string& error, int stall_s, const std::function<bool()>& cancelled)
 {
-    bool ok = false;
+    bool ok      = false;
+    bool stopped = false; // by `cancelled`
     // No time limit for the whole upload - a big file on slow Wi-Fi takes as long as it takes - but
     // one that stops moving is given up: curl's progress callback runs about once a second even
     // when nothing goes out, and a printer that stopped reading would otherwise hang the send for good.
@@ -1503,8 +1504,13 @@ bool upload(const Device& d, const std::string& source_path, const std::string& 
         .form_add_file("file", fs::path(source_path), filename)
         .on_progress([&](Http::Progress prog, bool& cancel) {
             cancel = false;
-            if (stalled)
+            if (stalled || stopped)
                 return;
+            if (cancelled && cancelled()) {
+                stopped = true;
+                cancel  = true;
+                return;
+            }
             const Clock::time_point now = Clock::now();
             answering                   = prog.ultotal > 0 && prog.ulnow >= prog.ultotal;
             const int limit_s           = answering ? stall_s * UPLOAD_ANSWER_FACTOR : stall_s;
@@ -1535,6 +1541,10 @@ bool upload(const Device& d, const std::string& source_path, const std::string& 
     if (stalled) {
         error = answering ? "the printer took the whole file but did not answer for " + std::to_string(stall_s * UPLOAD_ANSWER_FACTOR) + " s" :
                             "the printer stopped taking the file: nothing was sent for " + std::to_string(stall_s) + " s";
+        ok    = false;
+    }
+    if (stopped) {
+        error = "the upload was cancelled";
         ok    = false;
     }
     return ok;
@@ -1700,6 +1710,33 @@ std::string nozzle_misfit(const FileFilament& filament, const Toolhead& head)
     if (filament.flow == "high_flow" && !head.flow.empty() && head.flow != "high_flow")
         return who + "High Flow" + at + "Standard one (as set on the printer); pick a toolhead with a High Flow nozzle or slice for this one";
     return "";
+}
+
+std::vector<MapFault> mapping_faults(const std::vector<FileFilament>& filaments, const std::vector<int>& mapping,
+                                     const std::vector<Toolhead>& heads)
+{
+    using Kind = MapFault::Kind;
+    std::vector<MapFault> missing, nozzles, empty;
+    for (const FileFilament& f : filaments) {
+        if (!f.used)
+            continue;
+        const int h = f.index >= 0 && (size_t) f.index < mapping.size() ? mapping[(size_t) f.index] : -1;
+        if (h < 0)
+            missing.push_back({ Kind::Unmapped, f.index, -1, "" });
+        else if (heads.empty())
+            continue;
+        else if (h >= (int) heads.size())
+            missing.push_back({ Kind::NoSuchToolhead, f.index, h, "" });
+        else {
+            if (std::string why = nozzle_misfit(f, heads[(size_t) h]); !why.empty())
+                nozzles.push_back({ Kind::Nozzle, f.index, h, std::move(why) });
+            if (!heads[(size_t) h].loaded)
+                empty.push_back({ Kind::Empty, f.index, h, "" });
+        }
+    }
+    missing.insert(missing.end(), nozzles.begin(), nozzles.end());
+    missing.insert(missing.end(), empty.begin(), empty.end());
+    return missing;
 }
 
 std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads)

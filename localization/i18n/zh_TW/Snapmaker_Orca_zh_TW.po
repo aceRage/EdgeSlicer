@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:27-0600\n"
+"POT-Creation-Date: 2027-01-01 14:39-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -16988,6 +16988,11 @@ msgstr "否，停止"
 
 msgid "Don't ask again (only if you choose \"Yes, Continue\")"
 msgstr "不再詢問（僅在您選擇「是，繼續」時）"
+
+msgid ""
+"The printer picked on the Device tab is not in the list of printers any "
+"more. Pick another one there."
+msgstr ""
 
 msgid "Open multiACE preflight"
 msgstr "打開 multiACE 預檢"
@@ -56749,6 +56754,90 @@ msgid ""
 "Tool changes are not primed in the infill with a smooth timelapse, which "
 "needs the prime tower."
 msgstr "平滑縮時攝影需要換料塔，因此換刀後不會在填充中預擠出。"
+
+#, boost-format
+msgid "\"%1%\" is paused in a print (%2%)."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" is printing (%2%)."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% has no toolhead."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is set to toolhead %2%, which this printer does not have."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is set to toolhead %2%, which is empty."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but toolhead %3% has a %4% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a High Flow nozzle, but toolhead %2% has a "
+"Standard one."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The printer at %1% is not \"%2%\" any more: another U1 (\"%3%\") answers "
+"there. Correct the address in the Devices window."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not \"%2%\" any more: it does not answer as a Snapmaker "
+"U1. Correct the address in the Devices window."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" does not answer at %2%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" asks for a login, so nothing can be sent to it by its IP address."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" does not say what it is doing, so no print is started on it."
+msgstr ""
+
+msgid "Nothing was sent."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" did not report its toolheads."
+msgstr ""
+
+msgid "The file was uploaded, but the print was not started."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers."
+msgstr ""
+
+#, boost-format
+msgid "Send to \"%1%\" (%2%)"
+msgstr ""
+
+msgid ""
+"Pick another toolhead, or press Upload to send the file without starting it."
+msgstr ""
+
+msgid "The print was not started"
+msgstr ""
 
 #. hint:Precise wall
 msgid ""
