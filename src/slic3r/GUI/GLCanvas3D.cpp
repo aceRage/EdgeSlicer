@@ -4156,10 +4156,22 @@ void GLCanvas3D::render(bool only_init)
             right_margin = SLIDER_RIGHT_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
             bottom_margin = SLIDER_BOTTOM_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
         }
-        // From the bottom up: a column of the sidebar that ends in the upper half is not in the way, but in Preview the layers
-        // slider stands beside it all the way down.
-        right_margin += float(get_canvas_size().get_width()) -
-                        (m_canvas_type == ECanvasType::CanvasPreview ? get_panels_right() : get_free_right(0.5f * float(get_canvas_size().get_height())));
+        const float canvas_w = float(get_canvas_size().get_width());
+        if (m_canvas_type == ECanvasType::CanvasPreview)
+            right_margin += canvas_w - get_panels_right(); // the layers slider stands beside the columns all the way down
+        else {
+            // From the bottom up: a column of the sidebar that ends in the upper half is not in the way, and one at the bottom is
+            // passed above when there is no room for a notice beside it.
+            const float canvas_h = float(get_canvas_size().get_height()), middle = 0.5f * canvas_h, step = 10.f * get_scale();
+            const auto  room     = [&](float low) { return canvas_w - get_covered_left(middle, low) - get_covered_right(middle, low); };
+            float       low      = canvas_h;
+            while (low > middle && room(low) < std::min(canvas_w, 26.f * ImGui::GetFontSize()))
+                low -= step;
+            if (low <= middle)
+                low = canvas_h;
+            bottom_margin += canvas_h - low;
+            right_margin += canvas_w - get_free_right() + get_covered_right(middle, low) - get_covered_right();
+        }
         wxGetApp().plater()->get_notification_manager()->render_notifications(*this, get_overlay_window_width(), bottom_margin, right_margin);
         wxGetApp().plater()->get_dailytips()->render();
     }
@@ -12686,7 +12698,8 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, show_scroll ? (4.0f * f_scale) : (button_radius + margin_size + frame_padding + ImGui::GetStyle().WindowPadding.x));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, button_radius + margin_size);
 
-    imgui.set_next_window_pos(get_free_left(y_offset) + 5.0f * f_scale, canvas_h * 0 + y_offset, ImGuiCond_Always, 0, 0); // ORCA Add slight gap on left edge so toolbar looks like floating and it creates separation with sidebar
+    const float covered_left = m_page_tabs.inset(SettingsPageTabs::Side::Left) + get_covered_left(y_offset, y_offset + window_height);
+    imgui.set_next_window_pos(covered_left + 5.0f * f_scale, canvas_h * 0 + y_offset, ImGuiCond_Always, 0, 0); // ORCA Add slight gap on left edge so toolbar looks like floating and it creates separation with sidebar
     imgui.set_next_window_size(window_width, window_height, ImGuiCond_Always);
 
     if (show_scroll)
@@ -13309,8 +13322,31 @@ void GLCanvas3D::_render_assemble_control()
     const float item_spacing = imgui->get_item_spacing().x;
     ImVec2 window_padding = ImGui::GetStyle().WindowPadding;
 
-    imgui->set_next_window_pos(canvas_w / 2, canvas_h - 10.0f * get_scale(), ImGuiCond_Always, 0.5f, 1.0f);
+    float center = canvas_w / 2, bottom = canvas_h - 10.0f * get_scale();
+    // Edge: with columns of the sidebar over the view, the lowest place that is wide enough between them and beside the view cube.
+    if (get_covered_left(0.5f * canvas_h) + get_covered_right(0.5f * canvas_h) > 0.f) {
+        const Vec4f &last = m_assemble_control;
+        float        cube = 128.0f * get_scale();
+#ifdef WIN32
+        cube *= float(get_dpi_for_window(wxGetApp().GetTopWindow())) / float(DPI_DEFAULT);
+#endif // WIN32
+        cube += 3.5f * ImGui::GetFontSize(); // its "Fit in all view" button
+        const auto room_at = [&](float low) {
+            const float left = get_covered_left(low - (last[3] - last[1]), low) + (low > canvas_h - cube ? cube : 0.f);
+            return std::pair<float, float>(left, canvas_w - get_covered_right(low - (last[3] - last[1]), low));
+        };
+        float low = bottom;
+        while (low > 0.5f * canvas_h && room_at(low).second - room_at(low).first < last[2] - last[0])
+            low -= 10.0f * get_scale();
+        if (low > 0.5f * canvas_h)
+            bottom = low;
+        const auto [left, right] = room_at(bottom);
+        center = 0.5f * (left + right);
+    }
+    imgui->set_next_window_pos(center, bottom, ImGuiCond_Always, 0.5f, 1.0f);
     imgui->begin(_L("Assemble Control"), ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
+    const ImVec2 control_pos = ImGui::GetWindowPos(), control_size = ImGui::GetWindowSize();
+    m_assemble_control = Vec4f(control_pos.x, control_pos.y, control_pos.x + control_size.x, control_pos.y + control_size.y);
 
     ImGui::AlignTextToFramePadding();
     float tip_icon_size;
@@ -13444,7 +13480,10 @@ void GLCanvas3D::_render_assemble_info() const
     ImGui::PushFont(font);
     ImGui::PopFont();
     float margin = 10.0f * get_scale();
-    imgui->set_next_window_pos(get_free_right(0.5f * canvas_h) - margin, canvas_h - margin, ImGuiCond_Always, 1.0f, 1.0f);
+    const float right = get_free_right(0.5f * canvas_h) - margin;
+    // Edge: above "Assemble Control" where that reaches below it.
+    const bool above = m_assemble_control[2] > right - caption_max - imgui->calc_text_size("0000.00 x 0000.00 x 0000.00"sv).x;
+    imgui->set_next_window_pos(right, above ? m_assemble_control[1] - margin : canvas_h - margin, ImGuiCond_Always, 1.0f, 1.0f);
     ImGuiWrapper::push_common_window_style(get_scale()); // ORCA use window style for popups with title
     imgui->begin(_L("Assembly Info"), ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
     font->Scale = origScale;

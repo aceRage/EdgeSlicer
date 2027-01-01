@@ -320,7 +320,7 @@ std::array<Rect, COUNT> compact_rects(const Arrangement &arrangement, const Plac
 
     std::array<int, COUNT> widths{}, heights{};
     for (const size_t column : columns) {
-        widths[column]  = places[column].width > 0 ? places[column].width : scene.width;
+        widths[column]  = std::max(places[column].width > 0 ? places[column].width : scene.width, min_width(arrangement, column, scene.min_widths));
         heights[column] = scene.frame;
         for (const Section section : arrangement.column(column))
             heights[column] += scene.heights[size_t(section)];

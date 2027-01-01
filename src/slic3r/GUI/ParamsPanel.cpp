@@ -410,8 +410,8 @@ void ParamsPanel::create_layout()
     if (m_top_panel) {
         m_mode_sizer = new wxBoxSizer( wxHORIZONTAL );
         m_mode_sizer->AddSpacer(FromDIP(SidebarProps::TitlebarMargin()));
-        m_mode_sizer->Add(m_process_icon, 0, wxALIGN_CENTER);
-        m_mode_sizer->Add( m_title_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()) );
+        m_mode_sizer->Add(m_process_icon, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()));
+        m_mode_sizer->Add( m_title_label, 0, wxALIGN_CENTER );
         m_mode_sizer->AddStretchSpacer(2);
         m_mode_sizer->Add(m_mode_region, 0, wxALIGN_CENTER);
         m_mode_sizer->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
@@ -526,6 +526,7 @@ void ParamsPanel::fit_title(int width)
     std::vector<int>              widths;
     for (wxWindow *part : parts)
         widths.push_back(m_mode_sizer->GetItem(part)->CalcMin().x);
+    widths.back() += FromDIP(SidebarProps::ElementSpacing()); // to the switch beside it
     const int shown   = SidebarLayout::parts_shown(widths, width - title_width(parts));
     bool      changed = false;
     for (int i = 0; i < int(parts.size()); ++i)

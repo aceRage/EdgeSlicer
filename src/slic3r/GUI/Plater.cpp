@@ -15872,13 +15872,12 @@ void Plater::priv::fit_floating_columns()
     m_fit_columns = false;
     bool wider    = false;
     for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
-        const wxAuiPaneInfo &pane  = m_aui_mgr.GetPane(sidebar->column_window(i));
-        wxFrame *            frame = pane.IsOk() && pane.IsFloating() ? pane.frame : nullptr;
+        wxAuiPaneInfo &pane  = m_aui_mgr.GetPane(sidebar->column_window(i));
+        wxFrame *      frame = pane.IsOk() && pane.IsFloating() ? pane.frame : nullptr;
         if (!pane.IsOk() || sidebar->arrangement().column(i).empty())
             continue;
         const int smallest_w = sidebar->min_column_width(i);
-        if (pane.window->GetMinSize().x != smallest_w)
-            pane.window->SetMinSize(wxSize(smallest_w, -1));
+        pane.MinSize(smallest_w, -1);
         if (frame == nullptr) {
             wider = wider || (pane.IsShown() && pane.rect.GetWidth() > 0 && pane.rect.GetWidth() < smallest_w);
             continue;

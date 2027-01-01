@@ -690,6 +690,7 @@ private:
     // Edge: the sidebar's settings pages as icons at the edge the sidebar is at.
     SettingsPageTabs m_page_tabs;
     float            m_toolbars_top{ 0.f };
+    Vec4f            m_assemble_control{ Vec4f::Zero() }; // Edge: left, top, right, bottom of "Assemble Control" in the last frame
 
     //BBS: add canvas type for assemble view usage
     ECanvasType m_canvas_type;
@@ -1148,9 +1149,8 @@ public:
     // Edge: what the sidebar's columns over the view take of its width between two heights.
     float get_covered_left(float from = 0.f, float to = 1e6f) const;
     float get_covered_right(float from = 0.f, float to = 1e6f) const;
-    // Edge: the left and right end of the width that is free for the view's own panels (below a height): all of it, or beside
-    // the sidebar's columns and the settings pages' icons (SettingsPageTabs) where those stick into the view.
-    float get_free_left(float below = 0.f) const { return m_page_tabs.inset(SettingsPageTabs::Side::Left) + get_covered_left(below); }
+    // Edge: the right end of the width that is free for the view's own panels (below a height): all of it, or beside the
+    // sidebar's columns and the settings pages' icons (SettingsPageTabs) where those stick into the view.
     float get_free_right(float below = 0.f) const { return float(get_canvas_size().get_width()) - m_page_tabs.inset(SettingsPageTabs::Side::Right) - get_covered_right(below); }
     const SettingsPageTabs& get_page_tabs() const { return m_page_tabs; }
     // Edge: the height where the toolbars at the top start: 0, or below the sidebar's columns over the view when those leave

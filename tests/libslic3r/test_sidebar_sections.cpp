@@ -800,6 +800,8 @@ TEST_CASE("Compact columns get narrower down to what their sections need, and be
     CHECK(widths(580) == std::array<int, 2>{300, 280});
     CHECK(widths(460) == std::array<int, 2>{200, 260});
     CHECK(widths(230) == std::array<int, 2>{100, 130});
+    places[2].width = 120; // saved with smaller texts
+    CHECK(widths(900) == std::array<int, 2>{400, 260});
 }
 
 TEST_CASE("A compact column is at the top or at the bottom of its side", "[SidebarSections]")
