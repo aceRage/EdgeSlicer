@@ -997,6 +997,12 @@ void TextCtrl::BUILD() {
         : builder2.build(m_parent, "", "", "", wxDefaultPosition, size, wxTE_PROCESS_ENTER);
     temp->SetLabel(_L(m_opt.sidetext));
 	auto text_ctrl = m_opt.multiline ? (wxTextCtrl *)temp : ((TextInput *) temp)->GetTextCtrl();
+    if (m_opt.multiline) {
+        // A box used again has the height of the setting it was for: start as a new one does.
+        text_ctrl->ChangeValue(wxEmptyString);
+        temp->InvalidateBestSize();
+        temp->SetInitialSize(size);
+    }
     text_ctrl->SetLabel(text_value);
     temp->SetSize(size);
     m_combine_side_text = !m_opt.multiline;
