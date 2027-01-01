@@ -237,11 +237,21 @@ TEST_CASE("Custom view: a button goes with the last setting of its section", "[C
 
 namespace {
 using Keys = std::vector<std::string>;
+// The settings without a section.
+Keys loose(const FrequentPage &page) { return page.empty() ? Keys() : page.front().keys; }
+CustomViewLayout frequent_file(const std::string &list, const std::string &sections)
+{
+    const CustomViewFile::Content content = CustomViewFile::parse(R"({ "layouts": { "default": { "process": { "hidden_pages": ["Others"], "frequent": )" +
+                                                                  list + R"(, "frequent_sections": )" + sections + " } } } }");
+    REQUIRE(content.ok);
+    REQUIRE(content.layout.process.page_hidden("Others"));
+    return content.layout;
+}
 Keys frequent_in(const std::string &list)
 {
-    const CustomViewFile::Content content = CustomViewFile::parse(R"({ "layouts": { "default": { "process": { "frequent": )" + list + " } } } }");
-    REQUIRE(content.ok);
-    return frequent_page_rows(&content.layout.process, false);
+    const FrequentPage page = frequent_page_rows(&frequent_file(list, "null").process, false);
+    CHECK(page.size() <= 1);
+    return loose(page);
 }
 } // namespace
 
@@ -252,9 +262,9 @@ TEST_CASE("Frequent page: the default list", "[CustomView]")
     for (const std::string &key : four)
         CHECK(print_config_def.has(key));
     // The other views, and the Custom one until the user changes it: on objects and parts only.
-    CHECK(frequent_page_rows(nullptr, true) == four);
+    CHECK(loose(frequent_page_rows(nullptr, true)) == four);
     CHECK(frequent_page_rows(nullptr, false).empty());
-    CHECK(frequent_page_rows(&untouched, true) == four);
+    CHECK(loose(frequent_page_rows(&untouched, true)) == four);
     CHECK(frequent_page_rows(&untouched, false).empty());
 }
 
@@ -268,21 +278,21 @@ TEST_CASE("Frequent page: add, remove and order", "[CustomView]")
 
     sets.set_frequent("seam_gap", true);
     CHECK(sets.on_frequent("seam_gap"));
-    CHECK(frequent_page_rows(&sets, false) == Keys{ "layer_height", "sparse_infill_density", "wall_loops", "enable_support", "seam_gap" });
+    CHECK(loose(frequent_page_rows(&sets, false)) == Keys{ "layer_height", "sparse_infill_density", "wall_loops", "enable_support", "seam_gap" });
     CHECK(frequent_page_rows(&sets, true) == frequent_page_rows(&sets, false));
     CHECK(frequent_page_rows(nullptr, false).empty());
     CHECK(sets.empty()); // nothing is hidden by it
 
     sets.set_frequent("layer_height", false);
     sets.swap_frequent("seam_gap", "wall_loops");
-    CHECK(sets.frequent_keys() == Keys{ "sparse_infill_density", "seam_gap", "enable_support", "wall_loops" });
+    CHECK(loose(sets.frequent_list()) == Keys{ "sparse_infill_density", "seam_gap", "enable_support", "wall_loops" });
     const CustomViewSets before = sets;
     sets.swap_frequent("seam_gap", "layer_height");
     CHECK(sets == before);
 
-    for (const std::string &key : Keys(sets.frequent_keys()))
+    for (const std::string &key : loose(sets.frequent_list()))
         sets.set_frequent(key, false);
-    CHECK(frequent_page_rows(&sets, true).empty());
+    CHECK(frequent_page_rows(&sets, true) == FrequentPage(1));
     sets.frequent.reset();
     CHECK(sets == CustomViewSets());
 }
@@ -322,7 +332,7 @@ TEST_CASE("Frequent page: the file", "[CustomView]")
     layout.process.set_frequent("seam_gap", true);
     const std::string text = CustomViewFile::serialize(layout, "");
     CHECK(CustomViewFile::parse(text).layout == layout);
-    layout.process.frequent = Keys(); // all removed is not the default
+    layout.process.frequent = FrequentPage(1); // all removed is not the default
     const std::string none = CustomViewFile::serialize(layout, text);
     CHECK(CustomViewFile::parse(none).layout == layout);
     layout.process.frequent.reset();
@@ -343,6 +353,177 @@ TEST_CASE("Frequent page: the file", "[CustomView]")
     CustomViewFile::Content content;
     REQUIRE(CustomViewFile::import_file(file, content) == CustomViewFile::ImportError::None);
     CHECK(content.layout == layout);
+}
+
+TEST_CASE("Frequent page: a section's name", "[CustomView]")
+{
+    CHECK(clean_frequent_name("  My & <b>walls</b>\t ") == "My & <b>walls</b>");
+    CHECK(clean_frequent_name("one\r\ntwo") == "one  two");
+    for (const std::string &empty : Keys{ "", "   ", "\t\n", "\x01", "\xC2\xA0", "\xE3\x80\x80 \xE2\x80\x8B" })
+        CHECK(clean_frequent_name(empty).empty());
+    // Cut by characters, never inside one.
+    std::string wall, sixty;
+    for (size_t i = 0; i < max_frequent_name + 5; ++i) {
+        wall += "\xE5\xA3\x81";
+        if (i < max_frequent_name)
+            sixty += "\xE5\xA3\x81";
+    }
+    CHECK(clean_frequent_name(wall) == sixty);
+    CHECK(clean_frequent_name(std::string(max_frequent_name - 1, 'a') + " b") == std::string(max_frequent_name - 1, 'a'));
+}
+
+TEST_CASE("Frequent page: sections", "[CustomView]")
+{
+    CustomViewSets sets;
+    CHECK(sets.add_frequent_section("  ").empty());
+    CHECK(sets == CustomViewSets());
+
+    const std::string mine = sets.add_frequent_section(" Mine "), again = sets.add_frequent_section("Mine");
+    REQUIRE(sets.frequent_list().size() == 3);
+    CHECK(mine != again); // the same name, another section
+    CHECK(mine.front() != '#');
+    CHECK(sets.frequent_list()[1].name == "Mine");
+    CHECK(loose(sets.frequent_list()).size() == 4);
+
+    sets.place_frequent("seam_gap", mine);
+    sets.place_frequent("wall_loops", mine);
+    sets.place_frequent("layer_height", mine, true);
+    CHECK(sets.frequent_list()[1].keys == Keys{ "layer_height", "seam_gap", "wall_loops" });
+    CHECK(loose(sets.frequent_list()) == Keys{ "sparse_infill_density", "enable_support" });
+    sets.place_frequent("seam_gap", again);
+    sets.place_frequent("seam_gap", "no such section");
+    CHECK(sets.frequent_section_of("seam_gap") == 2);
+    sets.place_frequent("wall_loops", ""); // out of its section
+    CHECK(loose(sets.frequent_list()) == Keys{ "sparse_infill_density", "enable_support", "wall_loops" });
+    sets.set_frequent("seam_gap", true); // it is there, and stays where it is
+    CHECK(sets.frequent_section_of("seam_gap") == 2);
+    {
+        const CustomViewSets before = sets;
+        sets.swap_frequent("seam_gap", "layer_height"); // of two sections
+        CHECK(sets == before);
+    }
+
+    CHECK_FALSE(sets.can_move_frequent_section(mine, true)); // the settings without a section stay first
+    CHECK_FALSE(sets.can_move_frequent_section(again, false));
+    CHECK_FALSE(sets.can_move_frequent_section("", false));
+    sets.move_frequent_section(mine, false);
+    CHECK(sets.frequent_section(mine) == 2);
+    CHECK(sets.frequent_list()[2].keys == Keys{ "layer_height" });
+
+    CHECK_FALSE(sets.rename_frequent_section(mine, " "));
+    CHECK_FALSE(sets.rename_frequent_section("", "a"));
+    CHECK(sets.rename_frequent_section(mine, "#1 & more"));
+    CHECK(sets.frequent_list()[2].name == "#1 & more");
+    CHECK(sets.frequent_list()[2].id == mine);
+
+    sets.remove_frequent_section(mine); // with its settings
+    CHECK_FALSE(sets.on_frequent("layer_height"));
+    sets.remove_frequent_section("");
+    CHECK(sets.frequent_list().size() == 2);
+    CHECK(loose(sets.frequent_list()).size() == 3);
+    CHECK(sets.empty()); // nothing is hidden by it
+}
+
+TEST_CASE("Frequent page: a section of another page", "[CustomView]")
+{
+    CustomViewSets    sets;
+    const std::string mine = sets.add_frequent_section("Mine");
+    sets.place_frequent("seam_gap", mine);
+
+    CHECK(sets.add_frequent_section("Quality", "Empty", {}).empty());
+    const std::string walls = sets.add_frequent_section("Strength", "Walls", { "wall_loops", "seam_gap", "detect_thin_wall" });
+    REQUIRE(sets.frequent_section(walls) == 2);
+    const FrequentSection added = sets.frequent_list()[2];
+    CHECK(added.name.empty()); // the title of its own page, in the user's language
+    CHECK(added.page == "Strength");
+    CHECK(added.section == "Walls");
+    // What was there already moves into it.
+    CHECK(added.keys == Keys{ "wall_loops", "seam_gap", "detect_thin_wall" });
+    CHECK(loose(sets.frequent_list()) == Keys{ "layer_height", "sparse_infill_density", "enable_support" });
+    CHECK(sets.frequent_list()[1].keys.empty());
+
+    // Once more: the same section, renamed or not, gets what it lacks.
+    CHECK(sets.rename_frequent_section(walls, "Shell"));
+    sets.set_frequent("seam_gap", false);
+    CHECK(sets.add_frequent_section("Strength", "Walls", { "wall_loops", "seam_gap" }) == walls);
+    CHECK(sets.frequent_list().size() == 3);
+    CHECK(sets.frequent_list()[2].name == "Shell");
+    CHECK(sets.frequent_list()[2].keys == Keys{ "wall_loops", "detect_thin_wall", "seam_gap" });
+    CHECK(sets.add_frequent_section("Quality", "Walls", { "layer_height" }) != walls); // another page's
+}
+
+TEST_CASE("Frequent page: the sections in the file", "[CustomView]")
+{
+    CustomViewLayout layout;
+    layout.process.hide_page("Others");
+    const std::string mine = layout.process.add_frequent_section("\xE5\xA3\x81 \"&\"");
+    layout.process.place_frequent("seam_gap", mine);
+    layout.process.add_frequent_section("Strength", "Walls", { "wall_loops", "detect_thin_wall" });
+    layout.process.add_frequent_section("Empty");
+    const std::string text = CustomViewFile::serialize(layout, "");
+    CHECK(CustomViewFile::parse(text).layout == layout);
+    CHECK(CustomViewFile::parse(text).version == 1);
+
+    SECTION("a program without sections finds the plain list")
+    {
+        const json process = json::parse(text)["layouts"]["default"]["process"];
+        CHECK(process["frequent"] == json(Keys{ "layer_height", "sparse_infill_density", "enable_support" }));
+        // It changes the list and leaves the sections. A setting it added that is in a section stays there.
+        json later = json::parse(text);
+        later["layouts"]["default"]["process"]["frequent"] = Keys{ "seam_gap", "brim_width" };
+        const FrequentPage page = CustomViewFile::parse(later.dump()).layout.process.frequent_list();
+        CHECK(loose(page) == Keys{ "brim_width" });
+        CHECK(page[1].keys == Keys{ "seam_gap" });
+        // Or takes it back to the default.
+        later["layouts"]["default"]["process"].erase("frequent");
+        const CustomViewSets reset = CustomViewFile::parse(later.dump()).layout.process;
+        CHECK(loose(reset.frequent_list()) == Keys{ "layer_height", "sparse_infill_density", "enable_support" });
+        CHECK(reset.frequent_list().size() == 4);
+    }
+    SECTION("reset")
+    {
+        layout.process.frequent.reset();
+        const std::string reset = CustomViewFile::serialize(layout, text);
+        CHECK(reset.find("frequent") == std::string::npos);
+        CHECK(CustomViewFile::parse(reset).layout == layout);
+    }
+    SECTION("what a later version says of a section stays")
+    {
+        json later = json::parse(text);
+        later["layouts"]["default"]["process"]["frequent_sections"][0]["colour"] = "red";
+        layout.process.move_frequent_section(mine, false);
+        const json back = json::parse(CustomViewFile::serialize(layout, later.dump()))["layouts"]["default"]["process"]["frequent_sections"];
+        CHECK(back[1]["colour"] == "red");
+        CHECK(back[1]["id"] == mine);
+        CHECK_FALSE(back[0].contains("colour"));
+    }
+    SECTION("broken ones")
+    {
+        for (const std::string &sections : Keys{ "7", "{}", "\"Walls\"", "[]", "[1, null, []]", R"([{ "name": 5 }])", R"([{ "name": " " }])" }) {
+            INFO(sections);
+            CHECK_FALSE(frequent_file("null", sections).process.frequent.has_value());
+            CHECK(loose(frequent_file(R"(["wall_loops"])", sections).process.frequent_list()) == Keys{ "wall_loops" });
+        }
+        // Each setting once, a section without a name gives up its settings, ids are made where they are missing or taken.
+        const std::string    list = R"(["wall_loops", "seam_gap"])";
+        const std::string    bad  = R"([{ "id": "a", "name": " A ", "settings": ["seam_gap", 3, "infill_extruder"] },
+                                        { "id": "a", "name": "B", "settings": ["seam_gap", "brim_width"] },
+                                        { "name": "", "settings": ["layer_height"] },
+                                        { "id": "#1", "page": "Quality", "section": "Seam", "settings": {} },
+                                        { "id": "s3", "name": "C" }])";
+        const CustomViewSets sets = frequent_file(list, bad).process;
+        const FrequentPage  &page = sets.frequent_list();
+        REQUIRE(page.size() == 5);
+        CHECK(loose(page) == Keys{ "wall_loops", "layer_height" });
+        CHECK(page[1].name == "A");
+        CHECK(page[1].keys == Keys{ "seam_gap", "sparse_infill_filament" });
+        CHECK(page[2].keys == Keys{ "brim_width" });
+        CHECK(page[3].section == "Seam");
+        std::set<std::string> ids;
+        for (const FrequentSection &section : page)
+            CHECK(ids.insert(section.id).second);
+        CHECK(frequent_file(list, bad).process == sets); // the same each time it is read
+    }
 }
 
 TEST_CASE("Custom view file: a layout comes back as it was", "[CustomView]")

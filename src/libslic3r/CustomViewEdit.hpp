@@ -67,19 +67,34 @@ public:
     // show). section and row -1: the page, the section. False as above.
     bool set_shown(CustomViewKind kind, int page, int section, int row, bool on);
 
-    // The process settings' "Frequent" page, one of the catalogue without sections: its rows in order, as the places
-    // they have on their own pages. Rows the catalogue does not have stay in the layout and are left out here.
+    // The process settings' "Frequent" page, one of the catalogue without sections: per section of frequent_list() its
+    // rows in order, as the places they have on their own pages. Rows the catalogue does not have stay in the layout and
+    // are left out here.
     struct Place
     {
         size_t page, section, row;
         bool operator==(const Place &o) const { return page == o.page && section == o.section && row == o.row; }
     };
-    std::vector<Place> frequent() const;
-    bool               on_frequent(const std::string &key) const { return m_layout.process.on_frequent(key); }
-    void               set_frequent(const std::string &key, bool on);
-    // One place up or down; false at the end of the list.
-    bool               can_move_frequent(const std::string &key, bool up) const { return !frequent_neighbour(key, up).empty(); }
-    void               move_frequent(const std::string &key, bool up);
+    std::vector<std::vector<Place>> frequent() const;
+    const FrequentPage             &frequent_list() const { return m_layout.process.frequent_list(); }
+    bool                            on_frequent(const std::string &key) const { return m_layout.process.on_frequent(key); }
+    void                            set_frequent(const std::string &key, bool on);
+    void                            place_frequent(const std::string &key, const std::string &id);
+    // One place up or down, from the end of a section into the next one; false at the end of the page.
+    bool                            can_move_frequent(const std::string &key, bool up) const { return frequent_moved(key, up) != m_layout.process; }
+    void                            move_frequent(const std::string &key, bool up);
+
+    // Its sections. A new one's id, empty when the name is no name; `key`: with this row in it.
+    std::string new_frequent_section(const std::string &name, const std::string &key = std::string());
+    // The rows of a section of another page that go to "Frequent" with it: not those that cannot be copied, nor those the
+    // user or the base view hides.
+    std::vector<std::string> rows_for_frequent(size_t page, size_t section) const;
+    // False when there are none, or all of them are in that section on "Frequent".
+    bool        can_add_to_frequent(size_t page, size_t section) const;
+    std::string add_to_frequent(size_t page, size_t section);
+    bool        rename_frequent_section(const std::string &id, const std::string &name);
+    void        remove_frequent_section(const std::string &id);
+    void        move_frequent_section(const std::string &id, bool up);
 
     void set_base(ViewChoice base);
     // The page as its base shows it.
@@ -99,7 +114,7 @@ private:
     bool       base_shows(const CustomViewCatalogue::Row &row) const;
     bool       wanted(CustomViewKind kind, const CustomViewCatalogue::Row &row) const;
     bool       a_page_is_left(CustomViewKind kind) const;
-    std::string frequent_neighbour(const std::string &key, bool up) const;
+    CustomViewSets frequent_moved(const std::string &key, bool up) const;
     bool       change(CustomViewKind kind, const std::function<void()> &what);
     void       show_row(CustomViewKind kind, const CustomViewCatalogue::Row &row);
     // Turns "the page is hidden" into "all its sections are", and a section into its settings, so that one can be shown.

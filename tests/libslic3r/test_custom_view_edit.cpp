@@ -195,7 +195,7 @@ TEST_CASE("Customize view: the Frequent page", "[CustomView]")
 {
     const auto names = [](const CustomViewEditor &e) {
         std::vector<std::string> out;
-        for (const CustomViewEditor::Place &at : e.frequent())
+        for (const CustomViewEditor::Place &at : e.frequent().front())
             out.push_back(e.catalogue().process[at.page].sections[at.section].rows[at.row].key());
         return out;
     };
@@ -213,7 +213,7 @@ TEST_CASE("Customize view: the Frequent page", "[CustomView]")
     // Past the next row there is to see, the others keep their places.
     e.move_frequent("wall_loops", true);
     CHECK(names(e) == Keys{ "wall_loops", "layer_height", "seam_gap" });
-    CHECK(e.layout().process.frequent_keys() == Keys{ "wall_loops", "sparse_infill_density", "layer_height", "enable_support", "seam_gap" });
+    CHECK(e.frequent_list().front().keys == Keys{ "wall_loops", "sparse_infill_density", "layer_height", "enable_support", "seam_gap" });
     e.set_frequent("layer_height", false);
     CHECK(names(e) == Keys{ "wall_loops", "seam_gap" });
 
@@ -252,6 +252,91 @@ TEST_CASE("Customize view: the Frequent page", "[CustomView]")
         CustomViewCatalogue c = catalogue();
         c.process[Quality].sections[1].rows[1].can_copy = false;
         CHECK(names(CustomViewEditor(c, e.layout(), false, false)) == Keys{ "wall_loops" });
+    }
+}
+
+TEST_CASE("Customize view: sections on the Frequent page", "[CustomView]")
+{
+    using Keys = std::vector<std::string>;
+    CustomViewEditor  e    = editor();
+    const std::string mine = e.new_frequent_section("Mine", "seam_gap");
+    REQUIRE(e.frequent_list().size() == 2);
+    CHECK(e.frequent_list()[1].keys == Keys{ "seam_gap" });
+    e.undo(); // one step
+    CHECK(e.layout() == CustomViewLayout());
+    e.redo();
+    CHECK(e.new_frequent_section("").empty());
+
+    SECTION("settings move across")
+    {
+        // The last one there is to see of those without a section; "enable_support" is no row here.
+        REQUIRE(e.can_move_frequent("wall_loops", false));
+        e.move_frequent("wall_loops", false);
+        CHECK(e.frequent_list()[1].keys == Keys{ "wall_loops", "seam_gap" });
+        e.move_frequent("wall_loops", false);
+        CHECK(e.frequent_list()[1].keys == Keys{ "seam_gap", "wall_loops" });
+        CHECK_FALSE(e.can_move_frequent("wall_loops", false));
+        e.move_frequent("seam_gap", true);
+        CHECK(e.frequent_list().front().keys.back() == "seam_gap");
+        REQUIRE(e.frequent().size() == 2);
+        CHECK(e.frequent()[1].size() == 1);
+        CHECK_FALSE(e.can_move_frequent("layer_height", true));
+        e.place_frequent("layer_height", mine);
+        CHECK(e.frequent_list()[1].keys == Keys{ "wall_loops", "layer_height" });
+    }
+    SECTION("rename, order and remove, each with undo")
+    {
+        const std::string other = e.new_frequent_section("Mine");
+        CHECK(e.rename_frequent_section(other, "Other"));
+        CHECK_FALSE(e.rename_frequent_section(other, "  "));
+        e.move_frequent_section(other, true);
+        CHECK(e.frequent_list()[1].id == other);
+        e.undo();
+        CHECK(e.frequent_list()[2].name == "Other");
+        e.undo();
+        CHECK(e.frequent_list()[2].name == "Mine");
+        const CustomViewLayout before = e.layout();
+        e.remove_frequent_section(mine);
+        CHECK_FALSE(e.on_frequent("seam_gap"));
+        e.undo();
+        CHECK(e.layout() == before);
+    }
+    SECTION("a whole section")
+    {
+        REQUIRE(e.can_add_to_frequent(Quality, 1));
+        const std::string seam = e.add_to_frequent(Quality, 1);
+        REQUIRE(e.frequent_list().size() == 3);
+        CHECK(e.frequent_list()[2].id == seam);
+        CHECK(e.frequent_list()[2].keys == Keys{ "seam_position", "seam_gap", "wipe_speed" });
+        CHECK(e.frequent_list()[1].keys.empty());
+        CHECK_FALSE(e.can_add_to_frequent(Quality, 1)); // all of it is there
+        e.undo();
+        CHECK(e.frequent_list()[1].keys == Keys{ "seam_gap" });
+
+        CHECK_FALSE(e.can_add_to_frequent(Others, 0)); // buttons only
+        // What the user or the base hides stays out, unlike a section that is hidden as a whole.
+        REQUIRE(e.click_row(Proc, Quality, 1, 0));
+        REQUIRE(e.click_section(Proc, Strength, 0));
+        CHECK(e.rows_for_frequent(Quality, 1) == Keys{ "seam_gap", "wipe_speed" });
+        CHECK(e.rows_for_frequent(Strength, 0) == Keys{ "wall_loops", "detect_thin_wall" });
+        e.set_base(ViewChoice::Basic);
+        CHECK(e.rows_for_frequent(Strength, 0) == Keys{ "wall_loops" });
+        CHECK_FALSE(e.can_add_to_frequent(Quality, 1));
+
+        CustomViewCatalogue c = catalogue();
+        c.process[Strength].sections[0].rows[0].can_copy = false;
+        CHECK(CustomViewEditor(c, {}, false, false).rows_for_frequent(Strength, 0) == Keys{ "detect_thin_wall" });
+    }
+    SECTION("reset")
+    {
+        e.reset_page(Proc, Quality);
+        CHECK(e.frequent_list().size() == 2);
+        e.reset_page(Proc, Frequent);
+        CHECK(e.layout() == CustomViewLayout());
+        e.undo();
+        CHECK(e.frequent_list().size() == 2);
+        e.reset_all();
+        CHECK(e.layout() == CustomViewLayout());
     }
 }
 

@@ -1,6 +1,7 @@
 #include "CustomViewEdit.hpp"
 
 #include <algorithm>
+#include <map>
 #include <utility>
 
 namespace Slic3r {
@@ -227,17 +228,21 @@ bool CustomViewEditor::set_shown(CustomViewKind kind, int page, int section, int
     });
 }
 
-std::vector<CustomViewEditor::Place> CustomViewEditor::frequent() const
+std::vector<std::vector<CustomViewEditor::Place>> CustomViewEditor::frequent() const
 {
-    std::vector<Place> out;
-    const auto        &pages = m_catalogue.process;
-    for (const std::string &key : m_layout.process.frequent_keys()) {
-        const size_t before = out.size();
-        for (size_t p = 0; p < pages.size() && out.size() == before; ++p)
-            for (size_t s = 0; s < pages[p].sections.size() && out.size() == before; ++s)
-                for (size_t r = 0; r < pages[p].sections[s].rows.size() && out.size() == before; ++r)
-                    if (const CustomViewCatalogue::Row &row = pages[p].sections[s].rows[r]; row.can_copy && row.key() == key)
-                        out.push_back({ p, s, r });
+    std::map<std::string, Place> places;
+    const auto                  &pages = m_catalogue.process;
+    for (size_t p = 0; p < pages.size(); ++p)
+        for (size_t s = 0; s < pages[p].sections.size(); ++s)
+            for (size_t r = 0; r < pages[p].sections[s].rows.size(); ++r)
+                if (const CustomViewCatalogue::Row &row = pages[p].sections[s].rows[r]; row.can_copy)
+                    places.emplace(row.key(), Place{ p, s, r });
+    std::vector<std::vector<Place>> out;
+    for (const FrequentSection &section : frequent_list()) {
+        out.emplace_back();
+        for (const std::string &key : section.keys)
+            if (const auto it = places.find(key); it != places.end())
+                out.back().push_back(it->second);
     }
     return out;
 }
@@ -247,21 +252,89 @@ void CustomViewEditor::set_frequent(const std::string &key, bool on)
     change(CustomViewKind::None, [&]() { m_layout.process.set_frequent(key, on); });
 }
 
-std::string CustomViewEditor::frequent_neighbour(const std::string &key, bool up) const
+void CustomViewEditor::place_frequent(const std::string &key, const std::string &id)
 {
+    change(CustomViewKind::None, [&]() { m_layout.process.place_frequent(key, id); });
+}
+
+CustomViewSets CustomViewEditor::frequent_moved(const std::string &key, bool up) const
+{
+    CustomViewSets sets = m_layout.process;
+    const int      at   = sets.frequent_section_of(key);
+    if (at < 0)
+        return sets;
+    // Past the next row there is to see.
     std::vector<std::string> keys;
-    for (const Place &at : frequent())
-        keys.push_back(m_catalogue.process[at.page].sections[at.section].rows[at.row].key());
-    const auto it = std::find(keys.begin(), keys.end(), key);
-    if (it == keys.end() || (up ? it == keys.begin() : it + 1 == keys.end()))
-        return std::string();
-    return up ? *(it - 1) : *(it + 1);
+    for (const Place &place : frequent()[at])
+        keys.push_back(m_catalogue.process[place.page].sections[place.section].rows[place.row].key());
+    const auto it   = std::find(keys.begin(), keys.end(), key);
+    const int  next = up ? at - 1 : at + 1;
+    if (it == keys.end())
+        return sets;
+    if (up ? it != keys.begin() : it + 1 != keys.end())
+        sets.swap_frequent(key, up ? *(it - 1) : *(it + 1));
+    else if (next >= 0 && next < int(frequent_list().size()))
+        sets.place_frequent(key, frequent_list()[next].id, !up);
+    return sets;
 }
 
 void CustomViewEditor::move_frequent(const std::string &key, bool up)
 {
-    if (const std::string other = frequent_neighbour(key, up); !other.empty())
-        change(CustomViewKind::None, [&]() { m_layout.process.swap_frequent(key, other); });
+    change(CustomViewKind::None, [&]() { m_layout.process = frequent_moved(key, up); });
+}
+
+std::string CustomViewEditor::new_frequent_section(const std::string &name, const std::string &key)
+{
+    std::string id;
+    change(CustomViewKind::None, [&]() {
+        id = m_layout.process.add_frequent_section(name);
+        if (!id.empty() && !key.empty())
+            m_layout.process.place_frequent(key, id);
+    });
+    return id;
+}
+
+std::vector<std::string> CustomViewEditor::rows_for_frequent(size_t page, size_t section) const
+{
+    std::vector<std::string> keys;
+    for (const CustomViewCatalogue::Row &row : m_catalogue.process[page].sections[section].rows)
+        if (row.can_copy && wanted(CustomViewKind::Process, row))
+            keys.push_back(row.key());
+    return keys;
+}
+
+bool CustomViewEditor::can_add_to_frequent(size_t page, size_t section) const
+{
+    CustomViewSets sets = m_layout.process;
+    sets.add_frequent_section(m_catalogue.process[page].key, m_catalogue.process[page].sections[section].key, rows_for_frequent(page, section));
+    return sets != m_layout.process;
+}
+
+std::string CustomViewEditor::add_to_frequent(size_t page, size_t section)
+{
+    std::string id;
+    change(CustomViewKind::None, [&]() {
+        id = m_layout.process.add_frequent_section(m_catalogue.process[page].key, m_catalogue.process[page].sections[section].key,
+                                                   rows_for_frequent(page, section));
+    });
+    return id;
+}
+
+bool CustomViewEditor::rename_frequent_section(const std::string &id, const std::string &name)
+{
+    bool done = false;
+    change(CustomViewKind::None, [&]() { done = m_layout.process.rename_frequent_section(id, name); });
+    return done;
+}
+
+void CustomViewEditor::remove_frequent_section(const std::string &id)
+{
+    change(CustomViewKind::None, [&]() { m_layout.process.remove_frequent_section(id); });
+}
+
+void CustomViewEditor::move_frequent_section(const std::string &id, bool up)
+{
+    change(CustomViewKind::None, [&]() { m_layout.process.move_frequent_section(id, up); });
 }
 
 void CustomViewEditor::set_base(ViewChoice base)
