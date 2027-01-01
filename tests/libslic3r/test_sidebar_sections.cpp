@@ -93,7 +93,64 @@ Placement in_window(const Rect &window)
     return p;
 }
 
+Drop joins(size_t into, size_t index)
+{
+    Drop drop{Drop::Kind::Join};
+    drop.into  = into;
+    drop.index = index;
+    return drop;
+}
+
+Drop docks(Side side, size_t outside) { return {Drop::Kind::Column, side, outside}; }
+
+// A main window of 2000 x 1000 at (100, 50). Sections are 100 (Printer) and 200 high, the Process section takes the rest; a
+// column has a grip of 10.
+Scene scene_of(const Arrangement &a, const Placements &places, bool compact = false)
+{
+    Scene scene;
+    scene.compact     = compact;
+    scene.heights     = {100, 200, 0};
+    scene.frame       = 12; // the grip and a border of 2
+    scene.area        = {100, 50, 2000, 1000};
+    scene.width       = 400;
+    scene.sash        = 5;
+    scene.column_edge = 10;
+    scene.view_edge   = 24;
+    scene.bar         = 6;
+    scene.columns     = column_rects(a, places, scene);
+    scene.view        = scene.area;
+    for (size_t i = 0; i < COUNT; ++i) {
+        if (a.column(i).empty())
+            continue;
+        if (places[i].floating)
+            scene.columns[i] = places[i].window;
+        else if (!compact || !is_compact(a, places, i)) {
+            scene.view.w -= scene.columns[i].w + scene.sash;
+            if (places[i].side == Side::Left)
+                scene.view.x += scene.columns[i].w + scene.sash;
+        }
+        const Rect &column = scene.columns[i];
+        int         y      = column.y + 10;
+        for (const Section section : a.column(i)) {
+            const int h                       = section == Printer ? 100 : section == Filaments ? 200 : column.y + column.h - y;
+            scene.sections[size_t(section)] = {column.x, y, column.w, h};
+            y += h;
+        }
+    }
+    return scene;
+}
+
 } // namespace
+
+namespace Slic3r {
+namespace SidebarSections {
+std::ostream &operator<<(std::ostream &os, const Drop &d)
+{
+    static const char *const kinds[] = {"none", "window", "column", "join"};
+    return os << kinds[size_t(d.kind)] << " side " << size_t(d.side) << " outside " << d.outside << " into " << d.into << " index " << d.index;
+}
+} // namespace SidebarSections
+} // namespace Slic3r
 
 TEST_CASE("A section gets a column of its own and comes back", "[SidebarSections]")
 {
@@ -151,38 +208,49 @@ TEST_CASE("Sections change places within a column", "[SidebarSections]")
     check_columns(a, {Process, Printer, Filaments});
 }
 
-TEST_CASE("A column dropped on another one joins it", "[SidebarSections]")
+TEST_CASE("Sections dropped on another column join it", "[SidebarSections]")
 {
     SECTION("Onto the sidebar, which stays where it is")
     {
         Arrangement a = arranged({Printer, Process}, {Filaments});
-        CHECK(a.merge(1, 0, true) == 0);
+        CHECK(a.insert({Filaments}, 0, 0) == 0);
         check_columns(a, {Filaments, Printer, Process});
         a = arranged({Printer, Process}, {Filaments});
-        CHECK(a.merge(1, 0, false) == 0);
+        CHECK(a.insert({Filaments}, 0, 1) == 0);
+        CHECK(a.is_default());
+        a = arranged({Printer, Process}, {Filaments});
+        CHECK(a.insert({Filaments}, 0, 99) == 0);
         check_columns(a, {Printer, Process, Filaments});
     }
     SECTION("The sidebar onto another column: the sidebar is there now")
     {
         Arrangement a = arranged({Printer, Process}, {Filaments});
-        CHECK(a.merge(0, 1, true) == 1);
+        CHECK(a.insert({Printer, Process}, 1, 0) == 1);
         check_columns(a, {Printer, Process, Filaments});
     }
     SECTION("With a third column, the one with the first section becomes the sidebar")
     {
         Arrangement a = arranged({Process}, {Filaments}, {Printer});
-        CHECK(a.merge(0, 1, false) == 2);
+        CHECK(a.insert({Process}, 1, 1) == 2);
         check_columns(a, {Printer}, {Filaments, Process}, {});
-        CHECK(a.merge(1, 0, false) == 0);
+        CHECK(a.insert({Filaments, Process}, 0, 1) == 0);
         CHECK(a.is_default());
+    }
+    SECTION("Within its own column the place is counted before it leaves")
+    {
+        Arrangement a;
+        CHECK(a.insert({Printer}, 0, 2) == 0);
+        check_columns(a, {Filaments, Printer, Process});
+        CHECK(a.insert({Process}, 0, 0) == 0);
+        check_columns(a, {Process, Filaments, Printer});
+        CHECK(a.insert({Process}, 0, 3) == 0);
+        check_columns(a, {Filaments, Printer, Process});
     }
     SECTION("Nothing to join")
     {
         Arrangement a;
-        CHECK(a.merge(0, 0, true) == 0);
-        CHECK(a.merge(0, 1, true) == 0);
-        CHECK(a.merge(1, 0, true) == 0);
-        CHECK(a.merge(5, 0, true) == 0);
+        CHECK(a.insert({}, 0, 0) == 0);
+        CHECK(a.insert({Printer}, 5, 0) == 0);
         CHECK(a.is_default());
     }
 }
@@ -299,7 +367,7 @@ TEST_CASE("The moves of the title menu", "[SidebarSections]")
                 CHECK_FALSE(places[1].floating);
             }
         CHECK(apply_move(a, places, Filaments, Move::Window, at));
-        merge(a, places, 0, 1, true);
+        CHECK(apply_drop(a, places, {0, {}}, joins(1, 0), {}, false));
         CHECK(a.column(1).empty());
         CHECK_FALSE(places[1].floating);
     }
@@ -320,7 +388,7 @@ TEST_CASE("The moves of the title menu", "[SidebarSections]")
     SECTION("The sidebar dropped on a floating column is that window")
     {
         CHECK(apply_move(a, places, Filaments, Move::Window, at));
-        merge(a, places, 0, 1, true);
+        CHECK(apply_drop(a, places, {0, {}}, joins(1, 0), {}, false));
         check_columns(a, {Printer, Process, Filaments});
         CHECK(places[0].floating);
         CHECK(places[0].window == at);
@@ -437,4 +505,285 @@ TEST_CASE("A column without the Process section scrolls in a short window", "[Si
     CHECK(max_scroll(false, 600, 400) == 200);
     CHECK(max_scroll(false, 400, 600) == 0);
     CHECK(max_scroll(true, 600, 400) == 0);
+}
+
+TEST_CASE("Where a dragged section lands", "[SidebarSections]")
+{
+    const Rect window{900, 500, 420, 240};
+    Arrangement a;
+    Placements  places;
+    places[0]                = docked(Side::Left, 0, 0, 400);
+    const Dragged printer{0, Printer}, sidebar{0, {}};
+
+    SECTION("Out of the sidebar")
+    {
+        const Scene scene = scene_of(a, places);
+        // Over the 3D view: a window; at its edges a column.
+        CHECK(drop_at(a, places, printer, 1000, 500, true, scene) == Drop{Drop::Kind::Window});
+        CHECK(drop_at(a, places, printer, 2099, 500, true, scene) == docks(Side::Right, 0));
+        CHECK(drop_at(a, places, printer, 2075, 500, true, scene) == Drop{Drop::Kind::Window});
+        CHECK(drop_at(a, places, printer, 510, 500, true, scene) == docks(Side::Left, 1));
+        // Off the main window, and with Ctrl or Alt.
+        CHECK(drop_at(a, places, printer, 5000, 500, true, scene) == Drop{Drop::Kind::Window});
+        CHECK(drop_at(a, places, printer, 2099, 500, false, scene) == Drop{Drop::Kind::Window});
+        CHECK(drop_at(a, places, printer, 300, 400, false, scene) == Drop{Drop::Kind::Window});
+        // The sides of the sidebar.
+        CHECK(drop_at(a, places, printer, 105, 500, true, scene) == docks(Side::Left, 0));
+        CHECK(drop_at(a, places, printer, 495, 500, true, scene) == docks(Side::Left, 1));
+    }
+    SECTION("Within its column")
+    {
+        const Scene scene = scene_of(a, places);
+        CHECK(drop_at(a, places, printer, 300, 65, true, scene) == Drop{});
+        CHECK(drop_at(a, places, printer, 300, 200, true, scene) == Drop{});        // upper half of the next one: where it is
+        CHECK(drop_at(a, places, printer, 300, 300, true, scene) == joins(0, 2));   // its lower half
+        CHECK(drop_at(a, places, printer, 300, 1000, true, scene) == joins(0, 3));
+        CHECK(drop_at(a, places, {0, Process}, 300, 65, true, scene) == joins(0, 0));
+        CHECK(drop_hint(a, places, printer, joins(0, 2), window, scene) == Rect{100, 357, 400, 6});
+        CHECK(drop_hint(a, places, printer, joins(0, 3), window, scene) == Rect{100, 1044, 400, 6}); // not below the window
+        CHECK(apply_drop(a, places, printer, joins(0, 2), window, false));
+        check_columns(a, {Filaments, Printer, Process});
+    }
+    SECTION("The whole sidebar")
+    {
+        const Scene scene = scene_of(a, places);
+        CHECK(drop_at(a, places, sidebar, 300, 500, true, scene) == Drop{});
+        CHECK(drop_at(a, places, sidebar, 300, 500, false, scene) == Drop{Drop::Kind::Window});
+        CHECK(drop_at(a, places, sidebar, 2090, 500, true, scene) == docks(Side::Right, 0));
+        CHECK(drop_hint(a, places, sidebar, docks(Side::Right, 0), window, scene) == Rect{1700, 50, 400, 1000});
+        CHECK(apply_drop(a, places, sidebar, docks(Side::Right, 0), window, false));
+        CHECK(a.is_default());
+        CHECK(places[0] == docked(Side::Right, 1, 0, 400));
+    }
+    SECTION("A window is taken along, and its column is not in its own way")
+    {
+        REQUIRE(apply_drop(a, places, printer, Drop{Drop::Kind::Window}, window, false));
+        check_columns(a, {Filaments, Process}, {Printer});
+        CHECK(places[1].floating);
+        CHECK(places[1].window == window);
+        const Scene   scene = scene_of(a, places);
+        const Dragged floating{1, Printer};
+        CHECK(drop_at(a, places, floating, 950, 510, true, scene) == Drop{Drop::Kind::Window});
+        CHECK(drop_at(a, places, floating, 300, 100, true, scene) == joins(0, 0));
+        // Dragged by its title bar it is always under the pointer: what lies below it counts.
+        for (const Dragged &what : {floating, Dragged{1, {}}}) {
+            CAPTURE(what.section.has_value());
+            places[1].window = {1690, 480, 420, 240};
+            CHECK(drop_at(a, places, what, 2099, 500, true, scene_of(a, places)) == docks(Side::Right, 0));
+            CHECK(drop_at(a, places, what, 2099, 500, false, scene_of(a, places)) == Drop{Drop::Kind::Window});
+            CHECK(drop_at(a, places, what, 1800, 500, true, scene_of(a, places)) == Drop{Drop::Kind::Window});
+            places[1].window = {250, 90, 420, 240};
+            CHECK(drop_at(a, places, what, 300, 100, true, scene_of(a, places)) == joins(0, 0));
+        }
+        // Over a window the docked column below it does not count.
+        places[1].window = {90, 60, 420, 240};
+        const Scene over = scene_of(a, places);
+        CHECK(drop_at(a, places, {0, Filaments}, 300, 250, true, over) == joins(1, 1));
+        CHECK(drop_at(a, places, {0, Filaments}, 300, 62, true, over) == joins(1, 0));
+        CHECK(apply_drop(a, places, {0, Filaments}, joins(1, 0), window, false));
+        check_columns(a, {Process}, {Filaments, Printer});
+    }
+    SECTION("Nothing changes: no")
+    {
+        CHECK_FALSE(apply_drop(a, places, printer, Drop{}, window, false));
+        CHECK_FALSE(apply_drop(a, places, {2, {}}, docks(Side::Left, 0), window, false)); // empty
+        CHECK_FALSE(apply_drop(a, places, printer, joins(2, 0), window, false));          // empty
+        CHECK_FALSE(apply_drop(a, places, {1, Printer}, docks(Side::Left, 0), window, false));
+        CHECK(a.is_default());
+    }
+}
+
+TEST_CASE("A dragged column lands between the others", "[SidebarSections]")
+{
+    Arrangement a = arranged({Printer}, {Filaments}, {Process});
+    Placements  places;
+    places[0] = docked(Side::Left, 1, 0, 300);
+    places[1] = docked(Side::Left, 2, 0, 400);
+    places[2] = docked(Side::Left, 2, 1, 500);
+    CHECK(docked_columns(a, places, Side::Left, false) == std::vector<size_t>{1, 2, 0});
+    CHECK(docked_columns(a, places, Side::Right, false).empty());
+
+    const Scene scene = scene_of(a, places);
+    CHECK(scene.columns[1] == Rect{100, 50, 400, 1000});
+    CHECK(scene.columns[2] == Rect{505, 50, 500, 1000});
+    CHECK(scene.columns[0] == Rect{1010, 50, 300, 1000});
+
+    SECTION("The hint is where the column is afterwards")
+    {
+        const Dragged moved{0, Printer};
+        for (const int x : {101, 499, 506, 1004, 2099}) {
+            INFO("dropped at " << x);
+            Arrangement arranged_now = a;
+            Placements  placed       = places;
+            const Drop  drop         = drop_at(a, places, moved, x, 500, true, scene);
+            CHECK(drop.kind == Drop::Kind::Column);
+            const Rect hint = drop_hint(a, places, moved, drop, {}, scene);
+            apply_drop(arranged_now, placed, moved, drop, {}, false);
+            CHECK(hint == column_rects(arranged_now, placed, scene)[0]);
+            CHECK(hint.w == 300);
+        }
+        CHECK(drop_hint(a, places, moved, docks(Side::Left, 0), {}, scene).x == 100);
+        CHECK(drop_hint(a, places, moved, docks(Side::Left, 1), {}, scene).x == 505);
+        CHECK(drop_hint(a, places, moved, docks(Side::Right, 0), {}, scene).x == 1800);
+    }
+    SECTION("No layer is the UV editor's")
+    {
+        CHECK(apply_drop(a, places, {2, {}}, docks(Side::Left, 2), {}, false));
+        CHECK(docked_columns(a, places, Side::Left, false) == std::vector<size_t>{1, 0, 2});
+        CHECK(places[1].layer == 3);
+        CHECK(places[0].layer == 2);
+        CHECK(places[2].layer == 1);
+    }
+}
+
+TEST_CASE("A press on a title folds or drags", "[SidebarSections]")
+{
+    TitlePress press;
+    SECTION("A click, on the release")
+    {
+        press.press(10, 10);
+        CHECK(press.pressed());
+        CHECK_FALSE(press.move(14, 6, 4, 4));
+        CHECK(press.release() == TitlePress::Released::Click);
+        CHECK_FALSE(press.pressed());
+    }
+    SECTION("A drag does not fold, back at its start either")
+    {
+        press.press(10, 10);
+        CHECK(press.move(10, 15, 4, 4));
+        CHECK(press.move(10, 10, 4, 4));
+        CHECK(press.release() == TitlePress::Released::Drop);
+    }
+    SECTION("A release alone is the end of a click that closed a list over the title")
+    {
+        CHECK(press.release() == TitlePress::Released::Nothing);
+        CHECK_FALSE(press.move(100, 100, 4, 4));
+        CHECK(press.release() == TitlePress::Released::Nothing);
+    }
+    SECTION("The mouse was taken away")
+    {
+        press.press(10, 10);
+        CHECK(press.move(50, 10, 4, 4));
+        press.cancel();
+        CHECK_FALSE(press.dragging());
+        CHECK(press.release() == TitlePress::Released::Nothing);
+    }
+}
+
+TEST_CASE("A docked column without the Process section is as high as its sections", "[SidebarSections]")
+{
+    Arrangement a = arranged({Filaments, Process}, {Printer});
+    Placements  places;
+    places[0] = docked(Side::Left, 1, 0, 400);
+    places[1] = docked(Side::Left, 2, 0, 300);
+    CHECK_FALSE(is_compact(a, places, 0));
+    CHECK(is_compact(a, places, 1));
+    CHECK_FALSE(is_compact(a, places, 2)); // empty
+    const Rect window{900, 500, 420, 240};
+
+    SECTION("It lies over the view, beside the column with Process, whatever its layer")
+    {
+        const Scene scene = scene_of(a, places, true);
+        CHECK(docked_columns(a, places, Side::Left, true) == std::vector<size_t>{0, 1});
+        CHECK(docked_columns(a, places, Side::Left, false) == std::vector<size_t>{1, 0});
+        CHECK(scene.columns[0] == Rect{100, 50, 400, 1000});
+        CHECK(scene.columns[1] == Rect{505, 50, 300, 112});
+        CHECK(scene.view == Rect{505, 50, 1595, 1000});
+    }
+    SECTION("With Process in it again it is a full column")
+    {
+        a = arranged({Filaments}, {Printer, Process});
+        CHECK(is_compact(a, places, 0));
+        CHECK_FALSE(is_compact(a, places, 1));
+        const Scene scene = scene_of(a, places, true);
+        CHECK(scene.columns[1] == Rect{100, 50, 300, 1000});
+        CHECK(scene.columns[0] == Rect{405, 50, 400, 212});
+    }
+    SECTION("In a window it is not compact, and a high one stops at the end of the view")
+    {
+        places[1].floating = true;
+        CHECK_FALSE(is_compact(a, places, 1));
+        places[1].floating = false;
+        Scene scene        = scene_of(a, places, true);
+        scene.heights[0]   = 5000;
+        CHECK(column_rects(a, places, scene)[1] == Rect{505, 50, 300, 1000});
+        CHECK(compact_rects(a, places, {0, 0, 800, 600}, scene)[1] == Rect{0, 0, 300, 600});
+        CHECK(compact_rects(a, places, {0, 0, 800, 600}, scene)[0] == Rect{});
+    }
+    SECTION("Three columns, two of them compact")
+    {
+        a         = arranged({Printer}, {Filaments}, {Process});
+        places[0] = docked(Side::Right, 1, 0, 300);
+        places[1] = docked(Side::Right, 2, 0, 400);
+        places[2] = docked(Side::Right, 1, 1, 500);
+        const Scene scene = scene_of(a, places, true);
+        CHECK(scene.columns[2] == Rect{1600, 50, 500, 1000});
+        CHECK(scene.columns[1] == Rect{1195, 50, 400, 212});
+        CHECK(scene.columns[0] == Rect{890, 50, 300, 112});
+        // Between the two, at the edge of the view below them, and over the free view.
+        CHECK(drop_at(a, places, {0, {}}, 1590, 60, true, scene) == docks(Side::Right, 1));
+        CHECK(drop_at(a, places, {0, {}}, 1196, 60, true, scene) == docks(Side::Right, 2));
+        CHECK(drop_at(a, places, {0, {}}, 1590, 700, true, scene) == docks(Side::Right, 1));
+        CHECK(drop_at(a, places, {0, {}}, 1400, 700, true, scene) == Drop{Drop::Kind::Window});
+        CHECK(drop_at(a, places, {0, {}}, 1400, 250, true, scene) == joins(1, 1));
+        CHECK(drop_hint(a, places, {0, {}}, docks(Side::Right, 1), window, scene) == Rect{1295, 50, 300, 112});
+        // Process goes to the edge of the window wherever it is dropped.
+        CHECK(drop_hint(a, places, {2, {}}, docks(Side::Right, 2), window, scene) == Rect{1600, 50, 500, 1000});
+        CHECK(drop_hint(a, places, {2, {}}, docks(Side::Left, 0), window, scene) == Rect{100, 50, 500, 1000});
+    }
+    SECTION("The hint is where the column is afterwards, wherever it is dropped")
+    {
+        for (const Section section : ALL)
+            for (int x = 101; x < 2100; x += 13)
+                for (const int y : {55, 100, 140, 400, 900}) {
+                    const Scene   scene = scene_of(a, places, true);
+                    const Dragged what{a.column_of(section), section};
+                    const Drop    drop = drop_at(a, places, what, x, y, true, scene);
+                    if (drop.kind != Drop::Kind::Column)
+                        continue;
+                    INFO(name(section) << " at " << x << ", " << y << ": " << drop);
+                    Arrangement after  = a;
+                    Placements  placed = places;
+                    apply_drop(after, placed, what, drop, window, true);
+                    REQUIRE(drop_hint(a, places, what, drop, window, scene) == scene_of(after, placed, true).columns[after.column_of(section)]);
+                }
+    }
+}
+
+TEST_CASE("Compact columns wider than the view share it", "[SidebarSections]")
+{
+    const Arrangement a = arranged({Process}, {Printer}, {Filaments});
+    Placements        places;
+    places[1] = docked(Side::Left, 1, 0, 400);
+    places[2] = docked(Side::Right, 1, 0, 200);
+    Scene scene;
+    scene.sash    = 4;
+    scene.heights = {100, 50, 0};
+    CHECK(compact_rects(a, places, {10, 0, 608, 600}, scene)[1] == Rect{10, 0, 400, 100});
+    CHECK(compact_rects(a, places, {10, 0, 608, 600}, scene)[2] == Rect{418, 0, 200, 50});
+    CHECK(compact_rects(a, places, {0, 0, 308, 600}, scene)[1] == Rect{0, 0, 200, 100});
+    CHECK(compact_rects(a, places, {0, 0, 308, 600}, scene)[2] == Rect{208, 0, 100, 50});
+    places[2].side = Side::Left;
+    CHECK(compact_rects(a, places, {0, 0, 308, 600}, scene)[1].w == 200);
+    CHECK(compact_rects(a, places, {0, 0, 308, 600}, scene)[2].w == 100);
+    CHECK(compact_rects(a, places, {0, 0, 0, 0}, scene)[1].w == 0);
+}
+
+TEST_CASE("The toolbars of the 3D view go below the compact columns when it is too narrow beside them", "[SidebarSections]")
+{
+    using Sides = std::array<std::vector<Covered>, 2>;
+    const Sides none, left{{{{400, 200}}, {}}}, both{{{{400, 200}}, {{300, 50}}}}, two{{{{400, 200}, {800, 50}}, {}}}, high{{{{400, 500}}, {}}};
+    CHECK(toolbars_top(none, 1000, 600, 2000) == 0);
+    CHECK(toolbars_top(left, 1000, 600, 600) == 0);
+    CHECK(toolbars_top(left, 1000, 600, 601) == 200);
+    // Hardly more room below: they stay.
+    CHECK(toolbars_top(left, 4000, 600, 5000) == 0);
+    CHECK(toolbars_top(both, 1000, 600, 300) == 0);
+    CHECK(toolbars_top(both, 1000, 600, 500) == 50);
+    CHECK(toolbars_top(both, 1000, 600, 700) == 200);
+    CHECK(toolbars_top(two, 800, 600, 400) == 50);
+    CHECK(toolbars_top(two, 800, 600, 700) == 200);
+    // Not near the lower edge.
+    CHECK(toolbars_top(high, 1000, 600, 900) == 0);
+    CHECK(toolbars_top(high, 1000, 750, 900) == 500);
 }

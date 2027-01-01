@@ -40,6 +40,28 @@ using nlohmann::json;
 
 namespace {
 
+DragPlace drag_place(const json& value, const std::string& name)
+{
+    const bool has_ref = value.is_object() && value.contains("ref");
+    const bool has_x   = value.is_object() && value.contains("x") && value.contains("y");
+    if (has_ref == has_x || (has_x && (value.contains("across") || value.contains("down"))))
+        fail("invalid_argument", name + " is {ref, across, down} or {x, y}");
+    DragPlace place;
+    if (has_x) {
+        place.x = arg_int(value, "x", 0);
+        place.y = arg_int(value, "y", 0);
+        return place;
+    }
+    place.ref = arg_string(value, "ref");
+    for (auto [key, number] : {std::pair<const char*, double*>{"across", &place.across}, {"down", &place.down}})
+        if (value.contains(key)) {
+            if (!value[key].is_number() || value[key].get<double>() < 0. || value[key].get<double>() > 1.)
+                fail("invalid_argument", name + "." + key + " is 0 to 1");
+            *number = value[key].get<double>();
+        }
+    return place;
+}
+
 // Edge: what widget_click {button:"wheel"}, {button:"focus"} or {button:"left_slow"} and widget_key share: `queue` puts the input on its way, as a click is, and
 // the reply waits for what came of it, unless a dialog it opened keeps the handler.
 ToolResult send_and_read(ToolContext& ctx, const std::function<json(UiInspector&, const std::shared_ptr<SentInput>&)>& queue)
@@ -516,6 +538,51 @@ void register_gui_tools(CommandCatalog& catalog)
     key.guard      = GuardClass::Recover; // as widget_click
     key.journal    = true;
     catalog.add(key);
+
+    const json drag_place_schema = {{"type", "object"},
+                                    {"properties",
+                                     {{"ref", prop("string", "An element from widget_list")},
+                                      {"across", prop("number", "0 (its left edge) to 1 (its right edge); default 0.5")},
+                                      {"down", prop("number", "0 (its top) to 1 (its bottom); default 0.5")},
+                                      {"x", prop("integer", "Without ref: pixels from the left of the main window, as widget_list counts")},
+                                      {"y", prop("integer", "Without ref: pixels from the top")}}},
+                                    {"additionalProperties", false}};
+    NativeCommand drag = inspect_tool(
+        "widget_drag", L("Drag with the mouse"),
+        "Presses the left mouse button at `from`, moves to `to` in `steps` and lets go there, outside the 3D view (canvas_drag): a title of a sidebar "
+        "section, the dotted grip above a docked column, the edge between two columns. The events go to the window under `from`, or to the one that takes the "
+        "mouse meanwhile; no real pointer moves. `hold: true` leaves the button down at `to`, for a window_screenshot of what the drag shows; the next "
+        "widget_drag without `from` goes on from there. The reply has `pressed_on` and `released` or `held`. Not reached: the title bar of a window, "
+        "which the system drags (window_set moves one), and whatever asks the system where the real pointer is. Refused as widget_click refuses. "
+        "Agent test mode only.",
+        object_schema({{"from", drag_place_schema},
+                       {"to", drag_place_schema},
+                       {"steps", prop("integer", "Mouse moves, 1 to 100; default 8")},
+                       {"shift", prop("boolean", "Hold Shift")},
+                       {"ctrl", prop("boolean", "Hold Ctrl")},
+                       {"alt", prop("boolean", "Hold Alt")},
+                       {"hold", prop("boolean", "Keep the button down at the end")}},
+                      {"to"}),
+        [](const json& args, ToolContext& ctx) {
+            DragCall call;
+            if (args.contains("from"))
+                call.from = drag_place(args["from"], "from");
+            call.to    = drag_place(args.contains("to") ? args["to"] : json(), "to");
+            call.steps = arg_int(args, "steps", 8);
+            if (call.steps < 1 || call.steps > 100)
+                fail("invalid_argument", "steps is 1 to 100");
+            call.shift = arg_bool(args, "shift", false);
+            call.ctrl  = arg_bool(args, "ctrl", false);
+            call.alt   = arg_bool(args, "alt", false);
+            call.hold  = arg_bool(args, "hold", false);
+            return send_and_read(ctx, [call](UiInspector& inspector, const std::shared_ptr<SentInput>& sent) { return inspector.drag(call, sent); });
+        });
+    drag.group      = "The GUI";
+    drag.read_only  = false;
+    drag.idempotent = false;
+    drag.guard      = GuardClass::Recover; // as widget_click
+    drag.journal    = true;
+    catalog.add(drag);
 
     answer.group      = "The GUI";
     answer.read_only  = false;

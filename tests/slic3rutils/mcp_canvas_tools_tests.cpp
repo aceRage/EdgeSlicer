@@ -48,6 +48,8 @@ json example_args(const std::string& name)
         return json::parse(R"({"ref": "g1", "text": "12.5", "commit": "enter"})");
     if (name == "widget_key")
         return json::parse(R"({"ref": "w1", "key": "down", "repeat": 2})");
+    if (name == "widget_drag")
+        return json::parse(R"({"from": {"ref": "w1", "down": 0.2}, "to": {"x": 300, "y": 200}, "steps": 5, "hold": true})");
     if (name == "widget_click")
         return json::parse(R"({"ref": "w1", "button": "wheel", "notches": -3})");
     if (name == "canvas_drag")
@@ -119,7 +121,7 @@ TEST_CASE("canvas commands: one reads, the others change, and their arguments ar
     CHECK_FALSE(tool("canvas_field_set").listed); // widget_set is the way in
     CHECK(tool("widget_key").guard == tool("widget_click").guard);
     CHECK_FALSE(tool("widget_key").read_only);
-    for (const char* name : {"canvas_state", "canvas_click", "canvas_drag", "canvas_key", "canvas_field_set", "widget_key", "widget_click"}) {
+    for (const char* name : {"canvas_state", "canvas_click", "canvas_drag", "canvas_key", "canvas_field_set", "widget_key", "widget_click", "widget_drag"}) {
         INFO(name);
         CHECK(validate_arguments(tool(name).input_schema, example_args(name)).empty());
     }
@@ -221,7 +223,7 @@ TEST_CASE("canvas_key: a shortcut of the window is refused before the UI is touc
 
 TEST_CASE("widget_key and the wheel: refused outside agent test mode and for a wrong argument", "[Mcp][McpKeys][AgentTestMode]")
 {
-    for (const char* name : {"widget_key", "widget_click"}) {
+    for (const char* name : {"widget_key", "widget_click", "widget_drag"}) {
         INFO(name);
         AgentTestMode::ScopedForTests off(false);
         NoUi                          ctx;
@@ -236,6 +238,12 @@ TEST_CASE("widget_key and the wheel: refused outside agent test mode and for a w
     CHECK(code_of("widget_click", {{"ref", "w1"}, {"button", "focus"}, {"notches", 1}}, ctx) == "invalid_argument");
     CHECK(code_of("widget_key", {{"ref", "w1"}, {"key", "click"}}, ctx) == "invalid_argument");
     CHECK(code_of("widget_key", {{"ref", "w1"}, {"key", "down"}, {"repeat", 51}}, ctx) == "invalid_argument");
+    for (const char* args : {R"({"from": {"ref": "w1"}})", R"({"to": {}})", R"({"to": {"x": 1}})", R"({"to": {"ref": "w1", "x": 1, "y": 1}})",
+                             R"({"to": {"x": 1, "y": 1, "down": 0.5}})", R"({"to": {"ref": "w1", "across": 1.5}})",
+                             R"({"to": {"x": 1, "y": 1}, "steps": 0})", R"({"to": {"x": 1, "y": 1}, "steps": 101})"}) {
+        INFO(args);
+        CHECK(code_of("widget_drag", json::parse(args), ctx) == "invalid_argument");
+    }
     CHECK(ctx.ui_calls == 0);
 }
 

@@ -561,11 +561,11 @@ void GLGizmoBase::GizmoImguiSetNextWIndowPos(float &x, float y, int flag, float 
 void GLGizmoBase::GizmoImguiSetNextWIndowPos(float &x, float y, float w, float h, int flag, float pivot_x, float pivot_y)
 {
     if (abs(w) > 0.01f) {
-        if (x + w > m_parent.get_free_right()) {
-            if (w > m_parent.get_free_right()) {
+        if (x + w > m_parent.get_panels_right()) {
+            if (w > m_parent.get_panels_right()) {
                 x = 0;
             } else {
-                x = m_parent.get_free_right() - w;
+                x = m_parent.get_panels_right() - w;
             }
         }
     }
@@ -654,14 +654,14 @@ void GLGizmoBase::dock_setup_next_window(float &x, float &y, float bottom_limit,
         // to the canvas right edge at the top of the dock zone. Collapsed, the
         // window is just the title row and auto-resize shrinks to it by itself.
         const float collapse_h = m_parent.is_collapse_toolbar_on_left() ? 0.f
-                                                                        : m_parent.get_collapse_toolbar_height();
+                                                                        : m_parent.get_toolbars_top() + m_parent.get_collapse_toolbar_height();
         const float top = std::max(y, collapse_h + m_imgui->scaled(0.3f));
-        m_imgui->set_next_window_pos(m_parent.get_free_right(), top, ImGuiCond_Always, 1.0f, 0.0f);
+        m_imgui->set_next_window_pos(m_parent.get_panels_right(), top, ImGuiCond_Always, 1.0f, 0.0f);
         return;
     }
 
     const Size  cnv_size = m_parent.get_canvas_size();
-    const float cnv_w    = m_parent.get_free_right();
+    const float cnv_w    = m_parent.get_panels_right();
     const float cnv_h    = (float) cnv_size.get_height();
 
     // A panel that has no width of its own (it was AlwaysAutoResize) is sized
@@ -690,7 +690,7 @@ void GLGizmoBase::dock_setup_next_window(float &x, float &y, float bottom_limit,
     // rather than under it; when the sidebar is on the left, the right edge is
     // clear and the panel can start at the top.
     const float collapse_h = m_parent.is_collapse_toolbar_on_left() ? 0.f
-                                                                    : m_parent.get_collapse_toolbar_height();
+                                                                    : m_parent.get_toolbars_top() + m_parent.get_collapse_toolbar_height();
     // `y` as handed in is already below the (top) main toolbar, so the panel
     // clears the view toolbar; take whichever of the two is lower.
     const float top    = std::max(y, collapse_h + m_imgui->scaled(0.3f));

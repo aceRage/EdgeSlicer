@@ -26,6 +26,15 @@ struct RgbImage
     bool valid() const { return width > 0 && height > 0 && rgb.size() == std::size_t(width) * std::size_t(height) * 3; }
 };
 
+// In an image's pixels.
+struct ImageRect
+{
+    int x = 0, y = 0, width = 0, height = 0;
+};
+
+// Copies `src` into `dst` at (x, y), clipped to `dst`, and not into `covered` (in `dst`).
+void paste(RgbImage& dst, const RgbImage& src, int x, int y, const std::vector<ImageRect>& covered = {});
+
 struct ImageLimits
 {
     // The long edge of the picture a tool returns, in pixels: what a caller may ask for, and the default.

@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <functional>
 #include <vector>
 #include <boost/filesystem/path.hpp>
 
@@ -91,6 +92,7 @@ class DailyTipsWindow;
 struct Camera;
 class GLToolbar;
 class PlaterPresetComboBox;
+class CompactColumn;
 class SidebarColumn;
 class PartPlateList;
 
@@ -335,15 +337,23 @@ public:
     wxPanel*                section_panel(SidebarSections::Section section) const;
     // The columns the sections are in. Column 0 is in this window; the others are windows of their own, hidden while empty.
     SidebarColumn*          column(size_t index) const;
-    wxWindow*               column_window(size_t index) const; // what moves with the column: for 0 this window
+    wxWindow*               column_window(size_t index) const; // its pane: for 0 this window. Empty while the column is compact
     wxWindow*               column_window(SidebarSections::Section section) const; // also the parent of its dialogs
     const SidebarSections::Arrangement& arrangement() const;
+    // Columns can lie over `view` (SidebarSections::is_compact()).
+    void                    make_compact_columns(wxWindow *view);
+    bool                    is_compact(size_t index) const;
+    CompactColumn*          compact_column(size_t index) const; // the window a column is in while it is compact, or null
+    SidebarColumn*          pane_column(size_t index) const;    // ... and in its pane
     // The windows only; Plater::priv shows and places the columns.
-    void                    place_sections(const SidebarSections::Arrangement &arrangement);
+    void                    place_sections(const SidebarSections::Arrangement &arrangement, const SidebarSections::Placements &places);
     static wxString         section_title(SidebarSections::Section section);
     static wxString         section_move_label(SidebarSections::Move move);
     // The right-click menu of a section's title.
     void                    popup_section_menu(SidebarSections::Section section, wxWindow *title, const wxPoint &screen_pos);
+    // A click on the title folds the section (or does nothing), a drag moves it. `may_press`: not everywhere in the title.
+    static void             make_title_draggable(SidebarSections::Section section, wxWindow *title, const std::vector<wxWindow *> &parts,
+                                                 std::function<void()> on_click, std::function<bool(const wxPoint &)> may_press = {});
     // After a change of the section's height or content.
     void                    relayout_section(SidebarSections::Section section);
     void                    relayout_sections();
@@ -703,6 +713,14 @@ public:
     // current event. `screen_pos`: where the menu was opened, for a new window.
     bool can_move_sidebar_section(SidebarSections::Section section, SidebarSections::Move move) const;
     void move_sidebar_section(SidebarSections::Section section, SidebarSections::Move move, const wxPoint &screen_pos = wxDefaultPosition);
+    // A section dragged by its title from `pressed` to `at` (screen): shows where it would go, or moves it there.
+    void drag_sidebar_section(SidebarSections::Section section, const wxPoint &pressed, const wxPoint &at, bool may_dock, bool drop);
+    void end_sidebar_drag();
+    // How far the sidebar's compact columns reach into the 3D view from its left or right edge, counting those that go down
+    // further than `below`. In the view's client pixels.
+    int  get_view_covered(bool right, int below = 0) const;
+    // Where the 3D view's toolbars start, for views of this size: SidebarSections::toolbars_top().
+    int  get_view_toolbars_top(const wxSize &view, int enough) const;
     // A section in a window of its own comes to the front.
     void raise_sidebar_section(SidebarSections::Section section);
     // ... and a collapsed sidebar opens: something in the section is about to be shown.

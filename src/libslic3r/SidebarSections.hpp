@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <vector>
@@ -34,6 +35,7 @@ struct Rect
     int x{ 0 }, y{ 0 }, w{ 0 }, h{ 0 };
     bool operator==(const Rect &o) const { return x == o.x && y == o.y && w == o.w && h == o.h; }
     bool operator!=(const Rect &o) const { return !(*this == o); }
+    bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
 // Where a saved window opens: where it was, as long as its title bar (`title_h` high) can still be taken with the mouse, that is
@@ -79,14 +81,15 @@ public:
 
     // A column with only this section in it, and which one that is.
     size_t own_column(Section section);
-    // Into column `into`, at its usual place between the others there. Returns as merge().
+    // Into column `into`, at its usual place between the others there. Returns the column whose place column 0 has to take (its
+    // sections are in column 0 now): 0 when column 0 stays where it is.
     size_t to_column(Section section, size_t into);
+    // Some sections, in their order, into column `into` above its section number `index` (or below the last one), counted
+    // before they leave. Returns as to_column().
+    size_t insert(const std::vector<Section> &sections, size_t into, size_t index);
     // `by` -1: one up, 1: one down. False: it is the first or last one of its column.
     bool   can_move(Section section, int by) const;
     bool   move(Section section, int by);
-    // Column `from` was dropped above or below column `into`. Returns the column whose place column 0 has to take (its sections
-    // are in column 0 now): 0 when column 0 stays where it is.
-    size_t merge(size_t from, size_t into, bool above);
 
     // From saved columns, with any of the sections missing, twice or in a column 0 left empty.
     static Arrangement from_columns(const std::array<std::vector<Section>, COUNT> &columns);
@@ -120,6 +123,10 @@ using Placements = std::array<Placement, COUNT>;
 // A column without sections does not float.
 void separate(const Arrangement &arrangement, Placements &places);
 
+// A docked column without the Process section is only as high as its sections: it lies over the edge of the 3D view, which goes on
+// below it. One with Process takes the whole height, and the view starts beside it.
+bool is_compact(const Arrangement &arrangement, const Placements &places, size_t column);
+
 // What the user knows as "the sidebar": column 0, or while that one floats, the first docked column. It has the collapse button.
 // None: every column floats.
 std::optional<size_t> main_column(const Arrangement &arrangement, const Placements &places);
@@ -132,8 +139,118 @@ bool can_move(const Arrangement &arrangement, const Placements &places, Section 
 bool apply_move(Arrangement &arrangement, Placements &places, Section section, Move move, const Rect &window = {});
 // Closing the window of a floating column: its sections go back to the sidebar, or the column docks when nothing else is.
 void close_window(Arrangement &arrangement, Placements &places, size_t column);
-// A column dropped on another one (Arrangement::merge()).
-void merge(Arrangement &arrangement, Placements &places, size_t from, size_t into, bool above);
+
+// ---- Dragging ----------------------------------------------------------------------------------------------------------------
+
+// A section by its title, or a whole column by its grip or its window.
+struct Dragged
+{
+    size_t                 column{ 0 };
+    std::optional<Section> section;
+};
+std::vector<Section> dragged_sections(const Arrangement &arrangement, const Dragged &what);
+// The column moves, not a part of it.
+bool                 whole_column(const Arrangement &arrangement, const Dragged &what);
+
+// What is on the screen while something is dragged.
+struct Scene
+{
+    Rect                    area;     // the columns and the 3D view between them
+    Rect                    view;     // the 3D view
+    std::array<Rect, COUNT> columns;  // with the grip or the title bar; no size: not shown
+    std::array<Rect, COUNT> sections; // by Section
+    int                     width{ 0 };      // of a column that has none of its own
+    int                     sash{ 0 };       // between a column and the view
+    int                     column_edge{ 0 }; // so far inside a docked column its sides take a new column
+    int                     view_edge{ 0 };   // and so far inside the 3D view
+    int                     bar{ 0 };        // height of the bar that shows where a section goes in
+    bool                    compact{ false }; // compact columns can be shown (is_compact()); else every column is full height
+    std::array<int, COUNT>  heights{};        // by Section, as far as it needs them
+    int                     frame{ 0 };       // what a compact column adds: its grip and its lower border
+};
+
+struct Drop
+{
+    enum class Kind {
+        None,   // where it was
+        Window, // a window of its own
+        Column, // a column of its own, docked at `side` with `outside` other columns between it and the window's edge
+        Join,   // into column `into`, above its section `index`
+    };
+    Kind   kind{ Kind::None };
+    Side   side{ Side::Left };
+    size_t outside{ 0 };
+    size_t into{ 0 };
+    size_t index{ 0 };
+    bool   operator==(const Drop &o) const
+    {
+        return kind == o.kind && side == o.side && outside == o.outside && into == o.into && index == o.index;
+    }
+};
+
+// The docked columns of a side, from the window's edge to the view. With `compact` the compact ones are the last, nearest to
+// the view, whatever their layers: below one further out there would be nothing to see.
+std::vector<size_t> docked_columns(const Arrangement &arrangement, const Placements &places, Side side, bool compact);
+// Where the docked columns are: no size for the others. From `scene` the area, the usual width and what a compact column needs.
+std::array<Rect, COUNT> column_rects(const Arrangement &arrangement, const Placements &places, const Scene &scene);
+// Only the compact ones, at the edges of `view`. Wider than the view together: all of them narrower, so that they fit beside
+// each other.
+std::array<Rect, COUNT> compact_rects(const Arrangement &arrangement, const Placements &places, const Rect &view, const Scene &scene);
+// How far down in the view its toolbars start: at the top, beside the compact columns, or below some of them when less than
+// `enough` of the width is free there. `covered`: how far each compact column reaches in from the left or the right, and down.
+// Never in the lowest third of the view.
+struct Covered
+{
+    int width{ 0 };
+    int height{ 0 };
+};
+int toolbars_top(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int enough);
+
+// What letting go at this place does. `may_dock` false: always a window (a key is held).
+Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene);
+// `window`: where a window opens. `compact` as in the scene of the drop. False: nothing changed.
+bool apply_drop(Arrangement &arrangement, Placements &places, const Dragged &what, const Drop &drop, const Rect &window, bool compact);
+// Where that is: the window or the column as it will be, or a bar between two sections.
+Rect drop_hint(const Arrangement &arrangement, const Placements &places, const Dragged &what, const Drop &drop, const Rect &window, const Scene &scene);
+
+// The left button on a title: a click folds the section, on the release, and a drag takes it along. A release without a press
+// on the same title is neither: a dialog or a list closed on the press, and that was not for the title under it.
+class TitlePress
+{
+public:
+    enum class Released { Nothing, Click, Drop };
+
+    void press(int x, int y)
+    {
+        m_state = State::Pressed;
+        m_x     = x;
+        m_y     = y;
+    }
+    // True while it is a drag: from the first move further than the system's distance for one.
+    bool move(int x, int y, int far_x, int far_y)
+    {
+        if (m_state == State::Pressed && (std::abs(x - m_x) > far_x || std::abs(y - m_y) > far_y))
+            m_state = State::Dragging;
+        return dragging();
+    }
+    Released release()
+    {
+        const State was = m_state;
+        m_state         = State::Up;
+        return was == State::Dragging ? Released::Drop : was == State::Pressed ? Released::Click : Released::Nothing;
+    }
+    void cancel() { m_state = State::Up; }
+
+    bool pressed() const { return m_state != State::Up; }
+    bool dragging() const { return m_state == State::Dragging; }
+    int  press_x() const { return m_x; }
+    int  press_y() const { return m_y; }
+
+private:
+    enum class State { Up, Pressed, Dragging };
+    State m_state{ State::Up };
+    int   m_x{ 0 }, m_y{ 0 };
+};
 
 // AppConfig "sidebar_sections": the arrangement and the places of columns 1 and 2. Empty for the default one.
 std::string save(const Arrangement &arrangement, const Placements &places);

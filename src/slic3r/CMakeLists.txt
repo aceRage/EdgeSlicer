@@ -1058,6 +1058,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/StaticBox.cpp
     GUI/Widgets/StaticBox.hpp
     GUI/Widgets/SizerWindows.hpp
+    GUI/Widgets/CompactColumn.cpp
+    GUI/Widgets/CompactColumn.hpp
+    GUI/Widgets/PressDrag.cpp
+    GUI/Widgets/PressDrag.hpp
     GUI/Widgets/SidebarColumn.cpp
     GUI/Widgets/SidebarColumn.hpp
     GUI/Widgets/StaticLine.cpp
