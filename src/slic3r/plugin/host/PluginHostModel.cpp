@@ -90,6 +90,8 @@ void host_bindings::register_model(py::module_& host)
         .def("is_seam_painted", &ModelVolume::is_seam_painted)
         .def("is_mm_painted", &ModelVolume::is_mm_painted)
         .def("is_fuzzy_skin_painted", &ModelVolume::is_fuzzy_skin_painted)
+        .def("is_inset_painted", &ModelVolume::is_inset_painted)
+        .def("is_open_top_painted", &ModelVolume::is_open_top_painted)
         .def("config_keys", [](const ModelVolume& volume) { return volume.config.keys(); })
         .def("config_value", [](const ModelVolume& volume, const std::string& key) {
             return config_value_or_none(volume.config.get(), key);
@@ -193,6 +195,8 @@ void host_bindings::register_model(py::module_& host)
         .def("is_seam_painted", &ModelObject::is_seam_painted)
         .def("is_mm_painted", &ModelObject::is_mm_painted)
         .def("is_fuzzy_skin_painted", &ModelObject::is_fuzzy_skin_painted)
+        .def("is_inset_painted", &ModelObject::is_inset_painted)
+        .def("is_open_top_painted", &ModelObject::is_open_top_painted)
         .def("config_keys", [](const ModelObject& object) {
             return object.config.keys();
         })
@@ -227,6 +231,8 @@ void host_bindings::register_model(py::module_& host)
         .def("is_seam_painted", &Model::is_seam_painted)
         .def("is_mm_painted", &Model::is_mm_painted)
         .def("is_fuzzy_skin_painted", &Model::is_fuzzy_skin_painted)
+        .def("is_inset_painted", &Model::is_inset_painted)
+        .def("is_open_top_painted", &Model::is_open_top_painted)
         .def("current_plate_index", [](const Model& model) { return model.curr_plate_index; })
         .def("designer", [](const Model& model) {
             return model.design_info ? model.design_info->Designer : std::string();

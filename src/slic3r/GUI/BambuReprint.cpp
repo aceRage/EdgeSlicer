@@ -11,10 +11,13 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp" // NOT_GENERATE_TIMELAPSE
 #include "libslic3r/Model.hpp"
+#include "libslic3r/NozzleOverride.hpp"        // check_send_nozzles
 #include "libslic3r/Print.hpp"                // Print::get_hrc_by_nozzle_type
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ToolSlots.hpp"             // format_nozzle_diameter_word
 #include "libslic3r/miniz_extension.hpp"
+#include "slic3r/Utils/WorkListCompat.hpp" // Work List PR 8b: type_key, colour_key
 
 #include <boost/algorithm/string.hpp>
 #include <boost/lexical_cast.hpp>
@@ -24,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <sstream>
 
 namespace Slic3r {
@@ -498,11 +502,27 @@ static std::string model_name(const std::string& code)
     return n.empty() ? code : n;
 }
 
-static std::string diameter_text(double d)
+// What a nozzle warning says, as an id made of its facts: "nozzle_size:0=0.4/0.6" (extruder = sliced / reported).
+// Another extruder, size or slot sentence is another id, so accepting one never covers the next.
+static std::string nozzle_warning_id(const SendNozzleCheck& check)
 {
-    char buf[16];
-    std::snprintf(buf, sizeof buf, "%.2g mm", d);
-    return buf;
+    std::string id = "nozzle_size:", sep;
+    for (const NozzleSizeMismatch& m : check.sizes) {
+        id += sep + std::to_string(m.tool) + "=" + format_nozzle_diameter_word(m.sliced) + "/" + format_nozzle_diameter_word(m.reported);
+        sep = ",";
+    }
+    for (const std::string& slot : check.slots) {
+        id += sep;
+        for (char c : slot) id += (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ? c : c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : '-';
+        sep = ",";
+    }
+    return id;
+}
+
+static std::string sentence(std::string s)
+{
+    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = char(s[0] - 'a' + 'A');
+    return s.empty() || s.back() == '.' ? s : s + ".";
 }
 
 Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const Env& env, const std::vector<FilamentInfo>& automatic)
@@ -539,22 +559,28 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
         return refuse(409, "this job was sliced for a " + std::string(job.dual() ? "two" : "one") + "-nozzle printer and " + name + " has " +
                                (pr.extruder_count > 1 ? "two" : "one"));
 
-    // --- the nozzles: diameter per extruder, and hardness (the dialog's confirm-before-send checks)
-    const size_t extruders = job.dual() ? 2 : 1;
-    if (!req.force)
-        for (size_t e = 0; e < extruders && e < job.nozzle_diameters.size(); ++e) {
-            bool used = !job.dual();
-            for (const Filament& f : job.filaments) used = used || f.extruder == (int) e;
-            if (!used || e >= pr.diameters.size() || pr.diameters[e].empty()) continue;
-            const double want  = job.nozzle_diameters[e];
-            bool         match = false;
-            for (double d : pr.diameters[e]) match = match || std::fabs(d - want) < 0.01;
-            if (!match)
-                return refuse(409, "this job was sliced for a " + diameter_text(want) + " nozzle" +
-                                       (job.dual() ? " on the " + side_word((int) e) + " extruder" : std::string()) + ", and " + name +
-                                       " has " + diameter_text(pr.diameters[e].front()) + "; change the nozzle, or re-slice for it");
+    // --- the nozzles: diameter per extruder, and hardness (the dialog's confirm-before-send checks). As there, another
+    // mounted size is a warning the person may go past, a size the printer's rack lacks and too soft a nozzle are not.
+    // An upload starts nothing: everything is a warning there.
+    const bool       starts = req.mode != "upload";
+    std::vector<int> used_filaments;
+    for (const Filament& f : job.filaments) used_filaments.push_back(f.id + 1);
+    const SendNozzleCheck nozzles = check_send_nozzles(job.nozzle_diameters, pr.diameters,
+                                                       extruders_of_used_filaments(used_filaments, job.filament_map, job.nozzle_diameters.size()),
+                                                       pr.nozzle_rack);
+    const std::string     nozzle_note = send_nozzle_sentence(nozzles, name, job.dual());
+    if (nozzles.level == SendNozzleCheck::Level::Refuse && starts)
+        return refuse(409, nozzle_note + "; change the nozzle, or slice again for one it has");
+    const bool nozzle_warns = nozzles.level != SendNozzleCheck::Level::Ok;
+    if (nozzle_warns && req.worklist && !req.preview) {
+        const std::vector<std::string>& ok = req.accepted_warnings;
+        if (std::find(ok.begin(), ok.end(), nozzle_warning_id(nozzles)) == ok.end()) {
+            ev.needs_person = true;
+            return refuse(409, nozzle_note + "; change the nozzle, or slice again for it");
         }
-    if (!req.force && env.required_hrc)
+    } else if (nozzle_warns && !req.force && !req.preview)
+        return refuse(409, nozzle_note + "; change the nozzle, or slice again for it" + FORCE_HINT);
+    if (env.required_hrc && (starts || !req.force))
         for (const Filament& f : job.filaments) {
             const size_t logical = f.extruder < 0 ? 0 : (size_t) f.extruder;
             if (logical >= pr.nozzle_hrc.size() || pr.nozzle_hrc[logical] == 0) continue; // nozzle type not reported
@@ -610,6 +636,27 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
         in.blocked_ams_ids = pr.blocked_ams_ids;
         if (problems.empty())
             BambuSendMapping::compose(ev.result, filaments, in, ev.ams_mapping, ev.ams_mapping2, ev.ams_mapping_info);
+    } else if (!ev.use_ams && pr.maps_spool_holders) {
+        // No AMS in the job, and every nozzle has its own spool holder: the job names the holder of
+        // each filament. Slot choices are for the AMS and do not apply.
+        ev.spool_holders = true;
+        ev.result        = automatic;
+        for (const Filament& f : job.filaments) {
+            const auto it = std::find_if(ev.result.begin(), ev.result.end(), [&f](const FilamentInfo& r) { return r.id == f.id; });
+            if (it == ev.result.end() || it->tray_id < 0)
+                problems.push_back({ f.id, "unmapped",
+                                     filament_label(f) + " has no spool holder: none that feeds a nozzle is set to " + f.type +
+                                         ". Set the spool on the printer or on the Device page, or pick the holder in the send dialog on the PC" });
+        }
+        if (problems.empty()) {
+            ev.holders_use_ams = BambuSendMapping::spool_holders_use_ams(pr.has_ams, ev.result);
+            BambuSendMapping::ComposeInput in;
+            in.project_filament_count = job.project_filament_count;
+            in.filament_ids           = job.filament_ids;
+            if (job.dual()) in.nozzle_filament_map = job.filament_map;
+            in.blocked_ams_ids = pr.blocked_ams_ids;
+            BambuSendMapping::compose(ev.result, filaments, in, ev.ams_mapping, ev.ams_mapping2, ev.ams_mapping_info);
+        }
     } else if (!ev.use_ams && !filaments.empty()) {
         // SelectMachineDialog::on_ok_btn with use_ams off: only the first filament, no trays.
         json a = json::array(), it;
@@ -628,7 +675,7 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
         bool right_used       = false;
         for (const Filament& f : job.filaments) right_used = right_used || f.extruder == 1;
         qc.right_nozzle_used  = right_used;
-        qc.has_ams_mapping    = ev.use_ams && !ev.result.empty();
+        qc.has_ams_mapping    = !ev.result.empty();
         if (problems.empty() && BambuNozzleMapping::query_applies(qc)) {
             BambuNozzleMapping::RequestInput rin;
             rin.calibration              = ev.flow_cali ? 1 : 0;
@@ -716,8 +763,34 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
                       { "use_ams", { { "value", ev.use_ams }, { "shown", pr.has_ams } } },
                       { "nozzle_offset_cali", { { "value", ev.auto_offset_cali != 0 }, { "shown", job.dual() } } } };
     json warnings = json::array();
+    if (req.worklist) {
+        json confirm = json::array();
+        if (nozzle_warns) confirm.push_back({ { "id", nozzle_warning_id(nozzles) }, { "text", sentence(nozzle_note) } });
+        p["confirm_warnings"] = confirm;
+        // Without the AMS the send takes no slot choice (above), so the sheet offers none.
+        if (!ev.use_ams) {
+            p["editable"] = false;
+            p["ams_off"]  = true;
+        }
+    } else if (nozzle_warns)
+        warnings.push_back(nozzle_note + ".");
     if (job.timelapse_warning) warnings.push_back("This slice cannot record a timelapse (spiral vase or by-object printing).");
-    if (!ev.use_ams && job.filaments.size() > 1)
+    if (ev.spool_holders) {
+        std::map<int, std::string> holder_types, holder_names;
+        for (const Tray& t : pr.trays) {
+            holder_names[t.tray_id] = t.name;
+            if (t.ready) holder_types[t.tray_id] = t.type;
+        }
+        for (const BambuSendMapping::HolderNotice& n : BambuSendMapping::holder_notices(ev.result, filaments, holder_types)) {
+            std::string ids;
+            for (int id : n.filaments) ids += (ids.empty() ? "" : ", ") + std::to_string(id + 1);
+            const std::string holder = "spool holder " + (holder_names.count(n.holder) ? holder_names[n.holder] : BambuExtruderMap::tray_display_name(n.holder, 0));
+            if (n.kind == BambuSendMapping::HolderNotice::SharedHolder)
+                warnings.push_back("Filaments " + ids + " all print from " + holder + ". The printer does not stop by itself to change the spool.");
+            else
+                warnings.push_back("The printer has " + n.held_type + " on " + holder + ", but filament " + ids + " was sliced as " + n.sliced_type + ".");
+        }
+    } else if (!ev.use_ams && job.filaments.size() > 1)
         warnings.push_back("With the AMS off the printer feeds every filament from the external spool.");
     p["warnings"]       = warnings;
     p["nozzle_mapping"] = { { "applies", !ev.nozzle_mapping_request.empty() } };
@@ -727,32 +800,6 @@ Evaluation evaluate(const Printer& pr, const Job& job, const Request& req, const
 }
 
 // ------------------------------------------------------------- the live printer ----
-
-// The nozzle diameters the printer has on each logical extruder: the extruder nozzle, and on an
-// H2C the rack nozzles too (they belong to the main extruder). Empty when it reports none.
-static std::vector<std::vector<double>> printer_diameters(MachineObject* obj, const std::vector<int>& pem, size_t extruders)
-{
-    std::vector<std::vector<double>> out(extruders);
-    for (const Nozzle& n : obj->m_nozzle_data.nozzles) {
-        if (!n.is_normal()) continue;
-        const int physical = n.on_rack() ? 0 : (n.id & 0xF);
-        const int logical  = extruders > 1 ? BambuExtruderMap::physical_to_logical(pem, physical) : 0;
-        if (logical >= 0 && logical < (int) extruders && n.diameter > 0.f) out[logical].push_back(n.diameter);
-    }
-    bool any = false;
-    for (const auto& v : out) any = any || !v.empty();
-    if (any) return out;
-    // No nozzle report: the extruder's current nozzle, when the printer said what it is (the send
-    // dialog makes the same check against extders[0], and only when the type is known).
-    for (size_t logical = 0; logical < extruders; ++logical) {
-        const int physical = extruders > 1 ? BambuExtruderMap::logical_to_physical(pem, (int) logical) : 0;
-        if (physical >= 0 && physical < (int) obj->m_extder_data.extders.size()) {
-            const Extder& e = obj->m_extder_data.extders[physical];
-            if (e.current_nozzle_type != ntUndefine && e.current_nozzle_diameter > 0.f) out[logical].push_back(e.current_nozzle_diameter);
-        }
-    }
-    return out;
-}
 
 Printer snapshot(MachineObject* obj, const Job& job)
 {
@@ -778,7 +825,7 @@ Printer snapshot(MachineObject* obj, const Job& job)
     pr.sdcard            = (int) obj->get_sdcard_state();
     if (!pr.model.empty()) pr.compatible_models = DeviceManager::get_compatible_machine(pr.model);
     const size_t extruders = job.dual() ? 2 : 1;
-    pr.diameters = printer_diameters(obj, job.physical_extruder_map, extruders);
+    pr.diameters = DualNozzle::reported_nozzle_sizes(obj, job.physical_extruder_map, extruders);
     for (size_t logical = 0; logical < extruders; ++logical) {
         const int physical = extruders > 1 ? BambuExtruderMap::logical_to_physical(job.physical_extruder_map, (int) logical) : 0;
         int       hrc      = 0;
@@ -789,6 +836,7 @@ Printer snapshot(MachineObject* obj, const Job& job)
         pr.nozzle_hrc.push_back(hrc);
     }
     pr.trays   = trays_of(obj, job.physical_extruder_map);
+    pr.maps_spool_holders = BambuSendMapping::spool_holders_feed_nozzles(obj, job.filament_infos(), job.filament_map);
     pr.blocked_ams_ids = obj->mapping_blocked_ams_ids();
     pr.nozzles = DualNozzle::printer_state(obj).nozzles;
     return pr;
@@ -809,7 +857,24 @@ Env app_env()
     return env;
 }
 
-Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req)
+std::vector<FilamentInfo> automatic_mapping(MachineObject* obj, const Job& job, const Request& req)
+{
+    std::vector<FilamentInfo> automatic;
+    if (!obj || !job.error.empty()) return automatic;
+    if (!(obj->has_ams() && flag(req.use_ams, true))) {
+        BambuSendMapping::map_to_spool_holders(obj, job.filament_infos(), job.filament_map, job.physical_extruder_map, automatic);
+    } else if (obj->is_support_ams_mapping()) {
+        // The send dialog's automatic mapping, on the live printer (MachineObject::ams_filament_mapping
+        // per side, BambuSendMapping::auto_map); SelectMachineDialog::do_ams_mapping resets an unusable
+        // result rather than half using it.
+        const int rc = BambuSendMapping::auto_map(obj, job.filament_infos(), job.filament_map, job.physical_extruder_map, automatic);
+        if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(automatic))
+            for (FilamentInfo& r : automatic) { r.tray_id = -1; r.distance = 99999; }
+    }
+    return automatic;
+}
+
+Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req, Printer* snap)
 {
     if (!obj) {
         Evaluation ev;
@@ -817,16 +882,74 @@ Evaluation evaluate(MachineObject* obj, const Job& job, const Request& req)
         ev.error  = "no such printer";
         return ev;
     }
-    // The send dialog's automatic mapping, on the live printer (MachineObject::ams_filament_mapping
-    // per side, BambuSendMapping::auto_map); SelectMachineDialog::do_ams_mapping resets an unusable
-    // result rather than half using it.
-    std::vector<FilamentInfo> automatic;
-    if (job.error.empty() && obj->has_ams() && obj->is_support_ams_mapping()) {
-        const int rc = BambuSendMapping::auto_map(obj, job.filament_infos(), job.filament_map, job.physical_extruder_map, automatic);
-        if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(automatic))
-            for (FilamentInfo& r : automatic) { r.tray_id = -1; r.distance = 99999; }
+    const Printer pr = snapshot(obj, job);
+    if (snap) *snap = pr;
+    return evaluate(pr, job, req, app_env(), automatic_mapping(obj, job, req));
+}
+
+// ---- Work List PR 8b ------------------------------------------------------------------------------------
+
+std::string auto_start_refusal(const Printer& pr, const Job& job, const Evaluation& ev, const AutoStartCheck& c)
+{
+    using Slic3r::WorkList::colour_key;
+    using Slic3r::WorkList::type_key;
+    if (!job.error.empty()) return job.error;
+    if (ev.status != 200) return ev.error.empty() ? std::string("the send's checks refused it") : ev.error;
+    if (!pr.lan_mode) return "the printer is not in LAN-only mode";
+    if (!pr.access_code_known || !pr.lan_route) return "the printer's access code or address is not known on this PC";
+    if (pr.extruder_count != 1 || job.dual()) return "a two-nozzle printer or job is started by hand";
+    if (pr.nozzle_rack || !ev.nozzle_mapping_request.empty()) return "a printer with a nozzle rack is started by hand";
+    // The nozzle: evaluate() passes an extruder whose diameter or hardness the printer did not report.
+    if (job.nozzle_diameters.size() != 1) return "the file does not say its nozzle";
+    if (pr.diameters.empty() || pr.diameters[0].empty()) return "the printer has not reported its nozzle diameter";
+    bool diameter_ok = false;
+    for (double d : pr.diameters[0]) diameter_ok = diameter_ok || std::fabs(d - job.nozzle_diameters[0]) < 0.01;
+    if (!diameter_ok) return "the printer's nozzle is not the one the file was sliced for";
+    if (pr.nozzle_hrc.empty() || pr.nozzle_hrc[0] == 0) return "the printer has not reported its nozzle type";
+    if (!pr.has_ams || !pr.ams_mapping_supported || !ev.use_ams) return "the job would not print from AMS slots";
+    if (!ev.can_send) return "the filaments do not map onto the AMS as sliced";
+    if (job.filaments.empty()) return "the file lists no filaments";
+
+    // The mapping evaluated against the hub's, filament by filament.
+    std::vector<Choice> expected;
+    std::string         error;
+    if (c.expected_mapping.empty() || !parse_choices(c.expected_mapping, expected, error)) return "the checked mapping is missing";
+    std::map<int, std::string> want, got;
+    for (const Choice& ch : expected) {
+        if (want.count(ch.filament)) return "the checked mapping names a filament twice";
+        want[ch.filament] = std::to_string(ch.ams_id) + "-" + std::to_string(ch.slot_id);
     }
-    return evaluate(snapshot(obj, job), job, req, app_env(), automatic);
+    for (const FilamentInfo& r : ev.result)
+        if (r.tray_id >= 0 && !r.ams_id.empty() && !r.slot_id.empty()) got[r.id] = r.ams_id + "-" + r.slot_id;
+    for (const Filament& f : job.filaments)
+        if (!want.count(f.id) || !got.count(f.id)) return "filament " + std::to_string(f.id + 1) + " has no checked AMS slot";
+    if (want != got) return "the mapping to be sent is not the one that was checked";
+
+    // Each slot as the hub saw it, against the live AMS now.
+    if (!c.verified.is_array() || c.verified.size() != want.size()) return "the checked slots are missing";
+    for (const nlohmann::json& v : c.verified) {
+        if (!v.is_object() || !v.contains("index") || !v["index"].is_number_integer()) return "the checked slots are unreadable";
+        const int         index  = v["index"].get<int>();
+        const std::string wire   = v.value("wire", std::string());
+        const std::string vtype  = v.value("type", std::string());
+        const std::string vcolor = v.value("colour", std::string());
+        const auto        w      = want.find(index);
+        if (w == want.end() || w->second != wire) return "the checked slots do not match the mapping";
+        const Tray* t = nullptr;
+        for (const Tray& x : pr.trays)
+            if (std::to_string(x.ams_id) + "-" + std::to_string(x.slot_id) == wire) t = &x;
+        if (!t || !t->exists || !t->ready) return "slot " + wire + " is empty or not identified now";
+        if (pr.blocked_ams_ids.count(std::to_string(t->ams_id))) return "slot " + wire + " is on an AMS that cannot be mapped";
+        const std::string want_type = type_key(vtype);
+        if (want_type.empty() || (type_key(t->type) != want_type && type_key(t->display_type) != want_type))
+            return "slot " + wire + " no longer holds " + vtype;
+        if (!c.colour_ignore) {
+            if (t->colors.size() > 1) return "slot " + wire + " holds a multi-colour spool";
+            const std::string have = colour_key(t->color);
+            if (have.empty() || colour_key(vcolor).empty() || have != colour_key(vcolor)) return "slot " + wire + " holds another colour now";
+        }
+    }
+    return std::string();
 }
 
 } // namespace BambuReprint

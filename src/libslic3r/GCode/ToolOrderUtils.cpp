@@ -998,9 +998,19 @@ namespace Slic3r
         if (curr_layer_extruders.size() == 1) {
             if (cost) {
                 *cost = 0;
-                if (start_extruder_id)
+                if (start_extruder_id && *start_extruder_id < wipe_volumes.size() && curr_layer_extruders[0] < wipe_volumes.size())
                     *cost = wipe_volumes[*start_extruder_id][curr_layer_extruders[0]];
             }
+            return curr_layer_extruders;
+        }
+
+        // A filament the table does not cover, also the one in hand: keep the order, as solve_extruder_order() does.
+        auto outside = [&wipe_volumes](unsigned int id) { return id >= wipe_volumes.size(); };
+        if ((start_extruder_id && outside(*start_extruder_id)) ||
+            std::any_of(curr_layer_extruders.begin(), curr_layer_extruders.end(), outside) ||
+            (use_forcast && std::any_of(next_layer_extruders.begin(), next_layer_extruders.end(), outside))) {
+            if (cost)
+                *cost = 0;
             return curr_layer_extruders;
         }
 

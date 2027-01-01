@@ -106,7 +106,7 @@ std::vector<std::vector<Vec2d>> placed_seams(const Print &print)
             for (const ExtrusionLoop *source : loops) {
                 ExtrusionLoop loop     = *source;
                 float         overhang = 0.f;
-                placer.place_seam(layer, loop, Point(0, 0), overhang);
+                placer.place_seam(layer, loop, Point(0, 0), overhang, SeamPlacer::WallOrder{});
                 out[layer_idx].push_back(unscale(loop.first_point()));
             }
         }

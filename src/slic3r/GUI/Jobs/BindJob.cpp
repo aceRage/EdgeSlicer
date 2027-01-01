@@ -13,8 +13,8 @@ wxDEFINE_EVENT(EVT_BIND_MACHINE_SUCCESS, wxCommandEvent);
 wxDEFINE_EVENT(EVT_BIND_MACHINE_FAIL, wxCommandEvent);
 
 
-static auto waiting_auth_str = _u8L("Logging in");
-static auto login_failed_str = _u8L("Login failed");
+static auto waiting_auth_str = L("Logging in");
+static auto login_failed_str = L("Login failed");
 
 
 BindJob::BindJob(std::string dev_id, std::string dev_ip, std::string sec_link, std::string ssdp_version)
@@ -47,7 +47,7 @@ void BindJob::process(Ctl &ctl)
     std::string     result_info;
 
     /* display info */
-    auto msg = waiting_auth_str;
+    auto msg = _u8L(waiting_auth_str);
     int curr_percent = 0;
 
     NetworkAgent* m_agent = wxGetApp().getAgent();

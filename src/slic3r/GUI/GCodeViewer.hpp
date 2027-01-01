@@ -15,6 +15,7 @@
 #include "libslic3r/Showcase/GlowFilament.hpp"
 #include "IMSlider.hpp"
 #include "GLModel.hpp"
+#include "GUI_Colors.hpp"
 #include "I18N.hpp"
 
 #include <boost/iostreams/device/mapped_file.hpp>
@@ -285,6 +286,8 @@ private:
     bool m_travels_skipped { false };
     bool m_travel_reload_queued { false };
     bool m_is_dark = false;
+    // color set of the palette in use, see update_ranges_colors()
+    UIColorSet m_ui_color_set{};
 
     libvgcode::Viewer m_viewer;
     bool m_loaded_as_preview{ false };
@@ -393,7 +396,9 @@ public:
     //BBS: add all plates filament statistics
     void render_all_plates_stats(const std::vector<const GCodeProcessorResult*>& gcode_result_list, bool show = true) const;
     //BBS: GUI refactor: add canvas width and height
-    void render(int canvas_width, int canvas_height, int right_margin);
+    // Edge: right_inset: of canvas_width, what the settings pages' icons take at the right (GLCanvas3D::get_free_right()).
+    // top_inset: where the legend and the layers slider start (GLCanvas3D::get_toolbars_top()).
+    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0, float top_inset = 0.f);
     bool has_data() const { return !m_viewer.get_extrusion_roles().empty(); }
     // EDGE (phone / remote preview, GLCanvas3D::render_gcode_preview_image): the toolpaths alone,
     // with whatever camera is current on the Plater; no legend, sliders or other ImGui.
@@ -475,6 +480,8 @@ public:
     void enable_moves_slider(bool enable) const;
     void update_moves_slider(bool set_to_max = false);
     void update_layers_slider_mode();
+    // gives the range views (speed, flow, layer time...) the palette of the color set
+    void update_ranges_colors();
 
     const libvgcode::Interval& get_gcode_view_full_range() const { return m_viewer.get_view_full_range(); }
     const libvgcode::Interval& get_gcode_view_enabled_range() const { return m_viewer.get_view_enabled_range(); }
@@ -559,7 +566,7 @@ private:
     void render_shells(int canvas_width, int canvas_height);
 
     //BBS: GUI refactor: add canvas size
-    void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin);
+    void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin, float top_inset);
     // EDGE (#358, #371): the one "Cost" section of every statistics view (current plate, Feature type summary, all
     // plates): the total on one line, a click on [+] unfolds filament per slot (model / support /
     // flush / tower), machine time, the fees of Costs > Project, the total cost, the markup and the
@@ -567,7 +574,7 @@ private:
     // fees and markup (CostPricing.hpp), display only.
     void render_cost_section(const CostBreakdown &cost, const PricedCost &priced, const std::string &label, float value_x,
                              float window_padding, bool &expanded, const char *imgui_id) const;
-    void render_slider(int canvas_width, int canvas_height);
+    void render_slider(int canvas_width, int canvas_height, float top_inset);
 };
 
 } // namespace GUI

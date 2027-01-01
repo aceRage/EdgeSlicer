@@ -1,6 +1,12 @@
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <iostream>
 #include <fstream>
+#include <limits>
 #include <catch2/catch.hpp>
+
+#include <igl/per_corner_normals.h>
 
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -417,6 +423,306 @@ TEST_CASE("The parallel face neighbour index is the sequential one on a non-mani
     // A closed manifold mesh, for which both always agreed.
     const indexed_triangle_set sphere = its_make_sphere(10., PI / 90.);
     CHECK(its_face_neighbors_par(sphere) == its_face_neighbors(sphere));
+}
+
+// The bundled libigl, which averages the unit normals of the faces without weighting them.
+static std::vector<Vec3f> igl_corner_normals(const indexed_triangle_set &its, double threshold_degrees)
+{
+    Eigen::MatrixXd vertices(its.vertices.size(), 3);
+    for (size_t i = 0; i < its.vertices.size(); ++i)
+        vertices.row(Eigen::Index(i)) = its.vertices[i].cast<double>().transpose();
+    Eigen::MatrixXi indices(its.indices.size(), 3);
+    for (size_t i = 0; i < its.indices.size(); ++i)
+        indices.row(Eigen::Index(i)) = its.indices[i].transpose();
+    Eigen::MatrixXd corner_normals;
+    igl::per_corner_normals(vertices, indices, threshold_degrees, corner_normals);
+    std::vector<Vec3f> normals(size_t(corner_normals.rows()));
+    for (size_t i = 0; i < normals.size(); ++i)
+        normals[i] = corner_normals.row(Eigen::Index(i)).transpose().cast<float>();
+    return normals;
+}
+
+// Area-weighted averages found by comparing every pair of faces around a vertex, to check that comparing groups of
+// faces changes nothing.
+static std::vector<Vec3f> pairwise_corner_normals(const indexed_triangle_set &its, double threshold_degrees)
+{
+    const size_t                     num_faces = its.indices.size();
+    std::vector<Vec3d>               area_normals(num_faces);
+    std::vector<Vec3d>               unit_normals(num_faces);
+    std::vector<std::vector<size_t>> vertex_faces(its.vertices.size());
+    const double                     nan = std::numeric_limits<double>::quiet_NaN();
+    for (size_t f = 0; f < num_faces; ++f) {
+        const stl_triangle_vertex_indices &face = its.indices[f];
+        const Vec3d                       v0   = its.vertices[face[0]].cast<double>();
+        area_normals[f] = (its.vertices[face[1]].cast<double>() - v0).cross(its.vertices[face[2]].cast<double>() - v0);
+        const double area_squared = area_normals[f].squaredNorm();
+        if (area_normals[f].allFinite() && area_squared > 0.)
+            unit_normals[f] = area_normals[f] / std::sqrt(area_squared);
+        else
+            unit_normals[f] = Vec3d(nan, nan, nan);
+        for (int j = 0; j < 3; ++j)
+            vertex_faces[size_t(face[j])].push_back(f);
+    }
+    const double       cos_threshold = std::cos(threshold_degrees * PI / 180.);
+    std::vector<Vec3f> normals(3 * num_faces, Vec3f::Zero());
+    for (size_t i = 0; i < num_faces; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            Vec3d sum = Vec3d::Zero();
+            for (const size_t f : vertex_faces[size_t(its.indices[i][j])]) {
+                const double area_squared = area_normals[f].squaredNorm();
+                if (!(area_normals[f].allFinite() && area_squared > 0.))
+                    continue;
+                // A degenerate face i has a NaN unit normal, so every comparison is false and nothing is added.
+                if (unit_normals[i].dot(unit_normals[f]) > cos_threshold)
+                    sum += area_normals[f];
+            }
+            sum.normalize();
+            normals[3 * i + size_t(j)] = sum.cast<float>();
+        }
+    }
+    return normals;
+}
+
+static indexed_triangle_set rim_fanned_cylinder(int sides)
+{
+    indexed_triangle_set its;
+    for (int z = 0; z < 2; ++z)
+        for (int i = 0; i < sides; ++i) {
+            const double angle = 2. * PI * i / sides;
+            its.vertices.emplace_back(float(10. * std::cos(angle)), float(10. * std::sin(angle)), float(20 * z));
+        }
+    for (int i = 1; i + 1 < sides; ++i) {
+        its.indices.emplace_back(0, i + 1, i);
+        its.indices.emplace_back(sides, sides + i, sides + i + 1);
+    }
+    for (int i = 0; i < sides; ++i) {
+        const int next = (i + 1) % sides;
+        its.indices.emplace_back(i, next, sides + next);
+        its.indices.emplace_back(i, sides + next, sides + i);
+    }
+    return its;
+}
+
+// A triangle fan around an apex raised apex_height above its rim, plus one degenerate face.
+static indexed_triangle_set fan_with_degenerate_face(int segments, double radius, const Vec3d &center, double apex_height)
+{
+    indexed_triangle_set its;
+    its.vertices.emplace_back((center + apex_height * Vec3d::UnitZ()).cast<float>());
+    for (int i = 0; i < segments; ++i) {
+        const double angle = 2. * PI * i / segments;
+        its.vertices.emplace_back((center + radius * Vec3d(std::cos(angle), std::sin(angle), 0.)).cast<float>());
+    }
+    for (int i = 0; i < segments; ++i)
+        its.indices.emplace_back(0, 1 + i, 1 + (i + 1) % segments);
+    its.indices.emplace_back(1, 1, 2);
+    return its;
+}
+
+static indexed_triangle_set with_nan_vertex(indexed_triangle_set its, size_t vertex_id)
+{
+    its.vertices[vertex_id].x() = std::numeric_limits<float>::quiet_NaN();
+    return its;
+}
+
+// A flat fan plus one small face at its apex for each direction on a 1 degree grid, except 3 to 7 degrees from the
+// fan, where faces would sit near the 5 degree threshold. The small faces come first.
+static indexed_triangle_set fan_with_scattered_faces(int segments, int grid)
+{
+    indexed_triangle_set its       = fan_with_degenerate_face(segments, 10., Vec3d::Zero(), 0.);
+    const size_t         fan_faces = its.indices.size();
+    for (int a = 0; a < grid; ++a)
+        for (int b = 0; b < grid; ++b) {
+            const Vec3d  normal = Vec3d(std::tan((a - grid / 2) * PI / 180.), std::tan((b - grid / 2) * PI / 180.), 1.).normalized();
+            const double tilt   = std::acos(std::clamp(normal.z(), -1., 1.)) * 180. / PI;
+            if (tilt > 3. && tilt < 7.)
+                continue;
+            const Vec3d side = normal.unitOrthogonal();
+            its.vertices.emplace_back(side.cast<float>());
+            its.vertices.emplace_back(normal.cross(side).cast<float>());
+            its.indices.emplace_back(0, int(its.vertices.size()) - 2, int(its.vertices.size()) - 1);
+        }
+    std::rotate(its.indices.begin(), its.indices.begin() + fan_faces, its.indices.end());
+    return its;
+}
+
+// How many times longer smoothing takes than computing the face normals of the same mesh, best of 3 runs each.
+// Other work on the machine can slow one of the two, so a ratio over the limit is measured again, 5 times at most.
+static double smoothing_time_ratio(const indexed_triangle_set &its, double rounding, double limit)
+{
+    const auto best_ms = [](const auto &run) {
+        double best = std::numeric_limits<double>::max();
+        for (int i = 0; i < 3; ++i) {
+            const auto started = std::chrono::steady_clock::now();
+            run();
+            best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+        }
+        return best;
+    };
+    double ratio = std::numeric_limits<double>::max();
+    for (int attempt = 0; attempt < 5 && ratio >= limit; ++attempt) {
+        const double face_normals_ms = best_ms([&its] { REQUIRE(its_face_normals(its).size() == its.indices.size()); });
+        const double smoothing_ms    = best_ms([&its, rounding] { REQUIRE(its_smooth_corner_normals(its, 5., rounding).size() == 3 * its.indices.size()); });
+        ratio = std::min(ratio, smoothing_ms / face_normals_ms);
+    }
+    return ratio;
+}
+
+static float max_deviation_between(const std::vector<Vec3f> &normals, const std::vector<Vec3f> &expected)
+{
+    REQUIRE(normals.size() == expected.size());
+    float max_deviation = 0.f;
+    for (size_t corner = 0; corner < normals.size(); ++corner)
+        max_deviation = std::max(max_deviation, (normals[corner] - expected[corner]).norm());
+    return max_deviation;
+}
+
+TEST_CASE("Smooth corner normals weight faces by area and leave out faces beyond the threshold", "[its]")
+{
+    // Around vertex 0: a flat face, one with half its area tilted 3 degrees across their shared edge 0-1, and one
+    // tilted 6 degrees the other way, which is beyond 5 degrees from both.
+    const float                s3 = 0.05233596f, c3 = 0.99862953f;
+    const float                s6 = 0.10452846f, c6 = 0.99452190f;
+    const indexed_triangle_set its({{0, 2, 1}, {0, 1, 3}, {0, 4, 5}},
+                                   {{0.f, 0.f, 0.f}, {10.f, 0.f, 0.f}, {0.f, -20.f, 0.f}, {0.f, 10.f * c3, 10.f * s3},
+                                    {-10.f, 0.f, 0.f}, {0.f, -10.f * c6, 10.f * s6}});
+    const Vec3f flat(0.f, 0.f, 1.f);
+    const Vec3f tilted(0.f, -s3, c3);
+    const Vec3f beyond(0.f, s6, c6);
+    // (2 * flat + tilted) normalized, 1 degree from flat. Without the weights it would be 1.5 degrees: (0, -0.026177, 0.999657).
+    const Vec3f shared(0.f, -0.0174506f, 0.9998477f);
+    const std::vector<Vec3f> expected{shared, flat, shared, shared, shared, tilted, beyond, beyond, beyond};
+    CHECK_THAT(max_deviation_between(its_smooth_corner_normals(its, 5.), expected), WithinAbs(0., 1e-5));
+}
+
+TEST_CASE("Smooth corner normals match libigl where the averaged faces have equal areas or directions", "[its]")
+{
+    const indexed_triangle_set its = GENERATE(its_make_cylinder(10., 20., PI / 180.), rim_fanned_cylinder(180), its_make_cube(10., 20., 30.));
+    CHECK_THAT(max_deviation_between(its_smooth_corner_normals(its, 5.), igl_corner_normals(its, 5.)), WithinAbs(0., 1e-5));
+}
+
+TEST_CASE("Smooth corner normals match comparing every pair of faces around a vertex", "[its]")
+{
+    // The raised fan's faces differ by up to 5 degrees around its apex, at the smoothing threshold.
+    const indexed_triangle_set its =
+        GENERATE(its_make_sphere(10., PI / 90.), its_make_sphere(10., PI / 12.), its_make_cylinder(10., 20., PI / 180.),
+                 rim_fanned_cylinder(180), fan_with_degenerate_face(400, 10., Vec3d::Zero(), 0.),
+                 fan_with_degenerate_face(400, 10., Vec3d(150., 150., 0.), 0.),
+                 fan_with_degenerate_face(360, 10., Vec3d::Zero(), 10. * std::tan(2.5 * PI / 180.)),
+                 with_nan_vertex(fan_with_degenerate_face(400, 10., Vec3d::Zero(), 0.5), 5), its_make_cube(10., 20., 30.));
+    const std::vector<Vec3f> normals = its_smooth_corner_normals(its, 5.);
+    CHECK(std::all_of(normals.begin(), normals.end(), [](const Vec3f &normal) { return normal.allFinite(); }));
+    CHECK_THAT(max_deviation_between(normals, pairwise_corner_normals(its, 5.)), WithinAbs(0., 1e-5));
+}
+
+// Tilts the mesh by tilt_degrees and rounds its coordinates to step, as a mesh file with few decimals does.
+static indexed_triangle_set tilted_and_rounded(indexed_triangle_set its, double tilt_degrees, double step)
+{
+    its_transform(its, Geometry::rotation_transform({tilt_degrees * PI / 180., 0., 0.3}));
+    for (stl_vertex &vertex : its.vertices)
+        vertex = ((vertex.cast<double>() / step).array().round() * step).matrix().cast<float>();
+    return its;
+}
+
+// A flat 20 mm plate fanned from one corner, with the opposite corner rounded by slivers 0.04 mm wide at most.
+static indexed_triangle_set plate_with_slivers()
+{
+    indexed_triangle_set its;
+    its.vertices = {{0.f, 0.f, 0.f}, {20.f, 0.f, 0.f}};
+    for (int i = 0; i <= 40; ++i) {
+        const double angle = 0.5 * PI * i / 40;
+        its.vertices.emplace_back(float(19. + std::cos(angle)), float(19. + std::sin(angle)), 0.f);
+    }
+    its.vertices.emplace_back(0.f, 20.f, 0.f);
+    for (int i = 1; i + 1 < int(its.vertices.size()); ++i)
+        its.indices.emplace_back(0, i, i + 1);
+    return its;
+}
+
+static double max_degrees_from(const Vec3d &direction, const std::vector<Vec3f> &normals)
+{
+    double min_cos = 1.;
+    for (const Vec3f &normal : normals)
+        min_cos = std::min(min_cos, normal.cast<double>().dot(direction));
+    return std::acos(std::clamp(min_cos, -1., 1.)) * 180. / PI;
+}
+
+TEST_CASE("Smooth corner normals of a flat face joined by slivers ignore the rounding of its coordinates", "[its]")
+{
+    const indexed_triangle_set its   = tilted_and_rounded(plate_with_slivers(), 5.5, 0.001);
+    const Vec3d                plane = Geometry::rotation_transform({5.5 * PI / 180., 0., 0.3}).linear() * Vec3d::UnitZ();
+    // Averaging alone leaves the slivers tilted, as the vertices on the rounded corner belong to slivers only.
+    CHECK(max_degrees_from(plane, its_smooth_corner_normals(its, 5.)) > 0.3);
+    CHECK(max_degrees_from(plane, its_smooth_corner_normals(its, 5., 0.001)) < 0.05);
+}
+
+TEST_CASE("Smooth corner normals ignore a vertex exactly one rounding step off a flat face", "[its]")
+{
+    // In floats, one step of 0.001 mm is slightly longer than 0.001.
+    const float                z = GENERATE(0.f, 100.f);
+    const indexed_triangle_set its({{0, 1, 2}, {0, 3, 1}}, {{0.f, 0.f, z}, {20.f, 0.f, z}, {10.f, 20.f, z}, {10.f, -0.05f, z + 0.001f}});
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5.)) > 1.);
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5., 0.001)) < 0.05);
+}
+
+TEST_CASE("Smooth corner normals take the direction of a thick face over that of a longer sliver with more area", "[its]")
+{
+    // The first face is flat and 0.6 mm thick. The second one, 0.02 mm thick and 50 mm long, has more area and is tilted
+    // 0.5 degrees by its last vertex. The third one, 10 times thinner, continues the second one.
+    const Vec3f                b(1.f, 0.f, 0.f);
+    const Vec3f                c(50.f, 1.f, 0.009f);
+    const indexed_triangle_set its({{0, 2, 1}, {0, 1, 3}, {0, 3, 4}}, {{0.f, 0.f, 0.f}, b, {0.5f, -0.6f, 0.f}, c, 0.5f * c - 0.095f * b});
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5.)) > 0.3);
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5., 0.01)) < 0.05);
+}
+
+TEST_CASE("Ignoring the rounding of the coordinates keeps the smooth corner normals of real shapes", "[its]")
+{
+    // The last one is a plate with a 0.05 mm wide chamfer at 4 degrees, which drops 3.5 times the rounding.
+    indexed_triangle_set chamfered;
+    const float          drop = float(0.05 * std::tan(4. * PI / 180.));
+    chamfered.vertices = {{0.f, 0.f, 0.f}, {20.f, 0.f, 0.f}, {20.f, 20.f, 0.f}, {0.f, 20.f, 0.f}, {20.05f, 0.f, -drop}, {20.05f, 20.f, -drop}};
+    chamfered.indices  = {{0, 1, 2}, {0, 2, 3}, {1, 4, 5}, {1, 5, 2}};
+    const indexed_triangle_set its = tilted_and_rounded(GENERATE_COPY(its_make_sphere(10., PI / 90.), its_make_sphere(10., PI / 12.),
+                                                                      its_make_torus(20., 2., 0.05, 0.3), chamfered), 5.5, 0.001);
+    const std::vector<Vec3f> expected = its_smooth_corner_normals(its, 5.);
+    const std::vector<Vec3f> normals  = its_smooth_corner_normals(its, 5., 0.001);
+    CHECK_THAT(max_deviation_between(normals, expected), WithinAbs(0., 1e-6));
+}
+
+TEST_CASE("Smooth corner normals are zero for a mesh with an index outside its vertices", "[its]")
+{
+    indexed_triangle_set its = fan_with_degenerate_face(10, 10., Vec3d::Zero(), 1.);
+    its.indices.emplace_back(0, 1, int(its.vertices.size()));
+    for (const Vec3f &normal : its_smooth_corner_normals(its, 5.))
+        CHECK_THAT(normal.norm(), WithinAbs(0., 0.));
+}
+
+TEST_CASE("Smoothing a large tilted flat fan far from the origin costs a small multiple of its face normals", "[its][slow]")
+{
+    // Tilted, so rounding its vertices to float scatters the face normals.
+    indexed_triangle_set its = fan_with_degenerate_face(30000, 50., Vec3d::Zero(), 0.);
+    its_transform(its, Geometry::translation_transform({150., 150., 100.}) * Geometry::rotation_transform({0.5, 0.3, 0.}));
+    const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001), 100.);
+    // Comparing every pair of faces around the apex takes thousands of times longer.
+    CHECK(ratio < 100.);
+}
+
+TEST_CASE("Smoothing a fan with thousands of faces that repeat its apex costs a small multiple of its face normals", "[its][slow]")
+{
+    const int            segments = 30000;
+    indexed_triangle_set its      = fan_with_degenerate_face(segments, 10., Vec3d::Zero(), 0.);
+    for (int i = 1; i <= segments; ++i)
+        its.indices.emplace_back(0, 0, i);
+    const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001), 100.);
+    // Looking for the neighbors of those faces around the apex takes hundreds of times longer.
+    CHECK(ratio < 100.);
+}
+
+TEST_CASE("Smoothing a vertex shared by one large flat group and thousands of small ones costs a small multiple of its face normals", "[its][slow]")
+{
+    const double ratio = smoothing_time_ratio(fan_with_scattered_faces(1000000, 80), GENERATE(0., 0.001), 100.);
+    // Scanning every face once per group, or every group for each face, takes hundreds of times longer.
+    CHECK(ratio < 100.);
 }
 
 TEST_CASE("A torus has its own segment counts around the ring and around the tube", "[its]")

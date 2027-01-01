@@ -251,6 +251,35 @@ TEST_CASE("Consistent layer time: the effective target", "[ConsistentLayerTime]"
         config.print_sequence.value = PrintSequence::ByLayer;
         CHECK(consistent_layer_time_effective_target(config, { 0 }) == 6.f);
     }
+    SECTION("where it only waits: more than one filament, or by object")
+    {
+        config.consistent_layer_time_wait.value = cltwAway;
+        // One filament by layer: the mode itself.
+        CHECK_FALSE(consistent_layer_time_wait_only(config, { 0 }));
+        CHECK(consistent_layer_time_wait_target(config, { 0 }) == 0.f);
+        CHECK(consistent_layer_time_wait_only(config, { 0, 1 }));
+        // Raised to the longest minimum layer time.
+        CHECK(consistent_layer_time_wait_target(config, { 0, 1 }) == 9.f);
+        config.consistent_layer_time_target.value = 20.;
+        CHECK(consistent_layer_time_wait_target(config, { 0, 1 }) == 20.f);
+        config.print_sequence.value = PrintSequence::ByObject;
+        CHECK(consistent_layer_time_wait_target(config, { 0 }) == 20.f);
+        // Automatic: the longest minimum layer time, or nothing.
+        config.consistent_layer_time_target.value = 0.;
+        CHECK(consistent_layer_time_wait_target(config, { 0 }) == 4.f);
+        config.slow_down_for_layer_cooling.values = { 0, 0 };
+        CHECK(consistent_layer_time_wait_target(config, { 0 }) == 0.f);
+        config.consistent_layer_time_target.value = 20.;
+        config.consistent_layer_time_wait.value   = cltwOff;
+        CHECK(consistent_layer_time_wait_target(config, { 0 }) == 0.f);
+        config.consistent_layer_time_wait.value = cltwAway;
+        config.spiral_mode.value                = true;
+        CHECK_FALSE(consistent_layer_time_wait_only(config, { 0 }));
+        CHECK(consistent_layer_time_wait_target(config, { 0 }) == 0.f);
+        config.spiral_mode.value           = false;
+        config.consistent_layer_time.value = false;
+        CHECK(consistent_layer_time_wait_target(config, { 0 }) == 0.f);
+    }
 }
 
 // PR 3 (and the PR 2 floor overshoot): the frustum's fourth layer, 2.53 s, with its inner lines all at the filament's

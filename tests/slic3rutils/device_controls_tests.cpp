@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 
 #include "slic3r/GUI/DeviceControls.hpp"
+#include "slic3r/GUI/Widgets/TempFinishOnce.hpp"
 
 using namespace Slic3r::GUI;
 using namespace Slic3r::GUI::DeviceControls;
@@ -483,5 +484,32 @@ TEST_CASE("One Klipper extruder walk: index order, gaps skipped, up to 16", "[De
         const std::string q = klipper_extruders_query();
         CHECK(q.find("&extruder15") != std::string::npos);
         CHECK(q.find("extruder16") == std::string::npos);
+    }
+}
+
+TEST_CASE("A temperature field hands its value on once per Enter", "[DeviceControls][TempInput]")
+{
+    TempFinishOnce once;
+    // Typed, then left without Enter: the lost focus hands the value on.
+    once.focused();
+    once.edited();
+    CHECK(once.focus_loss_reports());
+
+    // Enter takes the focus away too: that focus loss is quiet, also when the system reports it twice.
+    once.focused();
+    once.edited();
+    once.enter_reported();
+    CHECK_FALSE(once.focus_loss_reports());
+    CHECK_FALSE(once.focus_loss_reports());
+
+    SECTION("edited again with the focus still in the field")
+    {
+        once.edited();
+        CHECK(once.focus_loss_reports());
+    }
+    SECTION("entered again")
+    {
+        once.focused();
+        CHECK(once.focus_loss_reports());
     }
 }

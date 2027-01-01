@@ -2,6 +2,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ToolSlots.hpp"
+#include "libslic3r/NozzleStripModel.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 // cut_target_label() - how "Copy cut to..." names an object in its submenu.
@@ -133,7 +134,7 @@ static SettingsFactory::Bundle FREQ_SETTINGS_BUNDLE_FFF =
                                     "support_remove_small_overhang",
                                     "support_base_pattern_spacing", "support_expansion"}},
     //BBS
-    { L("Flush options")         , { "flush_into_infill", "flush_into_objects", "flush_into_support"} }
+    { L("Flush options")         , { "flush_into_infill", "flush_into_objects", "flush_into_support", "flush_light_wall_protection", "flush_light_wall_depth", "flush_light_wall_brightness"} }
 };
 
 // pt_SLA
@@ -157,7 +158,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"zaa_speed_scaling", "",15}, {"zaa_max_segment_rate", "",15}
 
                     }},
-    { L("Strength"), {{"resin_rim_layers", "",1}, {"resin_rim_wall_loops", "",2}, {"under_top_infill_layers", "",3}, {"under_top_infill_density", "",3}, {"under_top_infill_scope", "",3}, {"under_top_infill_min_width", "",3}}},
+    { L("Strength"), {{"under_top_infill_layers", "",3}, {"under_top_infill_density", "",3}, {"under_top_infill_scope", "",3}, {"under_top_infill_min_width", "",3}}},
     { L("Support"), {{"brim_type", "",1},{"brim_width", "",2},{"brim_object_gap", "",3},{"brim_flow_ratio", "",3},{"brim_use_efc_outline", "",3},
                     {"brim_filament_id", "",3}, // Orca #17655: per-object brim filament
                     {"enable_support", "",4},{"support_type", "",5},{"support_threshold_angle", "",6}, {"support_threshold_overlap", "",6}, {"support_on_build_plate_only", "",7},
@@ -187,18 +188,35 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"brim_fin_web_layout","",77},{"brim_fin_web_offset","",78}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
+                    }},
+    // Object filament overrides PR 1 (tests/design_object_filament_overrides.md): -1 / Follow = the filament's own.
+    { L("Filament overrides"), {{"obj_override_filament", "",1},
+                    {"obj_z_hop", "",2}, {"obj_z_hop_types", "",3}, {"obj_retract_lift_above", "",4}, {"obj_retract_lift_below", "",5},
+                    {"obj_retraction_length", "",6}, {"obj_retraction_speed", "",7}, {"obj_deretraction_speed", "",8},
+                    {"obj_retraction_minimum_travel", "",9},
+                    {"obj_wipe", "",10}, {"obj_wipe_distance", "",11}, {"obj_retract_before_wipe", "",12},
+                    {"obj_filament_max_volumetric_speed", "",13}, {"obj_pressure_advance", "",14},
+                    {"obj_fan_min_speed", "",15}, {"obj_fan_max_speed", "",16}, {"obj_fan_cooling_layer_time", "",17},
+                    {"obj_additional_cooling_fan_speed", "",18}, {"obj_optional_cooling_fan_speed", "",19},
+                    {"obj_overhang_fan_speed", "",20}, {"obj_internal_bridge_fan_speed", "",21},
+                    {"obj_support_material_interface_fan_speed", "",22}, {"obj_ironing_fan_speed", "",23},
+                    {"obj_close_fan_the_first_x_layers", "",24}, {"obj_full_fan_speed_layer", "",25},
+                    {"obj_slow_down_layer_time", "",26}, {"obj_slow_down_min_speed", "",27},
+                    {"obj_dont_slow_down_outer_wall", "",28}, {"obj_slow_down_for_layer_cooling", "",29},
+                    {"obj_overhang_fan_threshold", "",30},
+                    {"obj_nozzle_temperature_delta", "",31}, {"obj_temperature_change_in_layers", "",32}
                     }}
 };
 
 std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CATEGORY_SETTINGS=
 {
     { L("Quality"), {{"ironing_type", "",8},{"ironing_flow", "",9},{"ironing_spacing", "",10},{"ironing_inset", "", 11},{"bridge_flow", "",11},{"make_overhang_printable", "",11},{"bridge_density", "", 1},
-                     {"bridge_pattern", "", 1},{"bridge_fill_order", "", 1},{"bridge_global_fill", "", 1},
+                     {"bridge_pattern", "", 1},{"cantilever_bridge_pattern", "", 1},{"bridge_fill_order", "", 1},{"bridge_global_fill", "", 1},{"thick_wave_bridges", "", 1},
                      {"zaa_enabled", "",12}, {"zaa_minimize_perimeter_height", "",13},
                      {"zaa_dont_alternate_fill_direction", "",14}, {"zaa_min_z", "",15},
                      {"zaa_speed_scaling", "",16}, {"zaa_max_segment_rate", "",16}
                     }},
-    { L("Strength"), {{"wall_loops", "",1},{"top_shell_layers", L("Top Solid Layers"),1},{"top_shell_thickness", L("Top Minimum Shell Thickness"),1},{"top_color_penetration_layers", "",1},{"top_surface_density", L("Top Surface Density"),1},
+    { L("Strength"), {{"wall_loops", "",1},{"resin_well_mode", "",1},{"resin_rim_layers", "",1},{"resin_rim_wall_loops", "",1},{"top_shell_layers", L("Top Solid Layers"),1},{"top_shell_thickness", L("Top Minimum Shell Thickness"),1},{"top_color_penetration_layers", "",1},{"top_surface_density", L("Top Surface Density"),1},
                     {"bottom_shell_layers", L("Bottom Solid Layers"),1}, {"bottom_shell_thickness", L("Bottom Minimum Shell Thickness"),1},{"bottom_color_penetration_layers", "",1},{"bottom_surface_density", L("Bottom Surface Density"),1},
                     {"sparse_infill_density", "",1},{"sparse_infill_pattern", "",1},{"sparse_infill_strategy", "",1},{"adaptive_infill_mode", "",1},{"adaptive_infill_interior_density", "",1},{"adaptive_infill_gradient", "",1},{"sparse_infill_smooth_factor", "",1},{"sparse_infill_filament", "",1},{"lateral_lattice_angle_1", "",1},{"lateral_lattice_angle_2", "",1},{"infill_overhang_angle", "",1},{"lightning_overhang_angle", "",1},{"lightning_prune_angle", "",1},{"lightning_straightening_angle", "",1},{"infill_anchor", "",1},{"infill_anchor_max", "",1},{"top_surface_pattern", "",1},{"top_surface_expansion", "",1},{"top_surface_expansion_margin", "",1},{"top_surface_expansion_direction", "",1},{"undertop_surface_pattern", "",1},{"bottom_surface_pattern", "",1},{"bottom_surface_expansion", "",1},{"bottom_surface_expansion_margin", "",1},{"bottom_surface_expansion_direction", "",1}, {"internal_solid_infill_pattern", "",1},
                     {"align_infill_direction_to_model", "", 1},
@@ -207,9 +225,8 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CAT
         {"infill_combination", "",1}, {"infill_combination_max_layer_height", "",1}, {"infill_wall_overlap", "",1},{"top_bottom_infill_wall_overlap", "",1}, {"solid_infill_direction", "",1}, {"top_layer_direction", "",1}, {"bottom_layer_direction", "",1}, {"infill_direction", "",1}, {"bridge_angle", "",1}, {"internal_bridge_angle", "",1}, {"minimum_sparse_infill_area", "",1}
                     }},
     { L("Speed"), {{"outer_wall_speed", "",1},{"inner_wall_speed", "",2},{"sparse_infill_speed", "",3},{"top_surface_speed", "",4}, {"internal_solid_infill_speed", "",5},
-                    {"enable_overhang_speed", "",6}, {"overhang_1_4_speed", "",7}, {"overhang_2_4_speed", "",8}, {"overhang_3_4_speed", "",9}, {"overhang_4_4_speed", "",10},
-                    {"bridge_speed", "",11}, {"gap_infill_speed", "",12}, {"internal_bridge_speed", "", 13},
-                    {"min_layer_time_pause", "", 14},
+                    {"enable_overhang_speed", "",6}, {"overhang_1_4_speed", "",7}, {"overhang_2_4_speed", "",8}, {"overhang_3_4_speed", "",9}, {"overhang_4_4_speed", "",10}, {"overhang_totally_speed", "",10},
+                    {"bridge_speed", "",11}, {"gap_infill_speed", "",12}, {"internal_bridge_speed", "", 13}, {"wave_bridge_speed", "", 14},
                     // Bambu Studio 02.09.01.70 GUI_Factories.cpp:116-117.
                     {"enable_height_slowdown", "", 15}, {"slowdown_start_height", "", 16}, {"slowdown_start_speed", "", 17}, {"slowdown_start_acc", "", 18},
                     {"slowdown_end_height", "", 19}, {"slowdown_end_speed", "", 20}, {"slowdown_end_acc", "", 21}
@@ -433,6 +450,7 @@ std::map<std::string, std::string> SettingsFactory::CATEGORY_ICON =
     { L("Bed adhesion")         , "blank_14"    },
 //  { L("Speed > Acceleration") , "time"        },
     { L("Advanced")             , "blank_14"    },
+    { L("Filament overrides")   , "spool"       },  // Object filament overrides PR 6: the badge icon
     // BBS: remove SLA categories
 };
 
@@ -2792,20 +2810,26 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
         PresetBundle *bundle   = wxGetApp().preset_bundle;
         const int     filament = active_filament_menu_id;
         if (filament >= 0 && size_t(filament) < bundle->filament_presets.size()) {
-            const DynamicPrintConfig  full    = bundle->full_config();
+            // The side the filament is set to, not the last sliced map's.
+            const DynamicPrintConfig  full    = bundle->full_config_for_hand_set_sides(Sidebar::current_plate_manual_map());
             const std::vector<double> choices = filament_rack_pin_choices(full, unsigned(filament + 1));
             if (!choices.empty()) {
                 wxMenu *rack_menu = new wxMenu();
                 auto    pinned    = [filament]() {
-                    return filament_rack_pin(wxGetApp().preset_bundle->project_config, unsigned(filament + 1));
+                    return wxGetApp().preset_bundle->filament_rack_size_choice(size_t(filament));
                 };
                 append_menu_check_item(rack_menu, wxID_ANY, _L("The extruder's nozzle size"), "",
                     [filament](wxCommandEvent &) { plater()->sidebar().set_filament_rack_pin(size_t(filament), 0.); }, rack_menu,
                     []() { return true; }, [pinned]() { return !(pinned() > 0.); }, m_parent);
-                for (double d : choices)
+                const auto   racks    = extruder_rack_nozzles(full);
+                const size_t extruder = nozzle_for_filament(full, unsigned(filament + 1));
+                for (double d : choices) {
+                    // Greyed when no nozzle of the size takes the filament's thickness (2.85 mm: only a TPU285 nozzle).
+                    const bool fits = extruder >= racks.size() || rack_size_fits_filament(full, racks[extruder], d, unsigned(filament + 1));
                     append_menu_check_item(rack_menu, wxID_ANY, from_u8(format_nozzle_diameter_word(d)) + " mm", "",
                         [filament, d](wxCommandEvent &) { plater()->sidebar().set_filament_rack_pin(size_t(filament), d); }, rack_menu,
-                        []() { return true; }, [pinned, d]() { return same_nozzle_diameter(pinned(), d); }, m_parent);
+                        [fits]() { return fits; }, [pinned, d]() { return same_nozzle_diameter(pinned(), d); }, m_parent);
+                }
                 append_submenu(menu, rack_menu, wxID_ANY, _L("Rack nozzle size"),
                                _L("Experimental. The size of the rack nozzle this filament prints with. It slices with that size, "
                                   "and the slicer puts it on a rack nozzle of that size on every layer."),
@@ -2838,7 +2862,7 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
         PresetBundle *bundle   = wxGetApp().preset_bundle;
         const int     filament = active_filament_menu_id;
         if (filament >= 0 && size_t(filament) < bundle->filament_presets.size()) {
-            const DynamicPrintConfig full     = bundle->full_config();
+            const DynamicPrintConfig full     = bundle->full_config_for_hand_set_sides(Sidebar::current_plate_manual_map());
             const size_t             extruder = nozzle_for_filament(full, unsigned(filament + 1));
             const size_t             slots    = rack_slot_count(full, extruder);
             if (slots > 0) {
@@ -2849,11 +2873,15 @@ void MenuFactory::create_filament_action_menu(bool init, int active_filament_men
                     [filament](wxCommandEvent &) { plater()->sidebar().set_filament_rack_slot(size_t(filament), 0); }, slot_menu,
                     []() { return true; }, [pinned]() { return pinned() <= 0; }, m_parent);
                 for (size_t k = 1; k <= slots && extruder < racks.size() && k <= racks[extruder].size(); ++k) {
-                    const wxString label = from_u8(rack_slot_name(full, extruder, int(k))) + " (" +
-                                           from_u8(format_nozzle_diameter_word(racks[extruder][k - 1].diameter)) + " mm)";
+                    const RackNozzle &nozzle = racks[extruder][k - 1];
+                    const wxString    label  = from_u8(rack_slot_name(full, extruder, int(k))) + " (" +
+                                           from_u8(format_nozzle_diameter_word(nozzle.diameter)) + " mm " +
+                                           from_u8(nozzle_flow_short(nozzle.volume_type)) + ")";
+                    // Greyed when the nozzle does not take the filament's thickness (2.85 mm: only a TPU285 nozzle).
+                    const bool fits = nozzle_type_fits_filament(full, nozzle.volume_type, unsigned(filament + 1));
                     append_menu_check_item(slot_menu, wxID_ANY, label, "",
                         [filament, k](wxCommandEvent &) { plater()->sidebar().set_filament_rack_slot(size_t(filament), int(k)); }, slot_menu,
-                        []() { return true; }, [pinned, k]() { return pinned() == int(k); }, m_parent);
+                        [fits]() { return fits; }, [pinned, k]() { return pinned() == int(k); }, m_parent);
                 }
                 append_submenu(menu, slot_menu, wxID_ANY, _L("Rack slot"),
                                _L("Experimental. The rack slot this filament prints with: that slot's nozzle size and process (Process tab), "
@@ -3596,12 +3624,12 @@ void MenuFactory::append_menu_items_worklist(wxMenu* menu)
     auto sliced = [](PartPlate* p) {
         return p != nullptr && p->is_slice_result_valid() && p->get_slice_result() != nullptr && p->is_slice_result_ready_for_print();
     };
-    // To the pool of the model the plate was sliced for ("Any <model>"), mapping automatic.
+    // The same as the print button's drop-down (MainFrame): to the selected printer, else the model's pool.
     append_menu_item(menu, wxID_ANY, names[0], _L("Queue this sliced plate in the Work List. Nothing is sent or started."),
         [](wxCommandEvent&) {
             PartPlate* plate = plater()->get_partplate_list().get_selected_plate();
             if (plate != nullptr)
-                WorkListPlate::add_plate(plate->get_index(), WorkListPlate::Options());
+                WorkListPlate::add_to_selected(plate->get_index());
         }, "", nullptr,
         [sliced]() { return sliced(plater()->get_partplate_list().get_selected_plate()); }, m_parent);
     append_menu_item(menu, wxID_ANY, names[1], _L("Queue every sliced plate of the project in the Work List. Nothing is sent or started."),

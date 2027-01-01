@@ -2,6 +2,7 @@
 #include "PrinterRowsBridge.hpp"
 
 #include "GUI_App.hpp"
+#include "I18N.hpp"
 #include "MainFrame.hpp"
 #include "RemoteAccess.hpp"
 #include "GcodeArchive.hpp"
@@ -158,7 +159,7 @@ void PrintersPanel::OnScriptMessage(wxWebViewEvent& evt)
     case PMon::Message::Kind::Remove: {
         auto it = m_rows.find(m.id);
         if (it == m_rows.end())
-            RunPageScript("__printerRemove", json{ { "id", m.id }, { "ok", false }, { "error", "That printer is not on the list any more." } });
+            RunPageScript("__printerRemove", json{ { "id", m.id }, { "ok", false }, { "error", _u8L("That printer is not on the list any more.") } });
         else
             PrinterRowsBridge::remove(m_alive, it->second, reply());
         break;
@@ -209,7 +210,7 @@ void PrintersPanel::open_device(const std::string& id)
 {
     auto it = m_targets.find(id);
     if (it == m_targets.end()) {
-        RunPageScript("__printerOpen", json { { "id", id }, { "ok", false }, { "error", "This printer is not in the list any more." } });
+        RunPageScript("__printerOpen", json { { "id", id }, { "ok", false }, { "error", _u8L("This printer is not in the list any more.") } });
         return;
     }
     std::string why;

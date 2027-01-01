@@ -7,6 +7,7 @@
 #include "Button.hpp"
 #include "PopupWindow.hpp"
 #include "../DeviceManager.hpp"
+#include "../AgentRegions.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include <wx/simplebook.h>
 #include <wx/hyperlink.h>
@@ -75,7 +76,7 @@ protected:
 /*************************************************
 Description:FanOperate
 **************************************************/
-class FanOperate : public wxWindow
+class FanOperate : public wxWindow, public HasAgentRegions
 {
 public:
     FanOperate(wxWindow* parent, wxWindowID id, const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxDefaultSize);
@@ -92,12 +93,23 @@ public:
     void    set_fan_speeds(int g);
     void    add_fan_speeds();
     void    decrease_fan_speeds();
+    // Its minus and plus, for the automation.
+    std::vector<AgentRegion> agent_regions() const override;
 private:
     int     m_current_speeds;
     int     m_min_speeds;
     int     m_max_speeds;
     ScalableBitmap   m_bitmap_add;
     ScalableBitmap   m_bitmap_decrease;
+};
+
+// The switch of a fan's row: a picture the row puts its handler on, which the automation finds by the fan's name.
+class FanControl;
+class FanSwitchBitmap : public wxStaticBitmap, public HasAgentRegions
+{
+public:
+    FanSwitchBitmap(FanControl* row, const wxBitmap& bitmap);
+    std::vector<AgentRegion> agent_regions() const override;
 };
 
 /*************************************************
@@ -134,6 +146,8 @@ public:
     void on_swith_fan(wxMouseEvent& evt);
     void on_swith_fan(bool on);
     void on_left_down(wxMouseEvent& event);
+    wxString fan_name() const { return m_static_name->GetLabel(); }
+    bool     fan_on() const { return m_switch_fan; }
 };
 
 

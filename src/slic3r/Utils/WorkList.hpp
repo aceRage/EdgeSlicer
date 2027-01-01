@@ -77,6 +77,12 @@ enum class Block {
     DispatchBusy,       // another dispatch is running on this hub
     Stagger,            // too soon after the last start
     Cooldown,           // the printer turned finished less than FINISHED_COOLDOWN_S ago
+    // PR 6
+    NozzleNotChecked,   // the file does not say which nozzle it was sliced for (automatic starts only)
+    // PR 8b
+    NotSelected,        // a Bambu printer no EdgeSlicer window has selected and connected (automatic starts only)
+    // PR 12
+    CloudRoute,         // a U1 that answers only through the Snapmaker cloud right now (automatic starts only)
 };
 
 const char* block_name(Block b);
@@ -103,8 +109,40 @@ struct Printer
     std::string job;          // the printer's last / current job name
     std::string job_id;       // the printer's own job id, "" / "0" = none
     std::vector<double> nozzles; // diameter per extruder, empty = the printer does not say
+    // PR 6: `nozzles` is the set of diameters the printer has, in no particular extruder order (a
+    // Bambu row: left / right and the H2C rack). Compared as a set; the send's own check
+    // (BambuReprint::evaluate) still compares each extruder before anything is sent.
+    bool        nozzles_unordered { false };
+    // `nozzles` are a U1's toolheads: any tool of the G-code can print from any of them (the send's
+    // mapping says which), so the check goes filament by filament (WorkListCompat), never by position.
+    bool        nozzles_by_toolhead { false };
     bool        bambu_lan_route { false }; // a Bambu row with a usable LAN route (design 4.1)
+    // PR 8b: what an automatic Bambu start needs to know about the row (RemoteAccess::api_printers).
+    bool        bambu_lan_mode { false };    // LAN-only mode (not bound to a Bambu account): the send is start_local_print
+    bool        bambu_access_code { false }; // the access code is entered on this PC
+    bool        bambu_storage { false };     // SD card / storage usable
+    bool        bambu_has_ams { false };
+    bool        bambu_ams_mapping { false }; // the printer maps AMS slots (is_support_ams_mapping)
+    int         bambu_extruders { 0 };       // 0 = not reported yet
+    bool        bambu_nozzle_rack { false }; // H2C: the printer picks nozzles from its rack at print time
+    bool        bambu_nozzle_rack_known { false };
+    bool        bambu_full_report { false }; // a full report (AMS / spools) arrived on the current session
+    bool        bambu_nozzle_type_known { false }; // the first extruder reported its nozzle type (hardness)
+    // The window whose live session this row is (the hub's `instance`) has the printer selected:
+    // only that window may send to it by itself (D2: an automatic start never switches a window's
+    // selected printer, so the Device tab is never changed under a person).
+    bool        bambu_selected_by_executor { false };
+    // PR 12: a U1 whose LAN card does not answer, reached through the Snapmaker cloud session of the
+    // window `instance` (apply_cloud_routes). The same printer and lane as over the LAN; a person's Start only.
+    bool        cloud_route { false };
 };
+
+// PR 12 (D21 as changed on 2026-12-29). The Device tab's "connect" row as a route of the printer it is
+// connected to: a row that goes through the Snapmaker cloud, names its printer's serial (lan_id) and
+// carries that printer's own answer (`cloud`, SnapmakerCloudRoute::describe_row) becomes the row
+// "sm:<serial>" with `route`: "cloud". An offline LAN card of the same printer is replaced by it, one that
+// answers wins and the connect row stays what it was: no target. `rows` are the hub's.
+void apply_cloud_routes(nlohmann::json& rows);
 
 // Reads `watched` and `status_at` when the row carries them (PR 2 adds them to every row); a Bambu
 // row without `status_at` dates its status from `report_age_s`, and only a status_source "report"
@@ -128,6 +166,23 @@ struct Capability
     bool can_auto { false };   // the scheduler may start it under an owner rule
 };
 Capability capability(const Printer& p);
+// PR 7 (D12's rollout, step 1): the types the scheduler may start by itself in this version - a
+// Snapmaker U1 on the LAN (sm:) and a Moonraker / Klipper print-host device (ph:). Elegoo CC1 and
+// Bambu LAN stay manual until their own PRs (8, 8b), even though capability().can_auto allows them.
+// PR 8 (2026-12-19) looked at the Elegoo CC1 and keeps it manual: its SDCP status names no nozzle
+// diameter and a CANVAS tray is not a slot-by-slot verified mapping, so two of the automatic-start
+// checks can never be Ok on it (any "not checked" blocks; gates are never loosened).
+//
+// PR 8b (2026-12-19) adds Bambu Lab printers in LAN-only mode, and only the cases every check can be
+// made for: one extruder, no nozzle rack, an AMS that maps slots, the access code entered and the
+// storage usable (bambu_auto_case). Bound to a Bambu account (cloud), two extruders (H2D / H2C: the
+// job does not say which side each filament was sliced for), a rack, no AMS: by hand, with the reason.
+bool auto_rollout(const Printer& p);
+// PR 8b: "" when a Bambu row is a case the scheduler may start by itself, else the reason in words.
+std::string bambu_manual_reason(const Printer& p);
+// Why a printer cannot be started by itself in this version, in words for the switch and the
+// refusal ("" when auto_rollout(p) holds).
+std::string manual_only_reason(const Printer& p);
 
 // ---- plate-clear token (design 4.5; D6, D7) ----------------------------------------------------------
 struct Snapshot
@@ -168,6 +223,16 @@ struct Filament
     int         index { 0 };
     std::string type, colour;
     double      grams { 0 };
+    // The tool the G-code prints it on (its T number, 0-based) when the project put the filament on
+    // another tool than its own number (GcodeArchive::Filament::tool); -1 = `index`. `index` is what
+    // a mapping names; the tool is what the printer's toolhead map and the nozzle checks need.
+    int         tool { -1 };
+    int         gcode_tool() const { return tool >= 0 ? tool : index; }
+    // What it was sliced for on that tool, read from the queued file (WorkListPage::sliced_nozzle /
+    // sliced_flow): the nozzle diameter (0 = not known) and the flow type ("standard" | "high_flow",
+    // "" = not known). A U1 toolhead is checked against these, not against the toolhead of the same number.
+    double      nozzle { 0 };
+    std::string flow;
 };
 
 struct Attempt
@@ -175,6 +240,20 @@ struct Attempt
     std::string id, printer;
     Time        started_at { 0 };
     std::string archive_id, history_uid;
+    // PR 5: what following the printer needs. `file` is the name the printer was given (its job
+    // name is matched against it); `seen_printing` latches once the printer showed this job busy, so
+    // a row still showing the previous print's "finished" never finishes the new job; `sent_at` is
+    // when the executor said the start was accepted; `error` is the executor's or printer's words
+    // for a failed or lost send.
+    std::string file;
+    bool        seen_printing { false };
+    Time        sent_at { 0 };
+    std::string error;
+    // PR 7: who started it ("manual": a person's Start; "auto": the scheduler under the printer's
+    // rule) and which plate confirmation authorised it (its time and who gave it), logged with it.
+    std::string trigger { "manual" };
+    Time        token_created { 0 };
+    std::string token_by;
 };
 
 struct Job
@@ -215,25 +294,42 @@ bool is_pool(const Job& j);
 // D8: same printer model and nozzle diameter(s). A printer that reports no nozzles matches on the
 // model alone (D9, "Nozzle not checked").
 bool model_matches(const std::string& job_model, const std::string& printer_model);
-bool nozzles_match(const std::vector<double>& job, const std::vector<double>& printer);
+// Section 5's checks for one job on one printer. NotChecked = there is nothing to compare with.
+enum class Check { Ok, Mismatch, NotChecked };
+const char* check_name(Check c); // ok | mismatch | not_checked
+// PR 6. The file's nozzle diameter(s) against the printer's:
+//   * the printer does not say, or the file does not say -> NotChecked (never a pass, never a
+//     mismatch: a person's Start is allowed with "Nozzle not checked", an automatic one is not
+//     when the file does not say);
+//   * `unordered` (Bambu): every diameter the file needs is one the printer has -> Ok, else Mismatch;
+//   * as many diameters on both sides -> compared extruder by extruder;
+//   * otherwise (a one-nozzle file on a four-toolhead U1): Ok when both sides are one and the same
+//     diameter, Mismatch when the file needs a diameter the printer does not have at all, else
+//     NotChecked (it depends on which toolhead the mapping picks).
+Check nozzle_check(const std::vector<double>& job, const std::vector<double>& printer, bool unordered = false);
+// nozzle_check(...) != Mismatch.
+bool nozzles_match(const std::vector<double>& job, const std::vector<double>& printer, bool unordered = false);
 bool lane_includes(const Job& j, const Printer& p); // printer lane, or the matching model pool
 
 // ---- the start decision (design 4.2) -----------------------------------------------------------------
 enum class Trigger { Auto, Manual };
 
-// Section 5's checks for one job on one printer, computed by the caller (the filament matching is
-// PR 6). NotChecked = the printer reports nothing to compare with.
-enum class Check { Ok, Mismatch, NotChecked };
+// Section 5's checks for one job on one printer, computed by the caller (WorkListCompat.hpp, PR 6).
+// `colour` is the colour policy's verdict (Ok when the job ignores colour or every colour matches):
+// only an automatic start is held by it (D9: a person's Start shows the mapping sheet).
 struct Compat
 {
     Check nozzle { Check::NotChecked };
     Check filament { Check::NotChecked };
+    Check colour { Check::Ok };
 };
 
 struct Rule // per printer, set at the PC (D13)
 {
     bool auto_start { false };
-    bool start_without_slot_data { false }; // "this printer has no filament sensor data, start anyway"
+    // "this printer has no filament sensor data, start anyway" (design 5). PR 7 keeps it read but
+    // never lets it pass an automatic start: every "not checked" blocks one (owner brief 2026-12-19).
+    bool start_without_slot_data { false };
     bool lane_paused { false };             // D14
     std::string lane_pause_reason;
 };
@@ -265,8 +361,16 @@ struct Decision
 // the token (the confirm sheet's "The plate is clear" tick): the global pause, the per-printer
 // auto-start switch, the job's start rule, not-before, quiet hours, the cooldown and the stagger
 // do not apply, everything else does.
+//
+// PR 7, Trigger::Auto in addition: only the rollout's types (auto_rollout), and every part of the
+// compatibility check must be Ok - a nozzle, filament or colour that was "not checked" blocks.
 Decision decide(const Job& job, const Printer& printer, const Rule& rule, const PlateToken* token, const Compat& compat,
                 const Context& ctx, Trigger trigger);
+
+// PR 7: what the executing slicer window checks against its own, live printer row right before an
+// automatic start (design 4.3): online, watched and fresh, not busy, no error, and the printer's
+// last job and state still what the plate confirmation saw. Block::None = go.
+Block executor_recheck(const Printer& p, const Snapshot& token_snapshot, Time now);
 
 // ---- order and lanes (design 3.3) --------------------------------------------------------------------
 
@@ -290,6 +394,7 @@ enum class Event {
     SendOk,           // -> Printing
     SendFailed,       // nothing left the PC -> Failed
     SendLost,         // something may have -> Unknown
+    SendReturned,     // PR 12: nothing was started because the way to the printer went away -> Queued
     PrinterFinished,  // -> Done
     PrinterFailed,    // -> Failed
     PrinterCancelled, // -> Cancelled
@@ -309,6 +414,28 @@ struct EventArgs
 // Applies the event when the transition is allowed; false (and the job unchanged) otherwise.
 bool apply(Job& j, Event e, const EventArgs& a = {});
 
+// ---- following a started job (PR 5) -------------------------------------------------------------------
+constexpr Time FOLLOW_FRESH_S  = 120;     // a printer row older than this says nothing about the job
+constexpr Time SEND_DEADLINE_S = 20 * 60; // a send with no word from its executor after this is Unknown
+
+// A send's reason without the "force=1" advice some of them end with ("...; send with force=1 to ignore"): that is for the
+// phone's own send routes. The Work List has no such switch, so it never stores or shows it.
+std::string plain_reason(std::string text);
+
+// Is `printer_job` (what the printer row names as its job) the file we sent? Folders, the
+// extensions (.gcode, .gcode.3mf, .3mf) and case are ignored, and a name the printer cut short
+// (Bambu keeps the first 100 bytes) still matches. An empty name on either side matches: the
+// printer does not say.
+bool job_name_matches(const std::string& printer_job, const std::string& sent_file);
+
+enum class Follow { None, SeenPrinting, Finished, Failed, Cancelled };
+const char* follow_name(Follow f);
+// What a printer row says about a Printing job: only a watched, online row of the attempt's
+// printer at most FOLLOW_FRESH_S old counts. Busy with our file -> SeenPrinting (once). After that:
+// finished or idle -> Finished, failed -> Failed, cancelled -> Cancelled, busy with another file ->
+// Finished (ours must have ended for it to start). Before the latch nothing ends the job.
+Follow follow(const Job& j, const Printer& p, Time now);
+
 // ---- the stored document (design 6.2) ----------------------------------------------------------------
 struct HistoryRow
 {
@@ -322,6 +449,9 @@ struct Settings
 {
     Time       stagger_s { DEFAULT_STAGGER_S };
     QuietHours quiet;
+    // PR 10: the hub may start a hidden EdgeSlicer of its own to send an armed automatic job while
+    // no window is open (WorkListDispatcher.hpp). Off by default; set at the PC only.
+    bool       hidden_dispatcher { false };
 };
 
 struct Document
@@ -333,6 +463,7 @@ struct Document
     std::map<std::string, Rule>       rules;
     std::map<std::string, PlateToken> tokens;
     Settings                          settings;
+    Time                              last_start_at { 0 }; // PR 7: the stagger survives a hub restart
 };
 
 nlohmann::json job_to_json(const Job& j);

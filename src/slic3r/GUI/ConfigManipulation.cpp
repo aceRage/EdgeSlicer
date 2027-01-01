@@ -9,6 +9,7 @@
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ConsistentLayerTime.hpp"
+#include "libslic3r/ConsistentLayerTimeInfill.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/AdaptiveLayerMerge.hpp"
 #include "Plater.hpp"
@@ -68,6 +69,12 @@ void ConfigManipulation::set_option_label(const std::string& opt_key, const wxSt
 {
     if (cb_set_option_label)
         cb_set_option_label(opt_key, label);
+}
+
+void ConfigManipulation::set_grey_note(const std::string& opt_key, const wxString& note)
+{
+    if (cb_set_grey_note)
+        cb_set_grey_note(opt_key, note);
 }
 
 void ConfigManipulation::check_nozzle_recommended_temperature_range(DynamicPrintConfig *config) {
@@ -689,7 +696,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
 
     // BBS
     // Orca #17655: the brim filament is a physical tool as well; a slot above the physical count is reset.
-    static const char* keys[] = { "support_filament", "support_interface_filament", "brim_filament_id"};
+    static const char* keys[] = { "support_filament", "support_interface_filament", "brim_filament_id", "obj_override_filament"};
     for (int i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         std::string key = std::string(keys[i]);
         auto* opt = dynamic_cast<ConfigOptionInt*>(config->option(key, false));
@@ -798,6 +805,32 @@ void ConfigManipulation::apply_null_fff_config(DynamicPrintConfig *config, std::
         else if (k == "sparse_infill_pattern")
             config->set_key_value(k, new ConfigOptionEnum<InfillPattern>(ipGrid));
     }
+}
+
+void ConfigManipulation::toggle_consistent_layer_time_infill(const DynamicPrintConfig *config)
+{
+    static const char *lines_key = "consistent_layer_time_infill_lines_max", *density_key = "consistent_layer_time_infill_density_max";
+    if (!config->has(lines_key) || !config->has(density_key) || !config->has("sparse_infill_pattern"))
+        return;
+    const bool mode = config->has("consistent_layer_time") && config->opt_bool("consistent_layer_time");
+    toggle_line(lines_key, mode);
+    toggle_line(density_key, mode);
+    if (!mode)
+        return;
+    // Greyed by the slicer's own rule. An object, part or height range with another pattern keeps the field usable: the
+    // fields exist on the Process page only.
+    std::vector<const DynamicPrintConfig *> plates;
+    Plater *plater = wxGetApp().plater();
+    if (plater != nullptr)
+        for (PartPlate *plate : plater->get_partplate_list().get_plate_list())
+            plates.push_back(plate->config());
+    const ConsistentLayerTimeInfillBlocks blocks =
+        consistent_layer_time_infill_page_blocks(*config, plater != nullptr ? &plater->model() : nullptr, plates);
+    const InfillPattern pattern = config->opt_enum<InfillPattern>("sparse_infill_pattern");
+    toggle_field(lines_key, blocks.lines == ConsistentLayerTimeInfillBlock::None);
+    toggle_field(density_key, blocks.density == ConsistentLayerTimeInfillBlock::None);
+    set_grey_note(lines_key, from_u8(consistent_layer_time_infill_field_note(blocks.lines, false, pattern)));
+    set_grey_note(density_key, from_u8(consistent_layer_time_infill_field_note(blocks.density, true, pattern)));
 }
 
 void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, const bool is_global_config, size_t flow_variant_index)
@@ -953,7 +986,11 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                 config->option<ConfigOptionPercent>("top_surface_density")->value < 100 && config->opt_int("top_shell_layers") > 2);
     toggle_field("bottom_surface_pattern", has_bottom_shell);
     toggle_field("top_surface_density", has_top_shell_layers);
-    toggle_line("resin_rim_wall_loops", config->opt_int("resin_rim_layers") > 0);
+    {
+        const ResinWellMode wells = config->opt_enum<ResinWellMode>("resin_well_mode");
+        toggle_field("resin_rim_layers", wells == ResinWellMode::LowerHighest || wells == ResinWellMode::LowerBackdrop || wells == ResinWellMode::LowerAll);
+        toggle_field("resin_rim_wall_loops", wells != ResinWellMode::Off);
+    }
     toggle_field("bottom_surface_density", has_bottom_shell);
     toggle_field("top_layer_direction", has_top_shell);
     toggle_field("bottom_layer_direction", has_bottom_shell);
@@ -1000,9 +1037,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("top_surface_global_fill", has_top_shell && can_fill_globally("top_surface_pattern", "top_surface_fill_order"));
     toggle_line("bottom_surface_global_fill", has_bottom_shell && can_fill_globally("bottom_surface_pattern", "bottom_surface_fill_order"));
 
-    const bool bridge_has_loops = is_centered_fill(config->opt_enum<InfillPattern>("bridge_pattern"));
-    toggle_line("bridge_fill_order", bridge_has_loops);
-    toggle_line("bridge_global_fill", ! bridge_has_loops);
+    const InfillPattern bridge_pattern = config->opt_enum<InfillPattern>("bridge_pattern");
+    InfillPattern cantilever_pattern = config->opt_enum<InfillPattern>("cantilever_bridge_pattern");
+    if (bridge_pattern == ipAuto || cantilever_pattern == ipSame)
+        cantilever_pattern = bridge_pattern;
+    toggle_line("cantilever_bridge_pattern", bridge_pattern != ipAuto);
+    toggle_line("bridge_fill_order", is_centered_fill(bridge_pattern) || is_centered_fill(cantilever_pattern));
+    toggle_line("bridge_global_fill", bridge_pattern == ipAuto || bridge_pattern == ipRectilinear || cantilever_pattern == ipRectilinear);
+    auto can_be_wave = [](InfillPattern p) { return p == ipAuto || is_wave_pattern(p); };
+    toggle_line("wave_bridge_speed", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern));
+    toggle_line("thick_wave_bridges", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern));
 
     for (auto el : { "infill_direction", "sparse_infill_line_width", "gap_fill_target","filter_out_gap_fill","infill_wall_overlap",
         "sparse_infill_speed", "bridge_speed", "internal_bridge_speed", "bridge_angle", "internal_bridge_angle", "relative_bridge_angle", "bridge_expansion_extra",
@@ -1026,7 +1070,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     bool have_default_acceleration = process_flow_float("default_acceleration", 0) > 0;
 
     for (auto el : {"outer_wall_acceleration", "inner_wall_acceleration", "initial_layer_acceleration",
-        "first_layer_travel_acceleration", "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
+        "first_layer_travel_acceleration", "top_surface_acceleration", "travel_acceleration", "bridge_acceleration", "overhang_ramp_acceleration", "sparse_infill_acceleration", "internal_solid_infill_acceleration"})
         toggle_field(el, have_default_acceleration);
 
     // Marlin 2 plans with the junction deviation once the printer's machine value is above zero: the
@@ -1483,22 +1527,41 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("toolchange_cyclic_order", use_cyclic_ordering);
     toggle_line("toolchange_cyclic_first_layer", use_cyclic_ordering);
 
-    toggle_line("prime_volume",have_prime_tower && (!purge_in_primetower || !bSEMM));
+    // A tool changer that primes in the infill (and support) without a tower (PrimeIntoModel.hpp).
+    const bool primes_in_model = !have_prime_tower && !bSEMM && have_multiple_filaments &&
+                                 preset_bundle->printers.get_edited_preset().config.has("toolchange_prime_in_model") &&
+                                 preset_bundle->printers.get_edited_preset().config.opt_bool("toolchange_prime_in_model");
+
+    toggle_line("prime_volume", (have_prime_tower && (!purge_in_primetower || !bSEMM)) || primes_in_model);
     // Review S2 (#1052): a Bambu Lab tower primes filament_prime_volume instead (Print::_make_wipe_tower and
     // WipeTower::bambu_prime_volume() on the same is_bbl_vendor() flag); the field stays visible, greyed out.
-    toggle_field("prime_volume", have_prime_tower && !is_BBL_Printer);
+    toggle_field("prime_volume", (have_prime_tower && !is_BBL_Printer) || primes_in_model);
     // Bambu Studio's purge mode (PurgeModeDialog there): Bambu Lab printers only, as the Bambu Lab prime rule above.
     // Fast also changes the filament-change flush, so the row stays without a tower too.
     toggle_line("prime_volume_mode", is_BBL_Printer);
 
-    for (auto el : {"flush_into_infill", "flush_into_support", "flush_into_objects"})
-        toggle_field(el, have_prime_tower);
+    toggle_field("flush_into_infill", have_prime_tower || primes_in_model);
+    // Without a tower, the infill option switches the priming on and support only adds to it.
+    toggle_field("flush_into_support", have_prime_tower || (primes_in_model && config->opt_bool("flush_into_infill")));
+    toggle_field("flush_into_objects", have_prime_tower);
+
+    // Light wall protection only works on what is flushed into the infill: with a second filament, a prime tower and tool
+    // changes that flush (light_wall_band_depths()). Greyed out otherwise; its values show once it is on.
+    const bool light_wall_protection     = config->opt_bool("flush_light_wall_protection");
+    const bool can_protect_light_walls   = config->opt_bool("flush_into_infill") &&
+                                           (primes_in_model || (have_prime_tower && have_multiple_filaments &&
+                                                                (!supports_wipe_tower_2 || (purge_in_primetower && bSEMM))));
+    toggle_field("flush_light_wall_protection", can_protect_light_walls);
+    for (auto el : {"flush_light_wall_depth", "flush_light_wall_brightness"}) {
+        toggle_line(el, light_wall_protection);
+        toggle_field(el, light_wall_protection && can_protect_light_walls);
+    }
 
     bool have_avoid_crossing_perimeters = config->opt_bool("reduce_crossing_wall");
     toggle_line("max_travel_detour_distance", have_avoid_crossing_perimeters);
 
     bool has_overhang_speed = config->opt_bool("enable_overhang_speed", 0);
-    for (auto el : {"overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed"})
+    for (auto el : {"overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "overhang_totally_speed"})
         toggle_line(el, has_overhang_speed);
 
     toggle_line("slowdown_for_curled_perimeters", has_overhang_speed);
@@ -1525,6 +1588,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                      "consistent_layer_time_wait_retract", "consistent_layer_time_tower", "consistent_layer_time_tower_loops",
                      "consistent_layer_time_tower_min_speed" })
         toggle_line(el, consistent_layer_time);
+    toggle_consistent_layer_time_infill(config);
     // Edge (consistent layer time PR 4): the time tower's loops and slowest speed only with the tower on.
     if (config->has("consistent_layer_time_tower")) {
         const bool time_tower = consistent_layer_time && config->opt_bool("consistent_layer_time_tower");
@@ -1562,9 +1626,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         toggle_field("consistent_layer_time_dip_min_wait", dip && config->opt_int("consistent_layer_time_dip") > 0);
     }
     if (config->has("layer_time_speed_smoothing")) {
-        // Greyed only while the mode acts by these settings: in spiral vase, printing by object or with the automatic
-        // target (0) in Low RAM mode it does nothing and the smoothing works as set. (A multi-filament plate, where the
-        // mode does nothing too, is not known here; the slicing warning says so.)
+        // Greyed only while the mode evens out the speeds by these settings: in spiral vase, printing by object (short
+        // layers only wait) or with the automatic target (0) in Low RAM mode the smoothing works as set. (A multi-filament
+        // plate, where the mode only waits too, is not known here; the slicing warning says so.)
         const bool clt_acts = consistent_layer_time && config->has("consistent_layer_time_target") &&
                               !consistent_layer_time_auto_refused_low_ram(*config) &&
                               !(config->has("spiral_mode") && config->opt_bool("spiral_mode")) &&
@@ -1582,13 +1646,6 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         toggle_line("layer_time_speed_max_slowdown", ltssm_slow_down);
         toggle_line("layer_time_speed_max_time_increase", ltssm_slow_down);
         toggle_line("layer_time_speed_slowdown_scope", ltssm_slow_down);
-    }
-
-    // Edge: the custom pause position only for Custom X/Y.
-    if (config->has("min_layer_time_pause_park")) {
-        const bool custom_park = config->opt_enum<MinLayerTimePausePark>("min_layer_time_pause_park") == mltpCustom;
-        toggle_line("min_layer_time_pause_park_x", custom_park);
-        toggle_line("min_layer_time_pause_park_y", custom_park);
     }
 
     toggle_line("flush_into_objects", !is_global_config);
@@ -1761,6 +1818,24 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     bool lightning_options = config->opt_enum<InfillPattern>("sparse_infill_pattern") == InfillPattern::ipLightning && have_infill;
     for (auto el : { "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle" })
         toggle_line(el, lightning_options);
+
+    // Object filament overrides PR 6: grey out the override values that cannot act. With firmware retraction the printer
+    // keeps the retraction length and speeds (D12); wipe set Off leaves the wipe values unused; z-hop 0 leaves the lift
+    // type and heights unused. Greyed, not hidden, so the values stay visible.
+    {
+        const auto *fw = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("use_firmware_retraction");
+        const bool  own_retraction = fw == nullptr || !fw->value;
+        for (auto el : { "obj_retraction_length", "obj_retraction_speed", "obj_deretraction_speed" })
+            toggle_field(el, own_retraction);
+        const ConfigOption *wipe     = config->option("obj_wipe");
+        const bool          wipe_off = wipe != nullptr && wipe->getInt() == int(FilamentOverrideSwitch::Off);
+        for (auto el : { "obj_wipe_distance", "obj_retract_before_wipe" })
+            toggle_field(el, !wipe_off);
+        const ConfigOption *z_hop     = config->option("obj_z_hop");
+        const bool          z_hop_off = z_hop != nullptr && z_hop->getFloat() == 0.;
+        for (auto el : { "obj_z_hop_types", "obj_retract_lift_above", "obj_retract_lift_below" })
+            toggle_field(el, !z_hop_off);
+    }
 }
 
 void ConfigManipulation::update_print_sla_config(DynamicPrintConfig* config, const bool is_global_config/* = false*/)

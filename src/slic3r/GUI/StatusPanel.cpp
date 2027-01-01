@@ -1,4 +1,5 @@
 #include "StatusPanel.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "FilamentCommands.hpp"
 
@@ -38,7 +39,7 @@ namespace Slic3r { namespace GUI {
 #define TEMP_THRESHOLD_ALLOW_E_CTRL 170.0f
 
 /* const strings */
-static const wxString NA_STR         = _L("N/A");
+static const wxString NA_STR         = L("N/A");
 static const wxString TEMP_BLANK_STR = wxString("_");
 static const wxFont   SWITCH_FONT    = Label::Body_10;
 
@@ -127,10 +128,10 @@ static wxImage fail_image;
 #define TASK_BUTTON_SIZE (wxSize(FromDIP(48), FromDIP(24)))
 #define TASK_BUTTON_SIZE2 (wxSize(-1, FromDIP(24)))
 #define Z_BUTTON_SIZE (wxSize(FromDIP(52), FromDIP(52)))
-#define MISC_BUTTON_PANEL_SIZE (wxSize(FromDIP(136), FromDIP(55)))
-#define MISC_BUTTON_1FAN_SIZE (wxSize(FromDIP(132), FromDIP(51)))
-#define MISC_BUTTON_2FAN_SIZE (wxSize(FromDIP(66), FromDIP(51)))
-#define MISC_BUTTON_3FAN_SIZE (wxSize(FromDIP(44), FromDIP(51)))
+#define MISC_BUTTON_PANEL_SIZE (wxSize(FromDIP(136), Label::RoomDIP(55, this)))
+#define MISC_BUTTON_1FAN_SIZE (wxSize(FromDIP(132), Label::RoomDIP(51, this)))
+#define MISC_BUTTON_2FAN_SIZE (wxSize(FromDIP(66), Label::RoomDIP(51, this)))
+#define MISC_BUTTON_3FAN_SIZE (wxSize(FromDIP(44), Label::RoomDIP(51, this)))
 #define TEMP_CTRL_MIN_SIZE (wxSize(FromDIP(122), FromDIP(52)))
 // The two nozzle rows of a two-nozzle printer are a little shorter so the column does not grow
 // by a full row (Bambu Studio does the same, 52 -> 48).
@@ -211,7 +212,7 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     #ifdef __WXOSX_MAC__
     m_staticText_subtask_value->SetFont(::Label::Body_13);
     #else
-    m_staticText_subtask_value->SetFont(wxFont(13, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC")));
+    m_staticText_subtask_value->SetFont(Label::ScaledFont(wxFont(13, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC"))));
     #endif
     m_staticText_subtask_value->SetForegroundColour(wxColour(44, 44, 46));
 
@@ -265,7 +266,7 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     #ifdef __WXOSX_MAC__
     m_printing_stage_value->SetFont(::Label::Body_11);
     #else
-    m_printing_stage_value->SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC")));
+    m_printing_stage_value->SetFont(Label::ScaledFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC"))));
     #endif
 
     m_printing_stage_value->SetForegroundColour(STAGE_TEXT_COL);
@@ -276,7 +277,7 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
 #ifdef __WXOSX_MAC__
     m_staticText_profile_value->SetFont(::Label::Body_11);
 #else
-    m_staticText_profile_value->SetFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC")));
+    m_staticText_profile_value->SetFont(Label::ScaledFont(wxFont(11, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC"))));
 #endif
 
     m_staticText_profile_value->SetForegroundColour(0x6B6B6B);
@@ -328,6 +329,8 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
 
     m_button_abort = new ScalableButton(m_panel_progress, wxID_ANY, "print_control_stop", wxEmptyString, wxDefaultSize, wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, true);
     m_button_abort->SetToolTip(_L("Stop"));
+    m_button_pause_resume->SetName("pause_resume"); // shown to the automation only: neither has a label
+    m_button_abort->SetName("stop_print");
 
     m_button_abort->Bind(wxEVT_ENTER_WINDOW, [this](auto &e) {
         m_button_abort->SetBitmap_("print_control_stop_hover");
@@ -385,17 +388,16 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     #endif
 
 
-    m_staticText_progress_left = new wxStaticText(penel_text, wxID_ANY, L("N/A"), wxDefaultPosition, wxDefaultSize, 0);
+    m_staticText_progress_left = new wxStaticText(penel_text, wxID_ANY, _L("N/A"), wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_progress_left->Wrap(-1);
-    m_staticText_progress_left->SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC")));
+    m_staticText_progress_left->SetFont(Label::ScaledFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC"))));
     m_staticText_progress_left->SetForegroundColour(wxColour(146, 146, 146));
 
     // Orca: display the end time of the print. Labelled and placed as in Bambu Studio, under the
     // bar at the right of the stage line (see update_left_time).
-    m_staticText_progress_end = new wxStaticText(penel_finish_time, wxID_ANY, _L("Estimated finish time: ") + NA_STR, wxDefaultPosition, wxDefaultSize, 0);
+    m_staticText_progress_end = new wxStaticText(penel_finish_time, wxID_ANY, _L("Estimated finish time: ") + _(NA_STR), wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_progress_end->Wrap(-1);
-    m_staticText_progress_end->SetFont(
-        wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC")));
+    m_staticText_progress_end->SetFont(Label::ScaledFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC"))));
     m_staticText_progress_end->SetForegroundColour(wxColour(146, 146, 146));
 
     //fgSizer_task->Add(bSizer_buttons, 0, wxEXPAND, 0);
@@ -408,7 +410,7 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     panel_button_block->SetBackgroundColour(*wxWHITE);
 
     m_staticText_layers = new wxStaticText(penel_text, wxID_ANY, _L("Layer: N/A"));
-    m_staticText_layers->SetFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC")));
+    m_staticText_layers->SetFont(Label::ScaledFont(wxFont(12, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL, false, wxT("HarmonyOS Sans SC"))));
     m_staticText_layers->SetForegroundColour(wxColour(146, 146, 146));
     m_staticText_layers->Hide();
 
@@ -677,7 +679,7 @@ void PrintingTaskPanel::reset_printing_value()
 {
     this->set_thumbnail_img(m_thumbnail_placeholder.bmp());
     this->set_plate_index(-1);
-    update_end_time(_L("Estimated finish time: ") + NA_STR);
+    update_end_time(_L("Estimated finish time: ") + _(NA_STR));
 }
 
 void PrintingTaskPanel::enable_pause_resume_button(bool enable, std::string type)
@@ -738,8 +740,8 @@ void PrintingTaskPanel::update_left_time(wxString time)
 {
     m_staticText_progress_left->SetLabelText(time);
     // No remaining time (idle, preparing, reset): do not leave the last print's finish time up.
-    if (time == NA_STR)
-        update_end_time(_L("Estimated finish time: ") + NA_STR);
+    if (time == _(NA_STR))
+        update_end_time(_L("Estimated finish time: ") + _(NA_STR));
 }
 
 void PrintingTaskPanel::update_end_time(const wxString& text)
@@ -756,7 +758,7 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
 {
     // update gcode progress
     std::string left_time;
-    wxString    left_time_text = NA_STR;
+    wxString    left_time_text = _(NA_STR);
 
     try {
         left_time = get_bbl_monitor_time_dhm(mc_left_time);
@@ -770,7 +772,7 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
 
     //Update end time
     std::string end_time;
-    wxString    end_time_text = NA_STR;
+    wxString    end_time_text = _(NA_STR);
     try {
         end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
     } catch (...) {
@@ -783,7 +785,7 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
     else if (!end_time.empty())
         end_time_text = wxString::Format("%s", end_time);
     else
-        end_time_text = NA_STR;
+        end_time_text = _(NA_STR);
 
     update_end_time(_L("Estimated finish time: ") + end_time_text);
 }
@@ -1307,6 +1309,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     wxWindowID nozzle_id = wxWindow::NewControlId();
     m_tempCtrl_nozzle    = new TempInput(parent, nozzle_id, TEMP_BLANK_STR, TEMP_BLANK_STR, wxString("monitor_nozzle_temp"), wxString("monitor_nozzle_temp_active"),
                                       wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
+    m_tempCtrl_nozzle->GetTextCtrl()->SetName("nozzle_temp"); // shown to the automation only: the field has no label
     m_tempCtrl_nozzle->SetMinSize(TEMP_CTRL_MIN_SIZE);
     m_tempCtrl_nozzle->SetMinTemp(nozzle_temp_range[0]);
     m_tempCtrl_nozzle->SetMaxTemp(nozzle_temp_range[1]);
@@ -1323,6 +1326,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     wxWindowID nozzle_deputy_id = wxWindow::NewControlId();
     m_tempCtrl_nozzle_deputy    = new TempInput(parent, nozzle_deputy_id, TEMP_BLANK_STR, TEMP_BLANK_STR, wxString("monitor_nozzle_temp"),
                                              wxString("monitor_nozzle_temp_active"), wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
+    m_tempCtrl_nozzle_deputy->GetTextCtrl()->SetName("nozzle_temp_left"); // shown to the automation only: the field has no label
     m_tempCtrl_nozzle_deputy->SetMinSize(TEMP_CTRL_MIN_SIZE);
     m_tempCtrl_nozzle_deputy->SetMinTemp(nozzle_temp_range[0]);
     m_tempCtrl_nozzle_deputy->SetMaxTemp(nozzle_temp_range[1]);
@@ -1347,6 +1351,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     wxWindowID bed_id = wxWindow::NewControlId();
     m_tempCtrl_bed    = new TempInput(parent, bed_id, TEMP_BLANK_STR, TEMP_BLANK_STR, wxString("monitor_bed_temp"), wxString("monitor_bed_temp_active"), wxDefaultPosition,
                                    wxDefaultSize, wxALIGN_CENTER);
+    m_tempCtrl_bed->GetTextCtrl()->SetName("bed_temp"); // shown to the automation only: the field has no label
     m_tempCtrl_bed->SetMinTemp(bed_temp_range[0]);
     m_tempCtrl_bed->SetMaxTemp(bed_temp_range[1]);
     m_tempCtrl_bed->SetMinSize(TEMP_CTRL_MIN_SIZE);
@@ -1362,6 +1367,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     wxWindowID frame_id = wxWindow::NewControlId();
     m_tempCtrl_chamber    = new TempInput(parent, frame_id, TEMP_BLANK_STR, TEMP_BLANK_STR, wxString("monitor_frame_temp"), wxString("monitor_frame_temp_active"), wxDefaultPosition,
                                      wxDefaultSize, wxALIGN_CENTER);
+    m_tempCtrl_chamber->GetTextCtrl()->SetName("chamber_temp"); // shown to the automation only: the field has no label
     m_tempCtrl_chamber->SetReadOnly(true);
     m_tempCtrl_chamber->SetMinTemp(nozzle_chamber_range[0]);
     m_tempCtrl_chamber->SetMaxTemp(nozzle_chamber_range[1]);
@@ -1390,6 +1396,7 @@ wxBoxSizer *StatusBasePanel::create_misc_control(wxWindow *parent)
     /* create speed control */
     m_switch_speed = new ImageSwitchButton(parent, m_bitmap_speed_active, m_bitmap_speed);
     m_switch_speed->SetLabels("100%", "100%");
+    m_switch_speed->SetAgentPart("device_speed", "Speed");
     m_switch_speed->SetMinSize(MISC_BUTTON_2FAN_SIZE);
     m_switch_speed->SetMaxSize(MISC_BUTTON_2FAN_SIZE);
     m_switch_speed->SetPadding(FromDIP(3));
@@ -1407,6 +1414,7 @@ wxBoxSizer *StatusBasePanel::create_misc_control(wxWindow *parent)
     /* create lamp control */
     m_switch_lamp = new ImageSwitchButton(parent, m_bitmap_lamp_on, m_bitmap_lamp_off);
     m_switch_lamp->SetLabels(_L("Lamp"), _L("Lamp"));
+    m_switch_lamp->SetAgentPart("device_lamp");
     m_switch_lamp->SetMinSize(MISC_BUTTON_2FAN_SIZE);
     m_switch_lamp->SetMaxSize(MISC_BUTTON_2FAN_SIZE);
     m_switch_lamp->SetPadding(FromDIP(3));
@@ -1563,9 +1571,9 @@ wxBoxSizer *StatusBasePanel::create_bed_control(wxWindow *parent)
     auto        panel         = new wxPanel(parent, wxID_ANY);
     panel->SetBackgroundColour(*wxWHITE);
 
-    panel->SetSize(wxSize(FromDIP(52), -1));
-    panel->SetMinSize(wxSize(FromDIP(52), -1));
-    panel->SetMaxSize(wxSize(FromDIP(52), -1));
+    panel->SetSize(wxSize(Label::RoomDIP(52, this), -1));
+    panel->SetMinSize(wxSize(Label::RoomDIP(52, this), -1));
+    panel->SetMaxSize(wxSize(Label::RoomDIP(52, this), -1));
 
 
 
@@ -1579,6 +1587,7 @@ wxBoxSizer *StatusBasePanel::create_bed_control(wxWindow *parent)
     m_bpButton_z_10 = new Button(panel, wxString("10"), "monitor_bed_up", 0, 15); // Orca Dont scale icon size 
     m_bpButton_z_10->SetFont(::Label::Body_13);
     m_bpButton_z_10->SetBorderWidth(2);
+    m_bpButton_z_10->SetName("z_up_10"); // shown to the automation only: its label does not tell it apart
     m_bpButton_z_10->SetBackgroundColor(z_10_ctrl_bg);
     m_bpButton_z_10->SetBorderColor(z_10_ctrl_bd);
     m_bpButton_z_10->SetTextColor(StateColor(std::make_pair(DISCONNECT_TEXT_COL, (int) StateColor::Disabled), std::make_pair(NORMAL_TEXT_COL, (int) StateColor::Normal)));
@@ -1590,6 +1599,7 @@ wxBoxSizer *StatusBasePanel::create_bed_control(wxWindow *parent)
     m_bpButton_z_1 = new Button(panel, wxString(" 1"), "monitor_bed_up", 0, 15); // Orca Dont scale icon size 
     m_bpButton_z_1->SetFont(::Label::Body_13);
     m_bpButton_z_1->SetBorderWidth(2);
+    m_bpButton_z_1->SetName("z_up_1"); // shown to the automation only: its label does not tell it apart
     m_bpButton_z_1->SetBackgroundColor(z_1_ctrl_bg);
     m_bpButton_z_1->SetBorderColor(z_1_ctrl_bd);
     m_bpButton_z_1->SetMinSize(Z_BUTTON_SIZE);
@@ -1602,6 +1612,7 @@ wxBoxSizer *StatusBasePanel::create_bed_control(wxWindow *parent)
     m_bpButton_z_down_1 = new Button(panel, wxString(" 1"), "monitor_bed_down", 0, 15); // Orca Dont scale icon size 
     m_bpButton_z_down_1->SetFont(::Label::Body_13);
     m_bpButton_z_down_1->SetBorderWidth(2);
+    m_bpButton_z_down_1->SetName("z_down_1"); // shown to the automation only: its label does not tell it apart
     m_bpButton_z_down_1->SetBackgroundColor(z_1_ctrl_bg);
     m_bpButton_z_down_1->SetBorderColor(z_1_ctrl_bd);
     m_bpButton_z_down_1->SetMinSize(Z_BUTTON_SIZE);
@@ -1612,6 +1623,7 @@ wxBoxSizer *StatusBasePanel::create_bed_control(wxWindow *parent)
     m_bpButton_z_down_10 = new Button(panel, wxString("10"), "monitor_bed_down", 0, 15); // Orca Dont scale icon size 
     m_bpButton_z_down_10->SetFont(::Label::Body_13);
     m_bpButton_z_down_10->SetBorderWidth(2);
+    m_bpButton_z_down_10->SetName("z_down_10"); // shown to the automation only: its label does not tell it apart
     m_bpButton_z_down_10->SetBackgroundColor(z_10_ctrl_bg);
     m_bpButton_z_down_10->SetBorderColor(z_10_ctrl_bd);
     m_bpButton_z_down_10->SetMinSize(Z_BUTTON_SIZE);
@@ -1643,14 +1655,15 @@ wxBoxSizer *StatusBasePanel::create_extruder_control(wxWindow *parent)
     panel->SetBackgroundColour(*wxWHITE);
 
 
-    panel->SetSize(wxSize(FromDIP(52), -1));
-    panel->SetMinSize(wxSize(FromDIP(52), -1));
-    panel->SetMaxSize(wxSize(FromDIP(52), -1));
+    panel->SetSize(wxSize(Label::RoomDIP(52, this), -1));
+    panel->SetMinSize(wxSize(Label::RoomDIP(52, this), -1));
+    panel->SetMaxSize(wxSize(Label::RoomDIP(52, this), -1));
 
     StateColor e_ctrl_bg(std::pair<wxColour, int>(BUTTON_PRESS_COL, StateColor::Pressed), std::pair<wxColour, int>(BUTTON_NORMAL1_COL, StateColor::Normal));
     StateColor e_ctrl_bd(std::pair<wxColour, int>(BUTTON_HOVER_COL, StateColor::Hovered), std::pair<wxColour, int>(BUTTON_NORMAL1_COL, StateColor::Normal));
     m_bpButton_e_10 = new Button(panel, "", "monitor_extruder_up", 0, 22); // Orca Dont scale icon size 
     m_bpButton_e_10->SetBorderWidth(2);
+    m_bpButton_e_10->SetName("extruder_up"); // shown to the automation only: its label does not tell it apart
     m_bpButton_e_10->SetBackgroundColor(e_ctrl_bg);
     m_bpButton_e_10->SetBorderColor(e_ctrl_bd);
     m_bpButton_e_10->SetMinSize(wxSize(FromDIP(40), FromDIP(40)));
@@ -1666,6 +1679,7 @@ wxBoxSizer *StatusBasePanel::create_extruder_control(wxWindow *parent)
     bSizer_e_ctrl->Add(0, FromDIP(7), 0, 0, 0);
     m_bpButton_e_down_10 = new Button(panel, "", "monitor_extruder_down", 0, 22); // Orca Dont scale icon size 
     m_bpButton_e_down_10->SetBorderWidth(2);
+    m_bpButton_e_down_10->SetName("extruder_down"); // shown to the automation only: its label does not tell it apart
     m_bpButton_e_down_10->SetBackgroundColor(e_ctrl_bg);
     m_bpButton_e_down_10->SetBorderColor(e_ctrl_bd);
     m_bpButton_e_down_10->SetMinSize(wxSize(FromDIP(40), FromDIP(40)));
@@ -2361,7 +2375,7 @@ void StatusPanel::update(MachineObject *obj)
 
 void StatusPanel::show_recenter_dialog() {
     RecenterDialog dlg(this);
-    if (dlg.ShowModal() == wxID_OK)
+    if (dlg.ShowModal() == wxID_OK && obj) // the printer can go while the question is open
         obj->command_go_home();
 }
 
@@ -3494,26 +3508,26 @@ void StatusPanel::update_subtask(MachineObject *obj)
             bool show_percent = true;
 
             if (obj->is_in_prepare()) {
-                prepare_text = wxString::Format(_L("Downloading..."));
+                prepare_text = _L("Downloading...");
             }
             else if (obj->print_status == "SLICING") {
                 if (obj->queue_number <= 0) {
-                    prepare_text = wxString::Format(_L("Cloud Slicing..."));
+                    prepare_text = _L("Cloud Slicing...");
                 } else {
                     prepare_text = wxString::Format(_L("In Cloud Slicing Queue, there are %s tasks ahead."), std::to_string(obj->queue_number));
                     show_percent = false;
                 }
             } else
-                prepare_text = wxString::Format(_L("Downloading..."));
+                prepare_text = _L("Downloading...");
 
             if (obj->gcode_file_prepare_percent >= 0 && obj->gcode_file_prepare_percent <= 100 && show_percent)
                 prepare_text += wxString::Format("(%d%%)", obj->gcode_file_prepare_percent);
 
             m_project_task_panel->update_stage_value(prepare_text, 0);
-            m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
-            m_project_task_panel->update_left_time(NA_STR);
-            m_project_task_panel->update_end_time(_L("Estimated finish time: ") + NA_STR);
-            m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
+            m_project_task_panel->update_progress_percent(_(NA_STR), wxEmptyString);
+            m_project_task_panel->update_left_time(_(NA_STR));
+            m_project_task_panel->update_end_time(_L("Estimated finish time: ") + _(NA_STR));
+            m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), _(NA_STR)));
             m_project_task_panel->update_subtask_name(wxString::Format("%s", GUI::from_u8(obj->subtask_name)));
 
 
@@ -3540,8 +3554,8 @@ void StatusPanel::update_subtask(MachineObject *obj)
 
             } else {
                 m_project_task_panel->update_stage_value(device_page_stage_text(obj), 0);
-                m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
-                m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
+                m_project_task_panel->update_progress_percent(_(NA_STR), wxEmptyString);
+                m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), _(NA_STR)));
             }
 
             if (obj->is_printing_finished()) {
@@ -3693,16 +3707,16 @@ void StatusPanel::reset_printing_values()
     m_project_task_panel->enable_pause_resume_button(false, "pause_disable");
     m_project_task_panel->enable_abort_button(false);
     m_project_task_panel->reset_printing_value();
-    m_project_task_panel->update_subtask_name(NA_STR);
+    m_project_task_panel->update_subtask_name(_(NA_STR));
     m_project_task_panel->show_profile_info(false);
     m_project_task_panel->update_stage_value(wxEmptyString, 0);
-    m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
+    m_project_task_panel->update_progress_percent(_(NA_STR), wxEmptyString);
 
     m_project_task_panel->market_scoring_hide();
     m_project_task_panel->get_request_failed_panel()->Hide();
     update_basic_print_data(false);
-    m_project_task_panel->update_left_time(NA_STR);
-    m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
+    m_project_task_panel->update_left_time(_(NA_STR));
+    m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), _(NA_STR)));
     update_calib_bitmap();
     
     task_thumbnail_state = ThumbnailState::PLACE_HOLDER;
@@ -3715,23 +3729,8 @@ void StatusPanel::reset_printing_values()
 void StatusPanel::on_axis_ctrl_xy(wxCommandEvent &event)
 {
     if (!obj) return;
-    if (event.GetInt() == 0) { obj->command_axis_control("Y", 1.0, 10.0f, 3000); }
-    if (event.GetInt() == 1) { obj->command_axis_control("X", 1.0, -10.0f, 3000); }
-    if (event.GetInt() == 2) { obj->command_axis_control("Y", 1.0, -10.0f, 3000); }
-    if (event.GetInt() == 3) { obj->command_axis_control("X", 1.0, 10.0f, 3000); }
-    if (event.GetInt() == 4) { obj->command_axis_control("Y", 1.0, 1.0f, 3000); }
-    if (event.GetInt() == 5) { obj->command_axis_control("X", 1.0, -1.0f, 3000); }
-    if (event.GetInt() == 6) { obj->command_axis_control("Y", 1.0, -1.0f, 3000); }
-    if (event.GetInt() == 7) { obj->command_axis_control("X", 1.0, 1.0f, 3000); }
-    if (event.GetInt() == 8) {
-        if (obj->is_support_command_homing) {
-            obj->command_go_home2();
-        } else {
-            obj->command_go_home();
-        }
-    }
 
-    //check is at home
+    //check is at home: ask first and leave the move out, as Bambu Studio does
     if (event.GetInt() == 1
         || event.GetInt() == 3
         || event.GetInt() == 5
@@ -3752,6 +3751,22 @@ void StatusPanel::on_axis_ctrl_xy(wxCommandEvent &event)
             return;
         }
     }
+
+    if (event.GetInt() == 0) { obj->command_axis_control("Y", 1.0, 10.0f, 3000); }
+    if (event.GetInt() == 1) { obj->command_axis_control("X", 1.0, -10.0f, 3000); }
+    if (event.GetInt() == 2) { obj->command_axis_control("Y", 1.0, -10.0f, 3000); }
+    if (event.GetInt() == 3) { obj->command_axis_control("X", 1.0, 10.0f, 3000); }
+    if (event.GetInt() == 4) { obj->command_axis_control("Y", 1.0, 1.0f, 3000); }
+    if (event.GetInt() == 5) { obj->command_axis_control("X", 1.0, -1.0f, 3000); }
+    if (event.GetInt() == 6) { obj->command_axis_control("Y", 1.0, -1.0f, 3000); }
+    if (event.GetInt() == 7) { obj->command_axis_control("X", 1.0, 1.0f, 3000); }
+    if (event.GetInt() == 8) {
+        if (obj->is_support_command_homing) {
+            obj->command_go_home2();
+        } else {
+            obj->command_go_home();
+        }
+    }
 }
 
 bool StatusPanel::check_axis_z_at_home(MachineObject* obj)
@@ -3770,36 +3785,36 @@ bool StatusPanel::check_axis_z_at_home(MachineObject* obj)
 void StatusPanel::on_axis_ctrl_z_up_10(wxCommandEvent &event)
 {    
     if (obj) {
-        obj->command_axis_control("Z", 1.0, -10.0f, 900);
         if (!check_axis_z_at_home(obj))
             return;
+        obj->command_axis_control("Z", 1.0, -10.0f, 900);
     }
 }
 
 void StatusPanel::on_axis_ctrl_z_up_1(wxCommandEvent &event)
 {
     if (obj) {
-        obj->command_axis_control("Z", 1.0, -1.0f, 900);
         if (!check_axis_z_at_home(obj))
             return;
+        obj->command_axis_control("Z", 1.0, -1.0f, 900);
     }
 }
 
 void StatusPanel::on_axis_ctrl_z_down_1(wxCommandEvent &event)
 {
     if (obj) {
-        obj->command_axis_control("Z", 1.0, 1.0f, 900);
         if (!check_axis_z_at_home(obj))
             return;
+        obj->command_axis_control("Z", 1.0, 1.0f, 900);
     }
 }
 
 void StatusPanel::on_axis_ctrl_z_down_10(wxCommandEvent &event)
 {
     if (obj) {
-        obj->command_axis_control("Z", 1.0, 10.0f, 900);
         if (!check_axis_z_at_home(obj))
             return;
+        obj->command_axis_control("Z", 1.0, 10.0f, 900);
     }
 }
 
@@ -4245,12 +4260,12 @@ void StatusPanel::on_filament_edit(wxCommandEvent &event)
                         m_filament_setting_dlg->set_colors(cols);
                     }
 
+                    temp_max = tray_it->second->nozzle_temp_max;
+                    temp_min = tray_it->second->nozzle_temp_min;
                     m_filament_setting_dlg->m_is_third = !MachineObject::is_bbl_filament(tray_it->second->tag_uid);
                     if (!m_filament_setting_dlg->m_is_third) {
                         sn_number = tray_it->second->uuid;
                         filament  = tray_it->second->sub_brands;
-                        temp_max  = tray_it->second->nozzle_temp_max;
-                        temp_min  = tray_it->second->nozzle_temp_min;
                     }
                 }
             }
@@ -4315,12 +4330,12 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
 
             }
 
+            temp_max = obj->vt_tray.nozzle_temp_max;
+            temp_min = obj->vt_tray.nozzle_temp_min;
             m_filament_setting_dlg->m_is_third = !MachineObject::is_bbl_filament(obj->vt_tray.tag_uid);
             if (!m_filament_setting_dlg->m_is_third) {
                 sn_number = obj->vt_tray.uuid;
                 filament = obj->vt_tray.sub_brands;
-                temp_max = obj->vt_tray.nozzle_temp_max;
-                temp_min = obj->vt_tray.nozzle_temp_min;
             }
 
             m_filament_setting_dlg->Move(wxPoint(current_position_x,current_position_y));
@@ -4542,7 +4557,7 @@ void StatusPanel::on_switch_speed(wxCommandEvent &event)
     }
     step->SelectItem(selected_item);
 
-    if (!obj->is_in_printing()) {
+    if (!obj || !obj->is_in_printing()) {
         step->Bind(wxEVT_LEFT_DOWN, [](auto& e) {
             return; });
     }
@@ -5363,12 +5378,12 @@ wxBoxSizer *ScoreDialog::get_photo_btn_sizer() {
 
     m_add_photo->Bind(wxEVT_LEFT_DOWN, [this](auto &e) {
         // add photo logic
-        wxFileDialog openFileDialog(this, "Select Images", "", "", "Image files (*.png;*.jpg;*jpeg)|*.png;*.jpg;*.jpeg", wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
+        wxFileDialog openFileDialog(this, _L("Select Images"), "", "", "Image files (*.png;*.jpg;*jpeg)|*.png;*.jpg;*.jpeg", wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
 
         if (openFileDialog.ShowModal() == wxID_CANCEL) return;
 
         wxArrayString filePaths;
-        openFileDialog.GetPaths(filePaths);
+        AgentPicker::picked_paths(openFileDialog, filePaths);
         //wxArrayString filePaths_reduction;
         std::vector<std::pair<wxString, std::string>> local_path;
         for (int i = 0; i < filePaths.GetCount(); i++) { //It's ugly, but useful

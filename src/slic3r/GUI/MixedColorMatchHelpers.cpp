@@ -6,6 +6,7 @@
 #include <ColorSpaceConvert.hpp>
 #include "MixedFilamentColorMapPanel.hpp"
 #include "GUI_App.hpp"
+#include "I18N.hpp"
 #include "PresetBundle.hpp"
 #include <algorithm>
 #include <array>
@@ -1763,12 +1764,12 @@ BatchMatchResult batch_match_model_colors(
     }
     if (model_colors.empty()) {
         result.success = false;
-        result.error_message = "No model colors to match";
+        result.error_message = L("No model colors to match");
         return result;
     }
     if (physical_colors.size() < 2) {
         result.success = false;
-        result.error_message = "Need at least 2 physical filaments";
+        result.error_message = L("Need at least 2 physical filaments");
         return result;
     }
 
@@ -1813,7 +1814,7 @@ BatchMatchResult batch_match_model_colors(
 
     if (result.mappings.empty()) {
         result.success = false;
-        result.error_message = "No valid recipes found for any model color";
+        result.error_message = L("No valid recipes found for any model color");
         result.error_code = 1;
         return result;
     }

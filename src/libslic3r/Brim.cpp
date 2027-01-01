@@ -1,5 +1,6 @@
 #include "ClipperUtils.hpp"
 #include "EdgeGrid.hpp"
+#include "Geometry.hpp"
 #include "Layer.hpp"
 #include "Print.hpp"
 #include "ShortestPath.hpp"
@@ -306,6 +307,23 @@ double configBrimWidthByVolumeGroups(double adhesion, double maxSpeed, const std
     return brim_width;
 }
 
+double estimated_brim_width(const PrintObject &object, const Polygon &outline)
+{
+    switch (object.config().brim_type.value) {
+    case btOuterOnly:
+    case btOuterAndInner:
+    case btEar:
+        return object.config().brim_width.value;
+    case btAutoBrim: {
+        const std::vector<ModelVolume*> volumes(object.model_object()->volumes.begin(), object.model_object()->volumes.end());
+        double                          height = 0.;
+        return configBrimWidthByVolumeGroups(1., Model::findMaxSpeed(object.model_object()), volumes, { ExPolygon(outline) }, height);
+    }
+    default:
+        return 0.;
+    }
+}
+
 // Generate ears
 // Ported from SuperSlicer: https://github.com/supermerill/SuperSlicer/blob/45d0532845b63cd5cefe7de7dc4ef0e0ed7e030a/src/libslic3r/Brim.cpp#L1116
 static ExPolygons make_brim_ears_auto(const ExPolygons& obj_expoly, coord_t size_ear, coord_t ear_detection_length,
@@ -418,10 +436,15 @@ static ExPolygons make_brim_ears(const PrintObject* object)
 static ExPolygons outer_inner_brim_area(const Print& print,
     const float no_brim_offset, std::map<ObjectInstanceID, ExPolygons>& brimAreaMap,
     std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
-    std::vector<unsigned int>& printExtruders)
+    std::vector<unsigned int>& printExtruders, bool beside_tower)
 {
     unsigned int support_material_extruder = printExtruders.front() + 1;
-    Flow flow = print.brim_flow();
+    // Mixed first slab: an object that lies on the bed with slabs only has no filament of its own on the first layer. Its
+    // brim is laid by the layer's first filament, or with the slab when printing by object (GCode::process_layer()).
+    for (auto& [id, filament] : objPrintVec)
+        if (std::find(printExtruders.begin(), printExtruders.end(), filament - 1) == printExtruders.end())
+            if (const PrintObject* object = print.get_object(id); object != nullptr && object->lies_on_bed_slabs())
+                filament = support_material_extruder;
 
     ExPolygons brim_area;
     ExPolygons no_brim_area;
@@ -445,9 +468,10 @@ static ExPolygons outer_inner_brim_area(const Print& print,
             const PrintObject* object = print.get_object(objectWithExtruder.first);
             const BrimType     brim_type = object->config().brim_type.value;
             float              brim_offset = scale_(object->config().brim_object_gap.value);
-            double             flowWidth = print.brim_flow().scaled_spacing() * SCALING_FACTOR;
+            const Flow         flow = print.brim_flow(*object);
+            double             flowWidth = flow.scaled_spacing() * SCALING_FACTOR;
             float              brim_width = scale_(floor(object->config().brim_width.value / flowWidth / 2) * flowWidth * 2);
-            const float        scaled_flow_width = print.brim_flow().scaled_spacing();
+            const float        scaled_flow_width = flow.scaled_spacing();
             const float        scaled_additional_brim_width = scale_(floor(5 / flowWidth / 2) * flowWidth * 2);
             const float        scaled_half_min_adh_length = scale_(1.1);
             bool               has_brim_auto = object->config().brim_type == btAutoBrim;
@@ -620,15 +644,23 @@ static ExPolygons outer_inner_brim_area(const Print& print,
         no_brim_area.push_back(bedExPoly.front());
     }
 
-    if (print.has_wipe_tower() && !print.get_fake_wipe_tower().outer_wall.empty()) {
-        ExPolygons expolyFromLines{};
-        for (auto polyline : print.get_fake_wipe_tower().outer_wall.begin()->second) {
-            polyline.remove_duplicate_points();
-            expolyFromLines.emplace_back(polyline.points);
-            expolyFromLines.back().translate(Point(scale_(print.get_fake_wipe_tower().pos[0]), scale_(print.get_fake_wipe_tower().pos[1])));
-        }
-        expolygons_append(no_brim_area, expolyFromLines);
-    }
+    // The brims end at the middle of a prime tower's outermost line on the bed: its last brim loop, or its wall.
+    const auto end_at_tower = [&print, &no_brim_area](Polyline outline, const Vec2d &pos) {
+        if (outline.empty())
+            return;
+        outline.remove_duplicate_points();
+        // As the G-code: turned about the tower's corner, then moved.
+        if (const double rotation = Geometry::deg2rad(print.config().wipe_tower_rotation_angle.value); rotation != 0.)
+            outline.rotate(rotation);
+        no_brim_area.emplace_back(outline.points);
+        no_brim_area.back().translate(Point(scale_(pos.x()), scale_(pos.y())));
+    };
+    if (beside_tower && print.has_wipe_tower())
+        end_at_tower(print.wipe_tower_data().bed_outline, print.get_fake_wipe_tower().pos.cast<double>());
+    // A copy's own tower is placed clear of its brim_width: an automatic brim can be wider, and so can painted ears.
+    if (beside_tower)
+        for (const std::unique_ptr<ObjectWipeTower> &tower : print.object_wipe_towers())
+            end_at_tower(tower->data->bed_outline, tower->pos);
 
     const float scaled_flow_width = print.brim_flow().scaled_spacing();
     no_brim_area = offset2_ex(no_brim_area, scaled_flow_width, -scaled_flow_width);
@@ -767,12 +799,11 @@ static Polylines connect_brim_lines(Polylines &&polylines, const Polygons &brim_
     return std::move(polylines);
 }
 //BBS: generate out brim by offseting ExPolygons 'islands_area_ex'
-Polygons tryExPolygonOffset(const ExPolygons& islandAreaEx, const Print& print)
+Polygons tryExPolygonOffset(const ExPolygons& islandAreaEx, const Print& print, const Flow& flow)
 {
     const auto scaled_resolution = scaled<double>(print.config().resolution.value);
     Polygons   loops;
     ExPolygons islands_ex;
-    Flow       flow = print.brim_flow();
 
     double resolution = 0.0125 / SCALING_FACTOR;
     islands_ex = islandAreaEx;
@@ -790,9 +821,8 @@ Polygons tryExPolygonOffset(const ExPolygons& islandAreaEx, const Print& print)
     }
     return loops;
 }
-static ExtrusionEntityCollection makeBrimInfillImpl(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area, bool apply_plate_offset) {
-    Polygons        loops = tryExPolygonOffset(singleBrimArea, print);
-    Flow  flow = print.brim_flow();
+static ExtrusionEntityCollection makeBrimInfillImpl(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area, const Flow& flow, bool apply_plate_offset) {
+    Polygons        loops = tryExPolygonOffset(singleBrimArea, print, flow);
     loops = union_pt_chained_outside_in(loops);
 
     std::vector<Polylines> loops_pl_by_levels;
@@ -828,19 +858,46 @@ static ExtrusionEntityCollection makeBrimInfillImpl(const ExPolygons& singleBrim
             one_loop.translate(scaled_plate_offset);
     }
 
-    extrusion_entities_append_loops_and_paths(brim.entities, std::move(all_loops), erBrim, float(flow.mm3_per_mm()), float(flow.width()), float(print.skirt_first_layer_height()));
+    extrusion_entities_append_loops_and_paths(brim.entities, std::move(all_loops), erBrim, float(flow.mm3_per_mm()), float(flow.width()), flow.height());
     return brim;
 }
 
 //BBS: a function creates the ExtrusionEntityCollection from the brim area defined by ExPolygons
-ExtrusionEntityCollection makeBrimInfill(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area)
+ExtrusionEntityCollection makeBrimInfill(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area, const Flow& flow)
 {
-    return makeBrimInfillImpl(singleBrimArea, print, islands_area, true);
+    return makeBrimInfillImpl(singleBrimArea, print, islands_area, flow, true);
 }
 
-ExtrusionEntityCollection makeBrimInfillFromPlateCoordinates(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area)
+ExtrusionEntityCollection makeBrimInfillFromPlateCoordinates(const ExPolygons& singleBrimArea, const Print& print, const Polygons& islands_area, const Flow& flow)
 {
-    return makeBrimInfillImpl(singleBrimArea, print, islands_area, false);
+    return makeBrimInfillImpl(singleBrimArea, print, islands_area, flow, false);
+}
+
+// The brim area of every copy, plate-local; returns their union.
+static ExPolygons brim_areas_by_instance(const Print& print, std::map<ObjectInstanceID, ExPolygons>& brimAreaMap,
+    std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
+    std::vector<unsigned int>& printExtruders, bool beside_tower)
+{
+    ExPolygons islands_area_ex = outer_inner_brim_area(print,
+        float(print.brim_flow().scaled_spacing()), brimAreaMap, objPrintVec, printExtruders, beside_tower);
+
+    if (!print.config().combine_brims) {
+        ExPolygons claimed_area;
+        for (auto& [_, areas] : brimAreaMap) {
+            areas = diff_ex(areas, claimed_area);
+            expolygons_append(claimed_area, areas);
+        }
+    }
+    return islands_area_ex;
+}
+
+std::map<ObjectInstanceID, ExPolygons> make_brim_areas(const Print& print,
+    std::vector<std::pair<ObjectID, unsigned int>>& objPrintVec,
+    std::vector<unsigned int>& printExtruders)
+{
+    std::map<ObjectInstanceID, ExPolygons> brimAreaMap;
+    brim_areas_by_instance(print, brimAreaMap, objPrintVec, printExtruders, false);
+    return brimAreaMap;
 }
 
 //BBS: an overload of the orignal brim generator that generates the brim by obj and by extruders
@@ -852,17 +909,7 @@ void make_brim(const Print& print, PrintTryCancel try_cancel, Polygons& islands_
     std::map<ObjectInstanceID, ExPolygons>* objectBrimAreasByInstanceOut)
 {
     std::map<ObjectInstanceID, ExPolygons> brimAreaMap;
-    Flow                 flow = print.brim_flow();
-    ExPolygons           islands_area_ex = outer_inner_brim_area(print,
-        float(flow.scaled_spacing()), brimAreaMap, objPrintVec, printExtruders);
-
-    if (!print.config().combine_brims) {
-        ExPolygons claimed_area;
-        for (auto& [_, areas] : brimAreaMap) {
-            areas = diff_ex(areas, claimed_area);
-            expolygons_append(claimed_area, areas);
-        }
-    }
+    ExPolygons           islands_area_ex = brim_areas_by_instance(print, brimAreaMap, objPrintVec, printExtruders, true);
 
     // BBS: Find boundingbox of the first layer
     for (const ObjectID printObjID : print.print_object_ids()) {
@@ -914,7 +961,7 @@ void make_brim(const Print& print, PrintTryCancel try_cancel, Polygons& islands_
     // Print::_make_skirt() will join the touching ones.
     for (auto iter = brimAreaMap.begin(); iter != brimAreaMap.end(); ++iter) {
         if (!iter->second.empty()) {
-            ExtrusionEntityCollection brim = makeBrimInfill(iter->second, print, islands_area);
+            ExtrusionEntityCollection brim = makeBrimInfill(iter->second, print, islands_area, print.brim_flow(*print.get_object(iter->first.object_id)));
             brimMap[iter->first.object_id].append(brim.entities);
             brimMapByInstance.emplace(iter->first, std::move(brim));
         };

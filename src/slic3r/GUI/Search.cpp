@@ -15,6 +15,7 @@
 #include "wx/numformatter.h"
 #include "Widgets/Label.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "GUI_App.hpp"
@@ -51,6 +52,10 @@ template<class Close> void close_on_escape(wxWindow* popup, Close close)
             e.Skip();
     });
 }
+
+// A window that can still be used. A weak reference is cleared only at the end of the destruction, so a window whose
+// children are being destroyed (or whose parent's are) is asked too.
+bool is_alive(const wxWindow* window) { return window != nullptr && !window->IsBeingDeleted(); }
 } // namespace
 
 namespace Search {
@@ -508,6 +513,18 @@ SearchItem::SearchItem(wxWindow *parent, wxString text, int index, SearchDialog*
     Bind(wxEVT_PAINT, &SearchItem::OnPaint, this);
 }
 
+std::vector<GUI::AgentRegion> SearchItem::agent_regions() const
+{
+    GUI::AgentRegion row;
+    row.kind  = "search_result";
+    row.label = m_text;
+    row.label.Replace("<b>", "");
+    row.label.Replace("</b>", "");
+    row.rect = wxRect(GetClientSize());
+    row.at   = wxPoint(row.rect.width / 2, row.rect.height / 2);
+    return {row};
+}
+
 wxSize SearchItem::DrawTextString(wxDC &dc, const wxString &text, const wxPoint &pt, bool bold)
 {
     if (bold) {
@@ -683,8 +700,14 @@ SearchDialog::SearchDialog(OptionsSearcher *searcher, Preset::Type type, wxWindo
         Die();
         // The focused field hides with the popup. Give the focus back to the search button once the exit event
         // has shown it again, so a second Esc reaches the dialog.
-        CallAfter([this] { m_search_item_tag->SetFocus(); });
+        CallAfter([this] {
+            if (is_alive(m_search_item_tag))
+                m_search_item_tag->SetFocus();
+        });
     });
+
+    if (AgentTestMode::enabled())
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { Die(); });
 
     // scroll window
     m_scrolledWindow = new ScrolledWindow(m_client_panel, wxID_ANY, wxDefaultPosition, wxSize(POPUP_WIDTH * em - (em + em /2), POPUP_HEIGHT * em), wxVSCROLL, 6, 6);
@@ -761,8 +784,23 @@ void SearchDialog::MSWDismissUnfocusedPopup()
 
 void SearchDialog::OnDismiss() { }
 
+bool SearchDialog::page_alive() const
+{
+    return is_alive(m_event_tag) && is_alive(m_search_item_tag) && is_alive(search_line);
+}
+
 void SearchDialog::Dismiss()
 {
+    // Quitting with the list open: destroying the page's focused search field moves the focus, and wxWidgets then
+    // dismisses the open popup. The page's controls are partly gone by then, so only hide.
+    if (!page_alive()) {
+        PopupWindow::Dismiss();
+        return;
+    }
+    // Edge: agent test mode: a copy on a hidden desktop never has the focus, which would close the list as it opens. A
+    // picked row or a close (window_set) ends it.
+    if (AgentTestMode::enabled() && search_line->IsShownOnScreen())
+        return;
     auto pos = wxGetMousePosition();
     auto focus_window = wxWindow::FindFocus();
     if (!focus_window)
@@ -775,6 +813,8 @@ void SearchDialog::Dismiss()
 void SearchDialog::Die() 
 {
     PopupWindow::Dismiss();
+    if (!page_alive())
+        return;
     wxCommandEvent event(wxCUSTOMEVT_EXIT_SEARCH);
     wxPostEvent(search_line, event);
 }
@@ -924,6 +964,8 @@ SearchObjectDialog::SearchObjectDialog(GUI::ObjectList* object_list, wxWindow* p
     search_line->Bind(wxEVT_LEFT_UP, &SearchObjectDialog::OnLeftUpInTextCtrl, this);
     search_line2 = search_line->GetTextCtrl();
     close_on_escape(this, [this] { Die(); });
+    if (AgentTestMode::enabled())
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { Die(); });
 
 
     // scroll window
@@ -992,8 +1034,20 @@ void SearchObjectDialog::MSWDismissUnfocusedPopup()
 
 void SearchObjectDialog::OnDismiss() {}
 
+bool SearchObjectDialog::page_alive() const { return is_alive(m_object_list) && is_alive(search_line); }
+
 void SearchObjectDialog::Dismiss()
 {
+    // As in SearchDialog::Dismiss(): the sidebar is being destroyed.
+    if (!page_alive()) {
+        PopupWindow::Dismiss();
+        return;
+    }
+    // Edge (mcp gaps 22): agent test mode: as in SearchDialog::Dismiss(), neither the focus nor the real pointer is in a
+    // copy on a hidden desktop. A picked row, Esc, a close (window_set) or another tab ends the list. It stays when the Process panel goes
+    // back to Global, which hides the field and which a person's click would have closed it for.
+    if (AgentTestMode::enabled() && search_line->IsShownOnScreen())
+        return;
     auto pos = wxGetMousePosition();
     auto focus_window = wxWindow::FindFocus();
     if (!focus_window)
@@ -1005,6 +1059,10 @@ void SearchObjectDialog::Dismiss()
 
 void SearchObjectDialog::Die()
 {
+    if (!page_alive()) {
+        PopupWindow::Dismiss();
+        return;
+    }
     m_is_dismissing = true;
     m_object_list->SetFocus();
     PopupWindow::Dismiss();

@@ -1,4 +1,5 @@
 #include "libslic3r/Technologies.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
@@ -188,6 +189,7 @@
 #include "BitmapCache.hpp"
 #include "Notebook.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/TextSize.hpp"
 #include "Widgets/SideButton.hpp"
 #include "Widgets/ProgressDialog.hpp"
 
@@ -974,9 +976,10 @@ private:
             version  = std::string("V") + EDGESLICER_FULL_VERSION;
             betaText = wxEmptyString; // the title already says EdgeSlicer; a second line saying so again was redundant (2026-09-05)
 
-            titleFont   = Label::sysFont(22, true); // bold, like the wordmark
-            versionFont = Label::Body_13;
-            loadingFont = Label::Body_11;
+            // Drawn into the splash picture, which keeps its size.
+            titleFont   = Label::fixedFont(22, true); // bold, like the wordmark
+            versionFont = Label::fixedFont(13);
+            loadingFont = Label::fixedFont(11);
         }
     }
     m_constant_text;
@@ -1073,6 +1076,13 @@ struct FileWildcards {
     std::vector<std::string_view> file_extensions;
 };
 
+// .fbx (Texture-to-Multicolor, Assimp) is offered only when the importer is built in.
+#ifdef SLIC3R_TEXTURE_IMPORT
+#define EDGE_FBX_WILDCARD ".fbx"sv,
+#else
+#define EDGE_FBX_WILDCARD
+#endif
+
 static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
     /* FT_STEP */ {"STEP files"sv, {".stp"sv, ".step"sv}},
     /* FT_STL */ {"STL files"sv, {".stl"sv}},
@@ -1085,11 +1095,11 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
 #ifdef __APPLE__
     /* FT_MODEL — keep in sync with zip_model_extensions() plus .zip */
     {"Supported files"sv,
-     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".drc"sv, ".usd"sv, ".usda"sv, ".usdc"sv,
+     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, EDGE_FBX_WILDCARD ".glb"sv, ".gltf"sv, ".drc"sv, ".usd"sv, ".usda"sv, ".usdc"sv,
       ".usdz"sv, ".abc"sv, ".ply"sv, ".zip"sv}},
 #else
     /* FT_MODEL — keep in sync with zip_model_extensions() plus .zip */
-    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".drc"sv, ".zip"sv}},
+    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, EDGE_FBX_WILDCARD ".glb"sv, ".gltf"sv, ".drc"sv, ".zip"sv}},
 #endif
     /* FT_ZIP */ {"ZIP files"sv, {".zip"sv}},
     /* FT_PROJECT */ {"Project files"sv, {".3mf"sv}},
@@ -1100,6 +1110,7 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
     /* FT_TEX */ {"Texture"sv, {".png"sv, ".svg"sv}},
     /* FT_SL1 */ {"Masked SLA files"sv, {".sl1"sv, ".sl1s"sv}},
 };
+#undef EDGE_FBX_WILDCARD
 
 // This function produces a Win32 file dialog file template mask to be consumed by wxWidgets on all platforms.
 // The function accepts a custom extension parameter. If the parameter is provided, the custom extension
@@ -1489,6 +1500,13 @@ void GUI_App::run_test_crash_if_asked()
     }).detach();
 }
 
+static void warn_custom_view(const wxString& text)
+{
+    if (Plater* plater = wxGetApp().plater(); plater != nullptr && plater->get_notification_manager() != nullptr)
+        plater->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                              NotificationManager::NotificationLevel::WarningNotificationLevel, into_u8(text));
+}
+
 void GUI_App::post_init()
 {
     assert(initialized());
@@ -1502,6 +1520,9 @@ void GUI_App::post_init()
     // ZIP work-folder clean-up (on by default, 30 days): a low-priority background pass once the
     // event loop runs, so it never delays the window.
     CallAfter([]() { ZipCleanup::start(ZipCleanup::Mode::Auto); });
+    if (get_view_choice() == ViewChoice::Custom)
+        if (const auto state = custom_view().state(); state == CustomViewStore::State::Damaged || state == CustomViewStore::State::Unreadable)
+            CallAfter([]() { warn_custom_view(_L("The layout file of the Custom settings view cannot be read, so no settings are hidden.")); });
 #ifdef EDGE_PYTHON_PLUGINS
     // Plugin imports (PR 3): the same kind of pass for <cache>/EdgeSlicer/PluginImports.
     CallAfter([]() { PluginImportCleanup::start(PluginImportCleanup::Mode::Auto); });
@@ -1552,6 +1573,12 @@ void GUI_App::post_init()
             flush_logs();
         }
     }
+
+    // MCP port, agent test mode only: a file may ask something as it opens ("Customized Preset", when the data folder has not
+    // the project's presets), and this function does not go on before that is answered. The endpoint opens first then, so
+    // that an agent can read and answer it (mcp gaps 20). Without a file it opens at the end, as before.
+    if (Slic3r::AgentTestMode::enabled() && is_editor() && !s_showcase_render_mode && !this->init_params->input_files.empty())
+        mcp_start(true);
 
     if (!this->init_params->input_files.empty()) {
 
@@ -1811,9 +1838,11 @@ void GUI_App::post_init()
     std::string log_addr = data_dir();
     if (!log_addr.empty()) {
         auto log_folder = boost::filesystem::path(log_addr) / "log";
-        if (boost::filesystem::exists(log_folder)) {
+        boost::system::error_code log_folder_ec;
+        if (boost::filesystem::is_directory(log_folder, log_folder_ec)) {
            std::vector<std::pair<time_t, std::string>> files_vec;
-           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
+           // An empty range when the folder cannot be listed.
+           for (auto& it : boost::filesystem::directory_iterator(log_folder, log_folder_ec)) {
                auto temp_path = it.path();
                try {
                    if (it.status().type() == boost::filesystem::regular_file) {
@@ -1858,8 +1887,9 @@ void GUI_App::post_init()
     m_startup_settle_pending = true;
 
     // MCP port: the endpoint opens here, once OnInit has succeeded, the main frame exists and init_params (the
-    // --mcp-port) is set. Never earlier: a start-up that fails destroys the application object, and nothing may be
-    // serving then. A Showcase render job (the early return above) gets no endpoint.
+    // --mcp-port) is set, or did so above for a file of the command line. Never before post_init(): a start-up that
+    // fails destroys the application object, and nothing may be serving then. A Showcase render job (the early return
+    // above) gets no endpoint.
     if (Slic3r::AgentTestMode::enabled() && is_editor())
         mcp_start();
 
@@ -1927,18 +1957,24 @@ GUI_App::GUI_App()
     profiler.mark("m_fltviews.set_app");
 }
 
-void GUI_App::mcp_start()
+void GUI_App::mcp_start(bool before_files)
 {
-    if (m_automation || m_mcp_endpoint != nullptr)
+    if (m_automation || m_mcp_endpoint != nullptr) {
+        if (!before_files && m_automation && m_automation->starting())
+            m_automation->mark_ready();
         return;
+    }
     std::string err;
     m_automation.reset(new Mcp::AutomationRuntime(Mcp::edge_commands()));
     if (!m_automation->start(err)) {
         BOOST_LOG_TRIVIAL(error) << "MCP server not started: " << err;
         return;
     }
-    m_automation->mark_ready();
-    m_mcp_endpoint = new Mcp::McpEndpoint(*m_automation);
+    if (before_files)
+        m_automation->set_starting();
+    else
+        m_automation->mark_ready();
+    m_mcp_endpoint = new Mcp::McpEndpoint(*m_automation, init_params != nullptr ? init_params->mcp_instance : std::string());
     const int port = init_params != nullptr ? init_params->mcp_port : 0;
     if (!m_mcp_endpoint->open(port, err))
         BOOST_LOG_TRIVIAL(error) << "MCP server not started: " << err;
@@ -2799,7 +2835,7 @@ void GUI_App::init_networking_callbacks()
                                     if (msg == "5") {
                                         obj->set_access_code("");
                                         obj->erase_user_access_code();
-                                        text = wxString::Format(_L("Incorrect password"));
+                                        text = _L("Incorrect password");
                                         wxGetApp().show_dialog(text);
                                     } else {
                                         text = wxString::Format(_L("Connect %s failed! [SN:%s, code=%s]"), from_u8(obj->dev_name), obj->dev_id, msg);
@@ -3123,9 +3159,11 @@ void GUI_App::init_app_config()
                     BOOST_LOG_TRIVIAL(info) << "browser profile carried over from " << from;
             }
 #endif
-            if (!boost::filesystem::exists(data_dir_path)){
-                boost::filesystem::create_directory(data_dir_path);
-            }
+            boost::system::error_code data_dir_ec;
+            boost::filesystem::create_directories(data_dir_path, data_dir_ec);
+            if (data_dir_ec)
+                throw Slic3r::RuntimeError(GUI::format(_u8L("Unable to create the data directory %1%: %2%"),
+                                                       data_dir_path.string(), data_dir_ec.message()));
         }
 
         // Change current dirtory of application
@@ -3466,6 +3504,8 @@ int GUI_App::OnExit()
 
     // Ultra: drop this instance from the hub's list (the hub itself lives on).
     RemoteAccess::get().stop();
+    // ...except a test copy's own hub, which ends with it. Does nothing without one.
+    RemoteHub::PrivateHub::stop();
 
     stop_sync_user_preset();
     // Orca #17682: its threads read the app config and the plater, which ~GUI_App deletes before the updater.
@@ -3596,6 +3636,12 @@ bool GUI_App::on_init_inner()
 
     // The UI theme (docs/themes.md) hands over its colours, fonts and shapes before any are made.
     Theme::load(app_config->get("ui_theme"));
+    // Preferences > General > Text size: before the first font, and only here. A change shows after a restart.
+    TextSize::set_percent(TextSize::parse(app_config->get(TextSize::CONFIG_KEY)));
+    app_config->set(TextSize::CONFIG_KEY, std::to_string(TextSize::percent())); // so Preferences shows what is running
+    m_em_unit = TextSize::em(m_display_em_unit, TextSize::percent());
+    if (TextSize::percent() != TextSize::DEFAULT_PERCENT)
+        BOOST_LOG_TRIVIAL(warning) << "Text size: " << TextSize::percent() << " %";
     ::Label::initSysFont();
 
     // Set initialization of image handlers before any UI actions - See GH issue #7469
@@ -4453,6 +4499,7 @@ bool GUI_App::on_init_inner()
                                         std::to_string(Slic3r::startup_profile_uptime_ms()));
             if (mainframe)
                 mainframe->on_startup_settled();
+            RemoteAccess::get().on_startup_settled(); // Work List: the hub may now hand a hidden dispatcher tickets
         }
 
         // BBS
@@ -5167,14 +5214,14 @@ void GUI_App::init_fonts()
     m_normal_font = Label::Body_10;
 
 #ifdef __WXMAC__
-    m_small_font.SetPointSize(11);
-    m_bold_font.SetPointSize(13);
+    m_small_font.SetFractionalPointSize(TextSize::font_points(11, TextSize::percent()));
+    m_bold_font.SetFractionalPointSize(TextSize::font_points(13, TextSize::percent()));
 #endif /*__WXMAC__*/
 
     // wxSYS_OEM_FIXED_FONT and wxSYS_ANSI_FIXED_FONT use the same as
     // DEFAULT in wxGtk. Use the TELETYPE family as a work-around
     m_code_font = wxFont(wxFontInfo().Family(wxFONTFAMILY_TELETYPE));
-    m_code_font.SetPointSize(m_small_font.GetPointSize());
+    m_code_font.SetFractionalPointSize(m_small_font.GetFractionalPointSize());
 }
 
 void GUI_App::update_fonts(const MainFrame *main_frame)
@@ -5191,7 +5238,8 @@ void GUI_App::update_fonts(const MainFrame *main_frame)
     m_bold_font     = m_normal_font.Bold();
     m_link_font     = m_bold_font.Underlined();
     m_em_unit       = main_frame->em_unit();
-    m_code_font.SetPointSize(m_small_font.GetPointSize());
+    m_display_em_unit = main_frame->display_em_unit();
+    m_code_font.SetFractionalPointSize(m_small_font.GetFractionalPointSize());
 }
 
 void GUI_App::set_label_clr_modified(const wxColour& clr)
@@ -5272,7 +5320,8 @@ bool GUI_App::tabs_as_menu() const
 
 wxSize GUI_App::get_min_size() const
 {
-    return wxSize(76*m_em_unit, 49 * m_em_unit);
+    // Icons and margins do not shrink with the text.
+    return wxSize(76 * room_em_unit(), 49 * room_em_unit());
 }
 
 float GUI_App::toolbar_icon_scale(const bool is_limited/* = false*/) const
@@ -5280,7 +5329,7 @@ float GUI_App::toolbar_icon_scale(const bool is_limited/* = false*/) const
 #ifdef __APPLE__
     const float icon_sc = 1.0f; // for Retina display will be used its own scale
 #else
-    const float icon_sc = m_em_unit * 0.1f;
+    const float icon_sc = m_display_em_unit * 0.1f;
 #endif // __APPLE__
 
     //return icon_sc;
@@ -5305,7 +5354,7 @@ void GUI_App::set_auto_toolbar_icon_scale(float scale) const
 #ifdef __APPLE__
     const float icon_sc = 1.0f; // for Retina display will be used its own scale
 #else
-    const float icon_sc = m_em_unit * 0.1f;
+    const float icon_sc = m_display_em_unit * 0.1f;
 #endif // __APPLE__
 
     long int_val = std::min(int(std::lround(scale / icon_sc * 100)), 100);
@@ -5361,10 +5410,18 @@ void GUI_App::relaunch_when_idle(int attempt)
         m_relaunch_pending = false;
         return;
     }
-    // The dialog that asked is closing; closing the main window under a modal one is asking for trouble.
-    if (!mainframe->IsEnabled() && attempt < 40) {
-        wxMilliSleep(25);
-        CallAfter([this, attempt]() { relaunch_when_idle(attempt + 1); });
+    // The dialog that asked is closing. The main window refuses to close while one is modal, and a dialog stays modal until
+    // its event loop has returned, after the main window is enabled again. A queued call would run inside that loop and keep
+    // it from returning, so wait with a timer.
+    if ((!mainframe->IsEnabled() || any_modal_dialog_showing()) && attempt < 100) {
+        wxTimer* timer = new wxTimer(); // owns itself
+        timer->Bind(wxEVT_TIMER, [this, timer, attempt](wxTimerEvent&) {
+            CallAfter([this, timer, attempt]() {
+                delete timer;
+                relaunch_when_idle(attempt + 1);
+            });
+        });
+        timer->StartOnce(50);
         return;
     }
     // The same close File > Quit does: it asks about the unsaved project and can be cancelled.
@@ -6169,7 +6226,7 @@ void GUI_App::import_model(wxWindow *parent, wxArrayString& input_files) const
         file_wildcards(FT_MODEL), wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
 
     if (dialog.ShowModal() == wxID_OK)
-        dialog.GetPaths(input_files);
+        AgentPicker::picked_paths(dialog, input_files);
 }
 
 void GUI_App::import_zip(wxWindow* parent, wxString& input_file) const
@@ -8787,14 +8844,14 @@ bool GUI_App::load_language(wxString language, bool initial)
 
     if (!use_environment_locale && (locale_language_info == nullptr || ! wxLocale::IsAvailable(locale_language_info->Language))) {
     	// Loading the language dictionary failed.
-        wxString message = "Switching EdgeSlicer to language " + language_info->CanonicalName + " failed.";
+        wxString message = wxString::Format(_L("Switching EdgeSlicer to language %s failed."), language_info->CanonicalName);
 #if !defined(_WIN32) && !defined(__APPLE__)
         // likely some linux system
-        message += "\nYou may need to reconfigure the missing locales, likely by running the \"locale-gen\" and \"dpkg-reconfigure locales\" commands.\n";
+        message += "\n" + _L("You may need to reconfigure the missing locales, likely by running the \"locale-gen\" and \"dpkg-reconfigure locales\" commands.") + "\n";
 #endif
         if (initial)
-        	message += "\n\nApplication will close.";
-        wxMessageBox(message, "EdgeSlicer - Switching language failed", wxOK | wxICON_ERROR);
+        	message += "\n\n" + _L("Application will close.");
+        wxMessageBox(message, _L("EdgeSlicer - Switching language failed"), wxOK | wxICON_ERROR);
         if (initial)
 			std::exit(EXIT_FAILURE);
 		else
@@ -8856,7 +8913,8 @@ bool GUI_App::developer_mode_on()
 
 ConfigOptionMode GUI_App::get_mode()
 {
-    return effective_level(get_view_choice(), developer_mode_on());
+    const ViewChoice choice = get_view_choice();
+    return effective_level(choice, developer_mode_on(), choice == ViewChoice::Custom ? custom_view_base() : ViewChoice::Advanced);
 }
 
 std::string GUI_App::get_mode_str()
@@ -8870,15 +8928,27 @@ void GUI_App::save_mode(const /*ConfigOptionMode*/int mode)
 {
     // The level only: settings_view is kept. comDevelop (no caller since Preferences stopped using it)
     // means Advanced with Developer mode on.
-    app_config->set("user_mode", mode == comSimple ? "simple" : "advanced");
     if (mode == comDevelop)
         app_config->set_bool("developer_mode", true);
+    if (get_view_choice() == ViewChoice::Custom) {
+        // The level is the base's there.
+        const ViewChoice base = custom_view_base();
+        const ViewChoice want = mode == comSimple ? ViewChoice::Basic : base == ViewChoice::Basic ? ViewChoice::Advanced : base;
+        if (want != base) {
+            change_custom_view([want](CustomViewLayout& layout) { layout.base = want; });
+            return;
+        }
+    }
+    app_config->set("user_mode", mode == comSimple ? "simple" : "advanced");
     update_mode();
 }
 
 SettingsView GUI_App::get_settings_view()
 {
-    return settings_view_from_string(app_config->get("settings_view"));
+    const SettingsView view = settings_view_from_string(app_config->get("settings_view"));
+    if (view == SettingsView::Custom)
+        return custom_view_base() == ViewChoice::Bambu ? SettingsView::Bambu : SettingsView::Default;
+    return view;
 }
 
 ViewChoice GUI_App::get_view_choice()
@@ -8886,11 +8956,104 @@ ViewChoice GUI_App::get_view_choice()
     return view_choice(app_config->get("user_mode"), app_config->get("settings_view"));
 }
 
+CustomViewStore& GUI_App::custom_view()
+{
+    if (!m_custom_view_open) {
+        m_custom_view_open = true;
+        m_custom_view.open(data_dir() + "/custom_view.json");
+    }
+    return m_custom_view;
+}
+
+const SettingsFolds& GUI_App::settings_folds()
+{
+    if (!m_settings_folds_read) {
+        m_settings_folds_read = true;
+        m_settings_folds.parse(app_config->get(SettingsFolds::config_key));
+    }
+    return m_settings_folds;
+}
+
+bool GUI_App::fold_settings_section(SettingsFoldKind kind, const std::string& page, const std::string& section, bool folded)
+{
+    settings_folds();
+    if (!m_settings_folds.set(kind, page, section, folded))
+        return false;
+    app_config->set(SettingsFolds::config_key, m_settings_folds.text());
+    return true;
+}
+
+ViewChoice GUI_App::custom_view_base()
+{
+    return custom_view().has_layout() ? m_custom_view.layout().base : view_choice(app_config->get("user_mode"), std::string());
+}
+
+static void show_custom_view_not_saved(const std::string& why)
+{
+    show_error(nullptr, _L("The layout of the Custom settings view could not be saved. It is kept until you close EdgeSlicer.") + "\n\n" +
+                            from_u8(why));
+}
+
+// A damaged file was replaced: says where it is, and that there is a backup.
+static void tell_damaged_custom_view(CustomViewStore& store)
+{
+    const std::string kept = store.take_damaged_copy();
+    if (kept.empty())
+        return;
+    const auto name = [](const std::string& path) { return from_u8(boost::filesystem::path(path).filename().string()); };
+    wxString   text = wxString::Format(_L("The layout file of the Custom settings view was damaged. It is kept as %s in the configuration folder, and a new one was started."),
+                                     name(kept));
+    boost::system::error_code ec;
+    if (boost::filesystem::exists(store.backup_path(), ec))
+        text += " " + wxString::Format(_L("%s holds an earlier layout: \"Customize view\" can import it."), name(store.backup_path()));
+    warn_custom_view(text);
+}
+
+void GUI_App::change_custom_view(const std::function<void(CustomViewLayout&)>& change, bool backup)
+{
+    const SettingsView     view = get_settings_view();
+    const ConfigOptionMode mode = get_mode();
+    std::string            why;
+    const bool             saved = custom_view().update(change, &why, backup);
+    if (get_view_choice() == ViewChoice::Custom) {
+        // The base's level, for a build that does not know this view.
+        app_config->set("user_mode", view_choice_config(ViewChoice::Custom, custom_view_base()).user_mode);
+        if (view != get_settings_view() || mode != get_mode())
+            update_mode();
+        else {
+            for (Tab* tab : tabs_list)
+                tab->update_mode();
+            for (Tab* tab : model_tabs_list)
+                tab->update_mode();
+        }
+    }
+    tell_damaged_custom_view(m_custom_view);
+    if (!saved)
+        show_custom_view_not_saved(why);
+}
+
+void GUI_App::apply_custom_view(const CustomViewLayout& layout)
+{
+    // What was opened from search and is hidden now goes too.
+    m_settings_view_revealed.clear();
+    change_custom_view([&layout](CustomViewLayout& in_use) { in_use = layout; }, true);
+    save_view_choice(ViewChoice::Custom);
+}
+
 void GUI_App::save_view_choice(ViewChoice choice)
 {
-    if (choice == get_view_choice())
+    const ViewChoice before = get_view_choice();
+    if (choice == before)
         return;
-    const ViewChoiceConfig cfg = view_choice_config(choice);
+    std::string why;
+    bool        saved = true;
+    if (choice == ViewChoice::Custom) {
+        custom_view().refresh(); // another EdgeSlicer may have changed it
+        // The first time it starts from the view shown. A file that cannot be read says so with the first change too.
+        if (!m_custom_view.has_layout())
+            saved = m_custom_view.update([before](CustomViewLayout& layout) { layout.base = before; }, &why);
+    }
+    const ViewChoiceConfig cfg = view_choice_config(choice, choice == ViewChoice::Custom ? custom_view_base() : ViewChoice::Advanced);
     BOOST_LOG_TRIVIAL(info) << "Settings view: user_mode " << cfg.user_mode << ", settings_view "
                             << (cfg.settings_view.empty() ? std::string("(none)") : cfg.settings_view);
     // Developer mode (a separate flag) is left as it is.
@@ -8901,6 +9064,9 @@ void GUI_App::save_view_choice(ViewChoice choice)
         app_config->set("settings_view", cfg.settings_view);
     m_settings_view_revealed.clear();
     update_mode();
+    tell_damaged_custom_view(m_custom_view);
+    if (!saved)
+        show_custom_view_not_saved(why);
 }
 
 // Update view mode according to selected menu
@@ -8983,6 +9149,11 @@ bool GUI_App::show_modal_ip_address_enter_dialog(wxString title)
     if (!dev) return false;
     if (!dev->get_selected_machine()) return false;
     auto obj = dev->get_selected_machine();
+    // A pretend printer has no address to correct, and what is entered here is saved under its serial.
+    if (obj->is_pretend()) {
+        Slic3r::AgentTestMode::refuse("connecting to the pretend printer");
+        return false;
+    }
 
     InputIpAddressDialog dlg(nullptr);
     dlg.set_machine_obj(obj);

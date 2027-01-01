@@ -2,6 +2,7 @@
 #include "ClipperUtils.hpp"
 #include "FineDetail.hpp"
 #include "Print.hpp"
+#include "ResinWells.hpp"
 #include "Fill/Fill.hpp"
 #include "ShortestPath.hpp"
 #include "SVG.hpp"
@@ -230,6 +231,8 @@ bool Layer::is_perimeter_compatible(const PrintRegion& a, const PrintRegion& b)
     return config.wall_filament             == other_config.wall_filament
 		&& config.outer_wall_filament         == other_config.outer_wall_filament
 		&& config.wall_loops                  == other_config.wall_loops
+		// The walls along a resin well. Equal wall_loops give equal numbers here unless a well has its own.
+		&& ResinWells::wall_loops(config)     == ResinWells::wall_loops(other_config)
 		&& config.wall_sequence               == other_config.wall_sequence
 		&& config.is_infill_first             == other_config.is_infill_first
 		&& config.first_layer_infill_first    == other_config.first_layer_infill_first
@@ -255,6 +258,7 @@ bool Layer::is_perimeter_compatible(const PrintRegion& a, const PrintRegion& b)
         && config.overhang_2_4_speed             == other_config.overhang_2_4_speed
         && config.overhang_3_4_speed             == other_config.overhang_3_4_speed
         && config.overhang_4_4_speed             == other_config.overhang_4_4_speed
+        && config.overhang_totally_speed         == other_config.overhang_totally_speed
         && config.slowdown_for_curled_perimeters == other_config.slowdown_for_curled_perimeters
         && config.gap_infill_speed.values.front() == other_config.gap_infill_speed.values.front()
         && config.filter_out_gap_fill.value == other_config.filter_out_gap_fill.value
@@ -670,17 +674,6 @@ void Layer::make_perimeters()
 	            }
 	        }
 	    }
-    if (resin_rim) {
-        // A void surface is not enough: shell discovery can turn voids back into solid,
-        // and prepare_infill() rebuilds surfaces from fill_expolygons when re-slicing.
-        for (LayerRegion *region : m_regions) {
-            region->thin_fills.clear();
-            region->fills.clear();
-            region->fill_surfaces.clear();
-            region->fill_expolygons.clear();
-            region->fill_no_overlap_expolygons.clear();
-        }
-    }
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id() << " - Done";
 }
 

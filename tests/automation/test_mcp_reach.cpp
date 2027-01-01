@@ -42,6 +42,21 @@ TEST_CASE("a height range keeps its layer height", "[McpReach]")
     CHECK_FALSE(override_key_required(OverrideTarget::HeightRange, "wall_loops"));
 }
 
+TEST_CASE("a list with one value per extruder or flow type is never shortened", "[McpReach]")
+{
+    const std::string why = short_list_refusal("outer_wall_speed", 2, 1, "200,300");
+    CHECK(why.find("outer_wall_speed holds 2 values") != std::string::npos);
+    CHECK(why.find("now 200,300") != std::string::npos);
+    CHECK(why.find("1 was given") != std::string::npos);
+    CHECK(why.find("give all 2 as a list") != std::string::npos);
+    CHECK(short_list_refusal("nozzle_diameter", 4, 2, "0.4,0.4,0.4,0.4").find("2 were given") != std::string::npos);
+    CHECK_FALSE(short_list_refusal("outer_wall_speed", 2, 0, "200,300").empty());
+    CHECK(short_list_refusal("outer_wall_speed", 2, 2, "200,300").empty());
+    CHECK(short_list_refusal("outer_wall_speed", 1, 1, "200").empty());
+    CHECK(short_list_refusal("outer_wall_speed", 1, 2, "200").empty()); // longer is the caller's business, as before
+    CHECK(short_list_refusal("outer_wall_speed", 0, 0, "").empty());
+}
+
 TEST_CASE("the per-plate keys are the prime tower's position", "[McpReach]")
 {
     CHECK(plate_position_keys() == std::vector<std::string>{"wipe_tower_x", "wipe_tower_y"});
@@ -52,15 +67,80 @@ TEST_CASE("the per-plate keys are the prime tower's position", "[McpReach]")
     CHECK_FALSE(is_plate_position_key("curr_bed_type"));
 }
 
+TEST_CASE("a plate's own filament map is checked before it is set", "[McpReach]")
+{
+    using V = std::vector<double>;
+    using I = std::vector<int>;
+    const V both{2, 1};
+    SECTION("a map alone is a manual one")
+    {
+        const PlateMapRequest r = resolve_plate_map("", &both, {}, 2, 2);
+        CHECK(r.ok);
+        CHECK(r.map == I{2, 1});
+    }
+    SECTION("a map with Manual")
+    {
+        const PlateMapRequest r = resolve_plate_map("Manual", &both, I{1, 1}, 2, 2);
+        CHECK(r.ok);
+        CHECK(r.map == I{2, 1});
+    }
+    SECTION("Manual alone keeps the plate's map, and needs one")
+    {
+        const PlateMapRequest kept = resolve_plate_map("Manual", nullptr, I{1, 2}, 2, 2);
+        CHECK(kept.ok);
+        CHECK(kept.map == I{1, 2});
+        const PlateMapRequest none = resolve_plate_map("Manual", nullptr, {}, 2, 2);
+        CHECK_FALSE(none.ok);
+        CHECK(none.key == "filament_map_mode");
+    }
+    SECTION("automatic takes the map away")
+    {
+        const PlateMapRequest r = resolve_plate_map("Auto For Flush", nullptr, I{1, 2}, 2, 2);
+        CHECK(r.ok);
+        CHECK(r.map.empty());
+        const PlateMapRequest with_map = resolve_plate_map("Auto For Flush", &both, {}, 2, 2);
+        CHECK_FALSE(with_map.ok);
+        CHECK(with_map.key == "filament_map");
+    }
+    SECTION("a mode a plate does not take")
+    {
+        for (const char* mode : {"Auto For Match", "Nozzle Manual", "Auto For Quality"}) {
+            INFO(mode);
+            const PlateMapRequest r = resolve_plate_map(mode, &both, {}, 2, 2);
+            CHECK_FALSE(r.ok);
+            CHECK(r.key == "filament_map_mode");
+        }
+    }
+    SECTION("the map holds one extruder for each filament")
+    {
+        const V short_one{1}, long_one{1, 2, 1}, zero{0, 1}, third{1, 3}, half{1.5, 1};
+        CHECK_FALSE(resolve_plate_map("", &short_one, {}, 2, 2).ok);
+        CHECK_FALSE(resolve_plate_map("", &long_one, {}, 2, 2).ok);
+        CHECK_FALSE(resolve_plate_map("", &zero, {}, 2, 2).ok);
+        CHECK_FALSE(resolve_plate_map("", &third, {}, 2, 2).ok);
+        CHECK_FALSE(resolve_plate_map("", &half, {}, 2, 2).ok);
+        CHECK(resolve_plate_map("", &half, {}, 2, 2).why.rfind("filament_map: ", 0) == 0);
+    }
+    SECTION("a printer with one extruder has none")
+    {
+        const V ones{1, 1};
+        CHECK_FALSE(resolve_plate_map("", &ones, {}, 2, 1).ok);
+        CHECK_FALSE(resolve_plate_map("Manual", nullptr, I{1, 1}, 2, 1).ok);
+        CHECK(resolve_plate_map("Auto For Flush", nullptr, {}, 2, 1).ok);
+    }
+    SECTION("nothing asked for") { CHECK_FALSE(resolve_plate_map("", nullptr, {}, 2, 2).ok); }
+}
+
 TEST_CASE("a settings page is found by its title or label, case and spacing aside", "[McpReach]")
 {
     const std::vector<PageName> pages{{"Quality", "Quality"}, {"Strength", "Festigkeit"}, {"Speed", "Speed"}, {"Support", "Support"},
-                                      {"Multimaterial", "Multimaterial"}, {"Others", "Others"}};
+                                      {"Multimaterial", "Multimaterial"}, {"Others", "Others"}, {"Filament", "Filament"}};
     CHECK(match_settings_page(pages, "Quality") == 0);
     CHECK(match_settings_page(pages, "support") == 3);
     CHECK(match_settings_page(pages, "SUPPORT") == 3);
     CHECK(match_settings_page(pages, "multi material") == 4);
     CHECK(match_settings_page(pages, "multi_material") == 4);
+    CHECK(match_settings_page(pages, "filament") == 6);
     CHECK(match_settings_page(pages, "festigkeit") == 1);
     CHECK(match_settings_page(pages, "Strength") == 1);
     CHECK(match_settings_page(pages, "Other") == -1);

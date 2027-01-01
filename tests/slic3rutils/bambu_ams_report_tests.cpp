@@ -11,6 +11,7 @@
 #include "slic3r/GUI/FilamentCommands.hpp"
 #include "slic3r/GUI/AmsDialogPlacement.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/PretendPrinter.hpp"
 #include "slic3r/GUI/RemoteControl.hpp"
 #include "libslic3r/BambuExtruderMap.hpp"
 #include "slic3r/GUI/DualNozzleState.hpp"
@@ -74,129 +75,11 @@ json unit(const std::string& id, const std::string& info, int trays, int loaded)
     return u;
 }
 
-// An H3C (N10) with the AMS 3H attached: print.ams, print.vir_slot and part of print.device from a
-// real push_status, with every serial, tag, uuid and name replaced by a fake value. The AMS 3H is
-// unit "32", info "240002006" (type 6 in bits 0..3, extruder 0 in bits 8..11), nine trays with
-// slots 1-4 loaded: ams_exist_bits bit 13 and tray_exist_bits bits 28..31, past a 32-bit long. Its
-// humidity and temperature are only in zone_info, not on the unit. One extruder (snow 0x2001 = AMS
-// 0x20 slot 1) and nine rack nozzles (ids 0x10..0x18).
-const char* const H3C_REPORT = R"JSON(
-{"ams":{"ams":[{"dry_info":"1","id":"32","info":"240002006","tray":[{"bed_temp":"0","bed_temp_type":"0",
-"cali_idx":-1,"cols":["000000FF"],"ctype":2,"drying_temp":"0","drying_time":"0","id":"0","ins_cyc":3,
-"nozzle_temp_max":"240","nozzle_temp_min":"190","print_status":0,"remain":-1,"remain_g":-1,"state":27,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"000000FF","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"GFA00","tray_sub_brands":"","tray_type":"PLA",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["DE4343FF"],"ctype":2,"drying_temp":"0","drying_time":"0","id":"1","ins_cyc":4,
-"nozzle_temp_max":"240","nozzle_temp_min":"190","print_status":0,"remain":-1,"remain_g":-1,"state":27,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"DE4343FF","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"GFA00","tray_sub_brands":"","tray_type":"PLA",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"2","ins_cyc":1,"nozzle_temp_max":"0",
-"nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":27,"tag_uid":"0000000000000000",
-"total_len":330000,"tray_color":"00000000","tray_diameter":"1.75","tray_id_name":"FAKE-00","tray_info_idx":"",
-"tray_sub_brands":"","tray_type":"","tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"3","ins_cyc":3,"nozzle_temp_max":"0",
-"nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":27,"tag_uid":"0000000000000000",
-"total_len":330000,"tray_color":"00000000","tray_diameter":"1.75","tray_id_name":"FAKE-00","tray_info_idx":"",
-"tray_sub_brands":"","tray_type":"","tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"id":"4","print_status":0,"state":160},{"id":"5",
-"print_status":0,"state":160},{"id":"6","print_status":0,"state":160},{"id":"7","print_status":0,"state":160},
-{"id":"8","print_status":0,"state":160}],"zone_info":[{"dry_setting":{"dry_duration":-1,"dry_filament":"",
-"dry_temperature":-1},"dry_sf_reason":[],"dry_time":0,"humidity":"1","humidity_raw":"50","info":"240002006",
-"temp":"25.7","zone_dry_info":"1","zone_id":0,"zone_slots":[5,7]},{"dry_setting":{"dry_duration":-1,
-"dry_filament":"","dry_temperature":-1},"dry_sf_reason":[],"dry_time":0,"humidity":"1","humidity_raw":"47",
-"info":"240002006","temp":"25.2","zone_dry_info":"0","zone_id":1,"zone_slots":[0,1,2,3,4,6,8]}]}],
-"ams_exist_bits":"2000","ams_exist_bits_raw":"2000","cali_id":255,"cali_stat":0,"cfs":[2,10,5,7,16],
-"cfs_m":[[2,10,5,7],[2,10,5,7,16]],"csl":[8192,8193],"insert_flag":true,"power_on_flag":false,"stat":0,
-"tray_exist_bits":"f0000000","tray_hall_out_bits":"f0000000","tray_is_bbl_bits":"f0000000","tray_now":"255",
-"tray_pre":"255","tray_read_done_bits":"f0000000","tray_reading_bits":"0","tray_tar":"1","unbind_ams_stat":0,
-"version":9340},"device":{"bed":{"info":{"temp":26},"state":0},"bed_temp":26,"ctc":{"info":{"temp":24},
-"state":0},"extruder":{"info":[{"hnow":0,"hpre":0,"htar":0,"id":0,"info":1547,"snow":8193,"spre":8193,
-"star":8193,"stat":393984,"temp":27,"z_bias":0.0}],"state":1},"holder":{"info":1,"info2":16355,"job":0,
-"pos":2,"stat":0,"step":[0]},"nozzle":{"exist":33488896,"hc":511,"info":[{"addr_id":0,"base_type":0,
-"bind_ams":[],"c_t":1,"color_m":"000000FF","diameter":0.4,"fila_id":"GFA00","id":16,"p_t":0,"rfid":6,
-"sn":"FAKESN00000000","snow":8192,"stat":161,"temp":27,"tm":350,"type":"HS01","wear":0.0},{"addr_id":1,
-"base_type":0,"c_t":1,"color_m":"DE4343FF","diameter":0.4,"fila_id":"GFA00","id":17,"p_t":0,"rfid":6,
-"sn":"FAKESN00000000","snow":8193,"stat":161,"temp":27,"tm":350,"type":"HS01","wear":0.0},{"addr_id":2,
-"base_type":0,"c_t":0,"color_m":"00000000","diameter":0.4,"fila_id":"","id":18,"p_t":0,"rfid":0,
-"sn":"FAKESN00000000","snow":65023,"stat":1,"temp":26,"tm":350,"type":"HS01","wear":0.0},{"addr_id":3,
-"base_type":0,"c_t":0,"color_m":"00000000","diameter":0.4,"fila_id":"","id":19,"p_t":0,"rfid":0,
-"sn":"FAKESN00000000","snow":64767,"stat":1,"temp":26,"tm":350,"type":"HS01","wear":0.0},{"addr_id":4,
-"base_type":0,"c_t":1,"color_m":"00000000","diameter":0.4,"fila_id":"","id":20,"p_t":2016,"rfid":0,
-"sn":"FAKESN00000000","snow":64511,"stat":1,"temp":27,"tm":350,"type":"HS01","wear":0.0},{"addr_id":5,
-"base_type":0,"c_t":0,"color_m":"00000000","diameter":0.4,"fila_id":"","id":21,"p_t":0,"rfid":0,
-"sn":"FAKESN00000000","snow":64255,"stat":1,"temp":26,"tm":350,"type":"HS01","wear":0.0},{"addr_id":6,
-"base_type":0,"c_t":0,"color_m":"00000000","diameter":0.4,"fila_id":"","id":22,"p_t":0,"rfid":0,
-"sn":"FAKESN00000000","snow":63999,"stat":1,"temp":26,"tm":350,"type":"HS01","wear":0.0},{"addr_id":7,
-"base_type":1,"c_t":0,"color_m":"00000000","diameter":0.4,"fila_id":"","id":23,"p_t":0,"rfid":0,
-"sn":"FAKESN00000000","snow":63488,"stat":1,"temp":26,"tm":350,"type":"HT01","wear":0.0},{"addr_id":8,
-"base_type":0,"c_t":0,"color_m":"00000000","diameter":0.4,"fila_id":"","id":24,"p_t":0,"rfid":0,
-"sn":"FAKESN00000000","snow":63487,"stat":1,"temp":26,"tm":350,"type":"HS01","wear":0.0}],"refresh_list":[],
-"src_id":255,"state":4096,"tar_id":255},"storage":[{"name":"sdcard","total":"120112000","used":"64"}],
-"type":1},"vir_slot":[{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,"cols":["00000000"],"ctype":0,
-"drying_temp":"0","drying_time":"0","id":"247","ins_cyc":1,"nozzle_temp_max":"0","nozzle_temp_min":"0",
-"print_status":0,"remain":-1,"remain_g":-1,"state":1,"tag_uid":"0000000000000000","total_len":330000,
-"tray_color":"00000000","tray_diameter":"1.75","tray_id_name":"FAKE-00","tray_info_idx":"",
-"tray_sub_brands":"","tray_type":"","tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"248","ins_cyc":1,
-"nozzle_temp_max":"0","nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":1,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"00000000","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"","tray_sub_brands":"","tray_type":"",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"249","ins_cyc":1,
-"nozzle_temp_max":"0","nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":1,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"00000000","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"","tray_sub_brands":"","tray_type":"",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"250","ins_cyc":1,
-"nozzle_temp_max":"0","nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":1,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"00000000","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"","tray_sub_brands":"","tray_type":"",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"251","ins_cyc":1,
-"nozzle_temp_max":"0","nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":1,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"00000000","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"","tray_sub_brands":"","tray_type":"",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"252","ins_cyc":1,
-"nozzle_temp_max":"0","nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":1,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"00000000","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"","tray_sub_brands":"","tray_type":"",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"253","ins_cyc":1,
-"nozzle_temp_max":"0","nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":1,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"00000000","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"","tray_sub_brands":"","tray_type":"",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"254","ins_cyc":1,
-"nozzle_temp_max":"0","nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":1,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"00000000","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"","tray_sub_brands":"","tray_type":"",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"},{"bed_temp":"0","bed_temp_type":"0","cali_idx":-1,
-"cols":["00000000"],"ctype":0,"drying_temp":"0","drying_time":"0","id":"255","ins_cyc":1,
-"nozzle_temp_max":"0","nozzle_temp_min":"0","print_status":0,"remain":-1,"remain_g":-1,"state":1,
-"tag_uid":"0000000000000000","total_len":330000,"tray_color":"00000000","tray_diameter":"1.75",
-"tray_id_name":"FAKE-00","tray_info_idx":"","tray_sub_brands":"","tray_type":"",
-"tray_uuid":"00000000000000000000000000000000","tray_weight":"-1",
-"xcam_info":"00000000000000000000000000000000"}]}
-)JSON";
-
-// The new-protocol flag strings are made up: empty, apart from aux bits 12..13 = 1 (an SD card, normal).
+// The masked H3C report (PretendPrinter.hpp keeps the one copy). The new-protocol flag strings are made up: empty,
+// apart from aux bits 12..13 = 1 (an SD card, normal).
 json n10_print()
 {
-    json p    = json::parse(H3C_REPORT);
+    json p    = json::parse(PretendPrinter::h3c_masked_print());
     p["cfg"]  = "";
     p["fun"]  = "";
     p["aux"]  = "1000";
@@ -287,6 +170,24 @@ TEST_CASE("An H3C report with the AMS 3H loaded is read to the end", "[BambuAmsR
     // A second push changes nothing.
     REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
     CHECK_FALSE(obj.is_ams_need_update);
+}
+
+// Other tests of this binary leave a plain wxApp behind, which used to be read as the slicer's own.
+TEST_CASE("An AMS report is read with a plain wxApp around", "[BambuAmsReport]")
+{
+    struct PlainWxApp
+    {
+        wxAppConsole* saved = wxApp::GetInstance();
+        wxApp*        plain = new wxApp();
+        PlainWxApp() { wxApp::SetInstance(plain); }
+        ~PlainWxApp() { wxApp::SetInstance(saved); delete plain; }
+    } app;
+
+    MachineObject obj { nullptr, "fake-h3c", "FAKEN100000001", "127.0.0.1" };
+    obj.printer_type = "N10";
+    obj.parse_ams_report(n10_print(), false);
+    REQUIRE(obj.amsList.count("32") == 1);
+    CHECK(obj.amsList.at("32")->trayList.at("0")->type == "PLA");
 }
 
 TEST_CASE("The AMS 3H is listed with its nine slots, zones and filaments", "[BambuAmsReport]")
@@ -959,4 +860,179 @@ TEST_CASE("A failed PA table answer settles the cali version, so it is not asked
     // Selecting the printer again (MonitorPanel) resets last_cali_version and asks once more.
     obj.last_cali_version = -1;
     CHECK(obj.pa_tab_request_due());
+}
+
+TEST_CASE("A slot has a spool until a report says it was taken out", "[BambuAmsReport][AmsFilamentSetting]")
+{
+    MachineObject obj { nullptr, "fake-x1", "FAKEX100000010", "192.0.2.10" };
+    json print;
+    print["ams"] = {
+        { "ams", json::array({ unit("0", "3", 4, 4), unit("128", "104", 1, 1) }) },
+        { "ams_exist_bits", "11" },
+        { "tray_exist_bits", "1000f" },
+    };
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+    for (int slot = 0; slot < 4; ++slot)
+        CHECK(obj.slot_has_spool(0, slot));
+    CHECK(obj.slot_has_spool(128, 0));
+
+    // Slot 3 and the AMS HT's one slot are emptied.
+    print["ams"]["tray_exist_bits"] = "b";
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+    CHECK(obj.slot_has_spool(0, 0));
+    CHECK(obj.slot_has_spool(0, 1));
+    CHECK_FALSE(obj.slot_has_spool(0, 2));
+    CHECK(obj.slot_has_spool(0, 3));
+    CHECK_FALSE(obj.slot_has_spool(128, 0));
+
+    // A slot or a unit the printer does not list.
+    CHECK_FALSE(obj.slot_has_spool(0, 4));
+    CHECK_FALSE(obj.slot_has_spool(1, 0));
+
+    // A spool holder cannot tell.
+    CHECK(obj.slot_has_spool(254, 0));
+    CHECK(obj.slot_has_spool(255, 0));
+
+    // The unit is unplugged.
+    print["ams"]["ams_exist_bits"] = "10";
+    print["ams"]["ams"]            = json::array({ unit("128", "104", 1, 1) });
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+    CHECK_FALSE(obj.slot_has_spool(0, 0));
+}
+
+TEST_CASE("The AMS 3H's slots and the H3C's spool holders say whether they can be set up", "[BambuAmsReport][AmsFilamentSetting]")
+{
+    MachineObject obj { nullptr, "fake-h3c", "FAKEN100000010", "192.0.2.11" };
+    parse_h3c(obj);
+    REQUIRE(obj.has_rack_ams());
+    int rack = -1;
+    for (const auto& kv : obj.amsList)
+        if (kv.second->is_rack())
+            rack = std::atoi(kv.first.c_str());
+    REQUIRE(rack >= 0);
+    // tray_exist_bits F0000000: the first four of the nine slots hold a spool.
+    for (int slot = 0; slot < 4; ++slot)
+        CHECK(obj.slot_has_spool(rack, slot));
+    CHECK_FALSE(obj.slot_has_spool(rack, 4));
+    for (int holder = 247; holder <= 255; ++holder)
+        CHECK(obj.slot_has_spool(holder, 0));
+}
+
+TEST_CASE("An axis is at home when the printer says so or says nothing", "[BambuAmsReport][DeviceControls]")
+{
+    MachineObject obj { nullptr, "fake-x1", "FAKEX100000011", "192.0.2.12" };
+    const std::vector<std::string> axes { "X", "Y", "Z" };
+
+    // Nothing reported yet, or a printer that leaves the field at 0 (Bambu Studio's rule).
+    for (int flag : { -1, 0 }) {
+        obj.home_flag = flag;
+        for (const std::string& axis : axes)
+            CHECK(obj.is_axis_at_home(axis));
+    }
+
+    obj.home_flag = 256 | 2; // only Y
+    CHECK_FALSE(obj.is_axis_at_home("X"));
+    CHECK(obj.is_axis_at_home("Y"));
+    CHECK_FALSE(obj.is_axis_at_home("Z"));
+
+    obj.home_flag = 256 | 7;
+    for (const std::string& axis : axes)
+        CHECK(obj.is_axis_at_home(axis));
+}
+
+// What the drying window and the start command take as loaded, read from a report: every spool in the unit, each with
+// the filament it was given.
+TEST_CASE("The drying check sees every spool a report puts in the unit", "[BambuAmsReport][AmsDrying]")
+{
+    MachineObject obj { nullptr, "fake-h2d", "FAKEH2D00000001", "127.0.0.1" };
+    json petg = tray(1, true);
+    petg["tray_type"]     = "PETG";
+    petg["tray_info_idx"] = "GFG99";
+    json unnamed = tray(3, true);
+    unnamed["tray_type"]     = "";
+    unnamed["tray_info_idx"] = "";
+    json pro = unit("0", "3", 4, 0), ht = unit("128", "4", 1, 1); // AMS 2 Pro, AMS HT
+    pro["tray"] = json::array({ tray(0, false), petg, tray(2, true), unnamed });
+    json print;
+    print["ams"]["ams"]             = json::array({ pro, ht });
+    print["ams"]["ams_exist_bits"]  = "11";
+    print["ams"]["tray_exist_bits"] = "1000e"; // A2, A3, A4 and the AMS HT's slot
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+
+    const std::vector<AmsDrying::LoadedSlot> loaded = obj.ams_loaded_slots("0");
+    REQUIRE(loaded.size() == 3);
+    CHECK(loaded[0].slot == "A2");
+    CHECK(loaded[0].type == "PETG");
+    CHECK(loaded[1].slot == "A3");
+    CHECK(loaded[1].type == "PLA");
+    CHECK(loaded[2].slot == "A4");
+    CHECK(loaded[2].type.empty());
+    const std::vector<AmsDrying::LoadedSlot> in_ht = obj.ams_loaded_slots("128");
+    REQUIRE(in_ht.size() == 1);
+    CHECK(in_ht[0].type == "PLA");
+    CHECK(obj.ams_loaded_slots("7").empty());
+
+    // Refused before anything is sent, whatever the caller asks for.
+    CHECK(obj.command_ams_filament_drying_start(128, "PA-CF", 85, 12, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(0, "PETG", 65, 12, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(7, "PLA", 45, 12, false) == -1);
+}
+
+// Made-up AMS 2 Pro and AMS HT reports: hour range and start payload.
+// Nothing is published: a refused start returns -1 before publish_json, and an accepted start is only built.
+TEST_CASE("Fake printer drying accepts 1 to 72 hours", "[BambuAmsReport][AmsDrying]")
+{
+    MachineObject obj { nullptr, "fake-h2d", "FAKEH2D00000002", "127.0.0.1" };
+    json pro = unit("0", "3", 4, 1), ht = unit("128", "4", 1, 1); // AMS 2 Pro, AMS HT, PLA in the first slot
+    json print;
+    print["ams"]["ams"]             = json::array({ pro, ht });
+    print["ams"]["ams_exist_bits"]  = "11";
+    print["ams"]["tray_exist_bits"] = "10001"; // A1 and the AMS HT slot
+    REQUIRE_NOTHROW(obj.parse_ams_report(print, false));
+    REQUIRE(obj.amsList.count("0") == 1);
+    REQUIRE(obj.amsList.count("128") == 1);
+
+    const int n3f = obj.amsList["0"]->type, n3s = obj.amsList["128"]->type;
+    CHECK(n3f == AmsDual::UNIT_N3F);
+    CHECK(n3s == AmsDual::UNIT_N3S);
+
+    auto payload_hours = [&](int ams_id, int hours) {
+        Ams *ams = obj.amsList[std::to_string(ams_id)];
+        const json j = AmsDrying::start_command("1", ams_id, ams->type, "PLA", 45, hours, false, false,
+                                                obj.ams_loaded_slots(std::to_string(ams_id)));
+        return j.is_null() ? 0 : j["print"]["duration"].get<int>();
+    };
+
+    CHECK(payload_hours(0, 1) == 1);
+    CHECK(payload_hours(0, 24) == 24);
+    CHECK(payload_hours(0, 36) == 36);
+    CHECK(payload_hours(0, 72) == 72);
+    CHECK(payload_hours(128, 1) == 1);
+    CHECK(payload_hours(128, 24) == 24);
+    CHECK(payload_hours(128, 36) == 36);
+    CHECK(payload_hours(128, 72) == 72);
+
+    // 0 and 73 never leave the slicer.
+    CHECK(obj.command_ams_filament_drying_start(0, "PLA", 45, 0, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(0, "PLA", 45, 73, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(128, "PLA", 45, 0, false) == -1);
+    CHECK(obj.command_ams_filament_drying_start(128, "PLA", 45, 73, false) == -1);
+
+    // The print-time temperature limit is unchanged at 36 h: PETG in the AMS 2 Pro may not go above 55 degC.
+    MachineObject printing { nullptr, "fake-h2d", "FAKEH2D00000003", "127.0.0.1" };
+    json petg_slot = tray(0, true);
+    petg_slot["tray_type"]     = "PETG";
+    petg_slot["tray_info_idx"] = "GFG99";
+    json pro_petg              = unit("0", "3", 4, 0);
+    pro_petg["tray"]           = json::array({ petg_slot, tray(1, false), tray(2, false), tray(3, false) });
+    json print_petg;
+    print_petg["ams"]["ams"]             = json::array({ pro_petg });
+    print_petg["ams"]["ams_exist_bits"]  = "1";
+    print_petg["ams"]["tray_exist_bits"] = "1";
+    REQUIRE_NOTHROW(printing.parse_ams_report(print_petg, false));
+    const std::vector<AmsDrying::LoadedSlot> loaded = printing.ams_loaded_slots("0");
+    REQUIRE(loaded.size() == 1);
+    CHECK(loaded[0].type == "PETG");
+    CHECK_FALSE(AmsDrying::start_command("1", 0, AmsDual::UNIT_N3F, "PETG", 55, 36, false, true, loaded).is_null());
+    CHECK(AmsDrying::start_command("1", 0, AmsDual::UNIT_N3F, "PETG", 65, 36, false, true, loaded).is_null());
 }

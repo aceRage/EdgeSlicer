@@ -15,6 +15,10 @@ add_executable(${_TEST_NAME}_tests
     test_mcp_request_gate.cpp
     test_poll_until.cpp
     test_mcp_setting_rules.cpp
+    test_mcp_gcode_text.cpp
+    test_mcp_layer_command_rules.cpp
+    test_mcp_canvas_rules.cpp
+    test_mcp_key_rules.cpp
     test_mcp_core.cpp
     test_mcp_http.cpp
     test_mcp_file_rules.cpp
@@ -22,12 +26,15 @@ add_executable(${_TEST_NAME}_tests
     test_mcp_local_file.cpp
     test_mcp_image.cpp
     test_mcp_paths.cpp
+    test_mcp_picker_rules.cpp
     test_mcp_protocol.cpp
     test_mcp_reach.cpp
     test_mcp_replay.cpp
+    test_plate_problems.cpp
     test_run_status.cpp
     test_mcp_token.cpp
     test_objectlist_exit_unbind.cpp
+    test_custom_view_keys.cpp
     )
 
 target_link_libraries(${_TEST_NAME}_tests test_common libslic3r_automation libslic3r)

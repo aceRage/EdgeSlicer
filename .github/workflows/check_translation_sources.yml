@@ -1,0 +1,31 @@
+name: Check translation sources
+
+# A source file with translatable texts that xgettext is not told about shows English in every language, silently.
+# One script, no installation: some 20 seconds. `ctest -R i18n` runs the same check.
+
+on:
+  pull_request:
+    branches:
+    - main
+    paths:
+    - 'src/**/*.cpp'
+    - 'src/**/*.hpp'
+    - 'src/**/*.h'
+    - 'src/**/*.mm'
+    - 'localization/i18n/list*.txt'
+    - 'scripts/i18n_catalog.py'
+    - '.github/workflows/check_translation_sources.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check_sources:
+    name: Every source with texts is listed
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Check localization/i18n/list.txt
+        run: python3 ./scripts/i18n_catalog.py check

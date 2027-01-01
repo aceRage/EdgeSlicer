@@ -62,6 +62,9 @@ public:
     virtual wxString get_test_ok_msg () const = 0;
     virtual wxString get_test_failed_msg (wxString &msg) const = 0;
     virtual bool upload(PrintHostUpload upload_data, ProgressFn prorgess_fn, ErrorFn error_fn, InfoFn info_fn) const = 0;
+    // After upload() returned false: the file is on the printer all the same, only the print was not
+    // started. The queue then records an upload, not a start.
+    virtual bool uploaded_but_not_started() const { return false; }
     virtual bool has_auto_discovery() const = 0;
     virtual bool can_test() const = 0;
     virtual PrintHostPostUploadActions get_post_upload_actions() const = 0;

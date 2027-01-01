@@ -53,7 +53,7 @@ WLA::PlateJob u1_plate()
     p.printer_model    = "Snapmaker U1";
     p.nozzles          = { 0.4, 0.4, 0.4, 0.4 };
     p.bed_type         = "textured_plate";
-    p.filaments        = { { 0, "PLA", "#FF0000", 12.5 }, { 2, "PETG", "#000000", 3.0 } };
+    p.filaments        = { { 0, "PLA", "#FF0000", 12.5 }, { 2, "PETG", "#000000", 3.0, 1 } };
     p.estimated_time_s = 3725;
     p.input_hash       = "abc123";
     return p;
@@ -140,6 +140,8 @@ TEST_CASE("work list add: the job a send dialog makes", "[WorkList]")
         CHECK(p.job["sliced_for"]["bed_type"] == "textured_plate");
         CHECK(p.job["filaments"].size() == 2);
         CHECK(p.job["filaments"][1]["index"] == 2);
+        CHECK(p.job["filaments"][1]["tool"] == 1); // moved to another tool
+        CHECK_FALSE(p.job["filaments"][0].contains("tool"));
         CHECK(p.job["estimated_time_s"] == 3725);
         CHECK(WLA::where_text(p, "Office X1C") == "Office X1C");
         CHECK(WLA::where_text(p, "") == "01P00A123456789");
@@ -230,7 +232,12 @@ TEST_CASE("work list add: a job from a send is what the hub's store keeps", "[Wo
     CHECK(j.input_hash == "abc123");
     CHECK_FALSE(j.auto_start);
     CHECK(j.plate_number == 2);
-    CHECK(j.filaments.size() == 2);
+    REQUIRE(j.filaments.size() == 2);
+    CHECK(j.filaments[0].tool == -1);
+    CHECK(j.filaments[0].gcode_tool() == 0);
+    CHECK(j.filaments[1].tool == 1);
+    CHECK(j.filaments[1].gcode_tool() == 1);
+    CHECK(WorkList::job_to_json(j)["filaments"][1]["tool"] == 1);
 
     // The plate menu's add: no printer, the pool of the model, no thumbnail.
     c.printer_id = "";
@@ -325,4 +332,56 @@ TEST_CASE("work list page: a drag of outside files asks for the drop target", "[
     CHECK(WorkListPage::parse_message("worklist_drag").kind == WorkListPage::Message::Kind::Drag);
     CHECK(WorkListPage::parse_message("worklist_drag:x").kind == WorkListPage::Message::Kind::Invalid);
     CHECK(WorkListPage::parse_message("worklist_dragx").kind == WorkListPage::Message::Kind::Invalid);
+}
+
+// ---- PR 11: the print button's "Add to Work List" ------------------------------------------------------
+
+TEST_CASE("work list add: toolheads chosen on the Prepare tab become the job's mapping", "[WorkList]")
+{
+    const std::map<int, int> chosen = { { 0, 2 }, { 1, 0 }, { 3, 7 }, { 5, 1 } };
+    CHECK(WLA::toolheads_wire(chosen, { 0, 1 }, 4) == "0:2,1:0");
+    CHECK(WLA::toolheads_wire(chosen, { 1, 2 }, 4) == "1:0"); // only one of two was chosen: the other stays automatic
+    CHECK(WLA::toolheads_wire(chosen, { 3 }, 4).empty());     // no such toolhead
+    CHECK(WLA::toolheads_wire({}, { 0, 1 }, 4).empty());
+    // An empty wire is an automatic mapping.
+    CHECK(WLA::mapping_json("slots", WLA::toolheads_wire({}, { 0 }, 4)) == "auto");
+}
+
+TEST_CASE("work list add: a printer the hub will not have sends the job to the pool", "[WorkList]")
+{
+    for (const char* code : { "unknown_printer", "not_a_target", "model_mismatch" })
+        CHECK(WLA::printer_refused(409, json{ { "error", "x" }, { "code", code } }.dump()));
+    for (const char* code : { "too_many_jobs", "too_many_bytes", "stale", "no_hub", "read_only" })
+        CHECK_FALSE(WLA::printer_refused(409, json{ { "error", "x" }, { "code", code } }.dump()));
+    CHECK_FALSE(WLA::printer_refused(200, "{}"));
+    CHECK_FALSE(WLA::printer_refused(502, ""));
+}
+
+TEST_CASE("work list add: a job no printer can take says why", "[WorkList]")
+{
+    int  calls = 0;
+    json list  = { { "rev", 3 },
+                   { "jobs", json::array({ { { "id", "a" }, { "compat", { { "pool", true }, { "state", "none" }, { "text", "No printer." } } } },
+                                           { { "id", "b" }, { "compat", { { "pool", true }, { "state", "waiting" }, { "text", "Busy." } } } } }) } };
+    const WLA::Call hub = [&](const std::string&, const std::string&, const std::string&) {
+        ++calls;
+        return std::make_pair(200, list.dump());
+    };
+    CHECK(WLA::pool_problem(hub, "a") == "No printer.");
+    CHECK(WLA::pool_problem(hub, "b").empty()); // one can, later
+    CHECK(WLA::pool_problem(hub, "c").empty());
+    CHECK(calls == 3);
+    CHECK(WLA::pool_problem(hub, "").empty());
+    CHECK(calls == 3);
+    CHECK(WLA::pool_problem([](const std::string&, const std::string&, const std::string&) { return std::make_pair(503, std::string()); }, "a").empty());
+}
+
+TEST_CASE("work list add: one line for every sliced plate", "[WorkList]")
+{
+    CHECK(WLA::all_plates_sentence(3, 3, "U1 left", "") == "3 sliced plates added to the Work List (U1 left).");
+    CHECK(WLA::all_plates_sentence(1, 1, "Any Snapmaker U1", "") == "1 sliced plate added to the Work List (Any Snapmaker U1).");
+    CHECK(WLA::all_plates_sentence(2, 5, "U1 left", "Not added to the Work List: the Work List is full.") ==
+          "2 of 5 sliced plates added to the Work List (U1 left). The Work List is full.");
+    CHECK(WLA::all_plates_sentence(0, 5, "", "Not added to the Work List: The phone hub is not running.") ==
+          "Not added to the Work List: The phone hub is not running.");
 }

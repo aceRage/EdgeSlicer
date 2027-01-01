@@ -3,8 +3,11 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/ExtruderAreas.hpp"
+#include "libslic3r/GCode/ConflictChecker.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
+#include "libslic3r/Geometry/ConvexHull.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -19,10 +22,12 @@
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
+#include <functional>
 #include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // Per-object prime towers, PR 3 and PR 4 (tests/design_per_object_prime_towers.md): with prime_tower_per_object on a plate
@@ -220,6 +225,47 @@ TowerMoves tower_moves(const std::string &block)
             out.box.merge(Vec2d(x, y));
             out.max_z = std::max(out.max_z, z);
             ++out.extrusions;
+        }
+    }
+    return out;
+}
+
+// Where a block prints its outer walls, and how much filament they take (the relative E of the moves).
+struct WallMoves
+{
+    BoundingBoxf box;
+    double       e = 0.;
+};
+
+WallMoves outer_wall_moves(const std::string &block)
+{
+    WallMoves          out;
+    bool               in_wall = false;
+    std::istringstream lines(block);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0) {
+            in_wall = line.find("Outer wall") != std::string::npos;
+            continue;
+        }
+        if (!in_wall || line.rfind("G1 ", 0) != 0)
+            continue;
+        if (const size_t comment = line.find(';'); comment != std::string::npos)
+            line.resize(comment);
+        std::istringstream words(line);
+        bool               has_x = false, has_y = false;
+        double             x = 0., y = 0., e = 0.;
+        for (std::string word; words >> word;) {
+            const double value = std::atof(word.c_str() + 1);
+            switch (word.front()) {
+            case 'X': x = value; has_x = true; break;
+            case 'Y': y = value; has_y = true; break;
+            case 'E': e = value; break;
+            default: break;
+            }
+        }
+        if (has_x && has_y && e > 0.) {
+            out.box.merge(Vec2d(x, y));
+            out.e += e;
         }
     }
     return out;
@@ -577,6 +623,46 @@ TEST_CASE("Object towers: two copies of one object get a tower each", "[ObjectTo
         CHECK(count_of(block, TOWER_START) > 0);
 }
 
+// Every copy printed in every copy's turn: the tower next to a block re-sorted the block's instances by all copies.
+TEST_CASE("Object towers: a block prints its own copy and no other (copies of one object)", "[ObjectTowers]")
+{
+    const Machine *machine = GENERATE(&U1, &X1C, &Voron);
+    const int      copies  = GENERATE(2, 1);
+    INFO(machine->printer << ", " << copies << " copies");
+    const double first_x = machine->bed_center.x() - (copies == 1 ? 0. : 55.);
+    // The walls' filament per block, without towers and with one per copy.
+    std::vector<double> plain;
+    for (const bool per_object : { false, true }) {
+        INFO("prime tower per object " << per_object);
+        Print        print;
+        Model        model;
+        ModelObject *object = add_cube(model, "twin", 2);
+        place(object, Vec2d(first_x, machine->bed_center.y()));
+        if (copies == 2)
+            object->add_instance()->set_offset(Vec3d(first_x + 110., machine->bed_center.y(), object->instances.front()->get_offset().z()));
+        process(print, model, machine_config(*machine, per_object, true, per_object), *machine);
+        REQUIRE(print.objects().size() == 1);
+        // One copy has the plate tower, several have one each.
+        CHECK(print.has_wipe_tower() == (per_object && copies == 1));
+        CHECK(print.object_wipe_towers().size() == (per_object && copies == 2 ? 2 : 0));
+        const std::vector<std::string> blocks = blocks_of(Test::gcode(print));
+        REQUIRE(blocks.size() == size_t(copies));
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            INFO("block " << i);
+            const WallMoves walls = outer_wall_moves(blocks[i]);
+            REQUIRE(walls.e > 0.);
+            const Vec2d at(first_x + 110. * double(i), machine->bed_center.y());
+            INFO("walls " << walls.box.min.transpose() << " - " << walls.box.max.transpose() << ", copy at " << at.transpose());
+            // 20 mm cubes, 110 mm apart; the X1C's nozzle offset moves its walls by 2 mm.
+            CHECK(BoundingBoxf(at - Vec2d(14., 14.), at + Vec2d(14., 14.)).contains(walls.box));
+            if (!per_object)
+                plain.push_back(walls.e);
+            else
+                CHECK(walls.e == Approx(plain[i]).epsilon(0.01));
+        }
+    }
+}
+
 TEST_CASE("Object towers: a tower follows its copy when the copy moves", "[ObjectTowers]")
 {
     Print print;
@@ -639,11 +725,12 @@ TEST_CASE("Object towers: H2C blocks print M620.14 beside their own tower", "[Ob
 }
 
 // Owner hand test of #1207 (objtowers3_error.3mf): each object is two touching cubes, one part in filament 2 and one in
-// filament 1, so the copy's first layer starts on one filament and its last layer ends on the other. The export chains even
-// the first block from ToolOrdering(object, -1)'s last filament, so that block's ordering starts with another filament than
+// filament 1, so the copy's first layer starts on one filament and its last layer ends on the other. The export chained even
+// the first block from ToolOrdering(object, -1)'s last filament, so that block's ordering started with another filament than
 // the start G-code loaded, and it makes no tool change before the block. GCode::process_layer starts the layer with the
 // loaded filament; the copy's tower planned from its ordering's first one, so the first change went the other way:
-// "append_tcr unexpected toolchange: layer_idx=0 ... requested=1 expected=0 initial=1".
+// "append_tcr unexpected toolchange: layer_idx=0 ... requested=1 expected=0 initial=1". The first block now keeps the
+// ordering the start G-code was written for.
 TEST_CASE("Object towers: a copy that ends on another filament than it starts with (owner's two-part objects)", "[ObjectTowers]")
 {
     // Type 1 (X1C) and Type 2 (U1): both towers start their first change from the filament loaded when the block starts.
@@ -670,11 +757,11 @@ TEST_CASE("Object towers: a copy that ends on another filament than it starts wi
 
             const ByObjectPlan &plan = print.by_object_plan();
             REQUIRE(plan.blocks.size() == 2);
-            // The case this covers: the first block's ordering starts with another filament than the start G-code loads.
+            // The case this covers: the first copy ends on another filament than the start G-code loads.
             const ToolOrdering fresh(*plan.blocks[0].instance->print_object, (unsigned int) -1);
             REQUIRE(fresh.first_extruder() != fresh.last_extruder());
             CHECK(plan.blocks[0].loaded_extruder == fresh.first_extruder());
-            CHECK(plan.blocks[0].first_extruder != plan.blocks[0].loaded_extruder);
+            CHECK(plan.blocks[0].first_extruder == plan.blocks[0].loaded_extruder);
             // Later blocks start after their entry change.
             CHECK(plan.blocks[1].loaded_extruder == plan.blocks[1].first_extruder);
             REQUIRE(print.object_wipe_towers().size() == 2);
@@ -1202,5 +1289,895 @@ TEST_CASE("Object towers: a tall copy's tower does not break the rod order (owne
         Print                       print;
         const StringObjectException error = apply_validate(print, model, cfg, U1);
         CHECK_FALSE(error.string.empty());
+    }
+}
+
+// ---- the object brims beside a tower that changed after slicing ----
+
+namespace {
+
+// Two objects that change the filament on every layer and, 2 mm left of the prime tower's brim, "part" with a brim of 6 mm. A
+// re-slice changes the settings or the model and applies them to the same Print, as the application does.
+struct TowerNeighbour
+{
+    const Machine     &machine;
+    DynamicPrintConfig config;
+    Model              model;
+
+    TowerNeighbour(const Machine &m, const std::string &wall) : machine(m), config(machine_config(m, false, false))
+    {
+        config.set_deserialize_strict({ { "wipe_tower_wall_type", wall }, { "wipe_tower_x", 120 }, { "wipe_tower_y", 120 }, { "prime_tower_width", 35 },
+                                        { "prime_tower_brim_width", 3 }, { "skirt_loops", 1 }, { "enable_support", 0 }, { "brim_type", "no_brim" } });
+        add("cube", { 20., 20., 2. }, { 60., 60. }, 1);
+        add("pillar", { 6., 6., 2. }, { 180., 60. }, 2);
+        ModelObject *part = add("part", { 10., 40., 2. }, { 105., 118. }, 1);
+        part->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
+        part->config.set_key_value("brim_width", new ConfigOptionFloat(6.));
+        part->config.set_key_value("brim_object_gap", new ConfigOptionFloat(0.));
+    }
+
+    ModelObject *add(const std::string &name, const Vec3d &size, const Vec2d &at, int filament)
+    {
+        ModelObject *object = model.add_object();
+        object->name        = name;
+        object->add_volume(make_cube(size.x(), size.y(), size.z()));
+        object->volumes.front()->config.set("extruder", filament);
+        object->add_instance()->set_offset(Vec3d(at.x(), at.y(), 0.));
+        object->ensure_on_bed();
+        return object;
+    }
+
+    std::string gcode(Print &print)
+    {
+        print.is_BBL_printer() = machine.bbl;
+        print.apply(model, config);
+        return Test::gcode(print);
+    }
+};
+
+// The extruding moves of the brims, and everything but the header's time stamp.
+struct BrimAndGcode
+{
+    std::vector<std::string> brim;
+    std::vector<std::string> all;
+
+    explicit BrimAndGcode(const std::string &gcode)
+    {
+        const std::string  tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+        std::istringstream in(gcode);
+        bool               in_brim = false;
+        for (std::string line; std::getline(in, line);) {
+            if (line.find("generated by") != std::string::npos)
+                continue;
+            all.push_back(line);
+            if (const size_t at = line.find(tag); at != std::string::npos)
+                in_brim = line.compare(at + tag.size(), 4, "Brim") == 0;
+            else if (in_brim && line.rfind("G1 ", 0) == 0 && line.find(" E") != std::string::npos)
+                brim.push_back(line);
+        }
+    }
+};
+
+struct TowerChange
+{
+    std::string                           name;
+    std::function<void(TowerNeighbour &)> before;
+    std::function<void(TowerNeighbour &)> after;
+};
+
+std::vector<TowerChange> tower_changes()
+{
+    const auto set = [](std::initializer_list<std::pair<std::string, std::string>> values) {
+        return [values = std::vector<std::pair<std::string, std::string>>(values)](TowerNeighbour &plate) {
+            for (const auto &[key, value] : values)
+                plate.config.set_deserialize_strict(key, value);
+        };
+    };
+    const auto none = [](TowerNeighbour &) {};
+    const auto more_flush = [](TowerNeighbour &plate) {
+        for (double &v : plate.config.option<ConfigOptionFloats>("flush_volumes_matrix")->values)
+            v *= 3.;
+    };
+    return {
+        { "moved away", none, set({ { "wipe_tower_x", "124" } }) },
+        { "moved closer", set({ { "wipe_tower_x", "124" } }), set({ { "wipe_tower_x", "120" } }) },
+        { "moved along y", none, set({ { "wipe_tower_y", "135" } }) },
+        { "turned", none, set({ { "wipe_tower_rotation_angle", "10" } }) },
+        { "turned and moved", none, set({ { "wipe_tower_rotation_angle", "10" }, { "wipe_tower_x", "124" } }) },
+        { "brim width", none, set({ { "prime_tower_brim_width", "1" } }) },
+        { "width", none, set({ { "prime_tower_width", "50" } }) },
+        { "wall type", none, set({ { "wipe_tower_wall_type", "cone" } }) },
+        { "switched off", none, set({ { "enable_prime_tower", "0" } }) },
+        { "switched on", set({ { "enable_prime_tower", "0" } }), set({ { "enable_prime_tower", "1" } }) },
+        { "prime volume", none, set({ { "prime_volume", "60" } }) },
+        { "flush volumes", none, more_flush },
+        { "flush into infill", none, [](TowerNeighbour &plate) {
+              plate.model.objects.front()->config.set_key_value("flush_into_infill", new ConfigOptionBool(true)); } },
+        { "flush into the first object", more_flush, [](TowerNeighbour &plate) {
+              plate.model.objects.front()->config.set_key_value("flush_into_objects", new ConfigOptionBool(true)); } },
+        { "one filament left", none, [](TowerNeighbour &plate) { plate.model.objects[1]->volumes.front()->config.set("extruder", 1); } },
+        { "second filament on another object", none, [](TowerNeighbour &plate) {
+              plate.model.objects[0]->volumes.front()->config.set("extruder", 2); } },
+        { "part in the other filament", none, [](TowerNeighbour &plate) {
+              plate.model.objects[2]->volumes.front()->config.set("extruder", 2); } },
+        { "support filament", none, [](TowerNeighbour &plate) { plate.config.set_deserialize_strict("filament_soluble", "0,1"); } },
+        { "taller object", none, [](TowerNeighbour &plate) {
+              plate.model.objects[1]->instances.front()->set_scaling_factor(Vec3d(1., 1., 4.));
+              plate.model.objects[1]->ensure_on_bed(); } },
+        { "part moved", none, [](TowerNeighbour &plate) {
+              plate.model.objects[2]->instances.front()->set_offset(Vec3d(107., 118., 0.));
+              plate.model.objects[2]->ensure_on_bed(); } },
+    };
+}
+
+} // namespace
+
+namespace {
+
+void check_reslice(const Machine &machine, const std::string &wall, const TowerChange &change)
+{
+    CAPTURE(machine.printer, wall, change.name);
+    TowerNeighbour plate(machine, wall);
+    Print          print;
+    change.before(plate);
+    const BrimAndGcode first(plate.gcode(print));
+    change.after(plate);
+    const bool moved = change.name.rfind("moved", 0) == 0;
+    if (moved) {
+        // Nothing of the objects is made again.
+        print.apply(plate.model, plate.config);
+        CHECK(print.is_step_done(posPerimeters));
+        CHECK(print.is_step_done(posInfill));
+        CHECK(print.is_step_done(posSupportMaterial));
+        CHECK_FALSE(print.is_step_done(psSkirtBrim));
+    }
+    const BrimAndGcode again(plate.gcode(print));
+    Print              fresh_print;
+    const BrimAndGcode fresh(plate.gcode(fresh_print));
+    REQUIRE_FALSE(fresh.brim.empty());
+    // The plate is laid out so that a move shows.
+    if (moved)
+        CHECK((first.brim != fresh.brim));
+    CHECK((again.brim == fresh.brim));
+    // The whole print, too: the skirt goes around the tower.
+    const auto differ = std::mismatch(again.all.begin(), again.all.end(), fresh.all.begin(), fresh.all.end());
+    CHECK((differ.first == again.all.end() ? "(end)" : *differ.first) == (differ.second == fresh.all.end() ? "(end)" : *differ.second));
+}
+
+} // namespace
+
+TEST_CASE("A re-slice after the prime tower moved lays the object brims of a fresh slice", "[WipeTower][Brim][TowerBrim][Regression]")
+{
+    for (const TowerChange &change : tower_changes()) {
+        if (change.name == "moved closer") {
+            check_reslice(X1C, "rib", change);
+            check_reslice(U1, "rectangle", change);
+        } else if (change.name == "flush into the first object")
+            check_reslice(Voron, "rib", change);
+    }
+}
+
+TEST_CASE("A re-slice after any change of the prime tower lays the object brims of a fresh slice", "[WipeTower][Brim][TowerBrim][Regression][slow]")
+{
+    const Machine    &machine = *GENERATE(&X1C, &U1, &Voron);
+    const std::string wall    = GENERATE(as<std::string>{}, "rectangle", "rib");
+    for (const TowerChange &change : tower_changes())
+        check_reslice(machine, wall, change);
+}
+
+namespace {
+
+// The lines the G-code prints for a role ("Prime tower", "Brim") on the lowest layer that has any near `where`, on the bed.
+Polylines bed_lines(const std::string &gcode, const std::string &role, const BoundingBoxf &where)
+{
+    const std::string          tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    std::map<int, Polylines>   lines;
+    bool                       in_role = false;
+    GCodeReader                reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string comment(line.comment());
+        if (comment.rfind(tag, 0) == 0)
+            in_role = comment.substr(tag.size()) == role;
+        else if (in_role && line.extruding(self) && line.dist_XY(self) > EPSILON) {
+            const Vec2d from(self.x(), self.y()), to(line.new_X(self), line.new_Y(self));
+            if (where.contains(from) && where.contains(to))
+                lines[int(std::lround(100. * self.z()))].push_back(Polyline(Points{ Point::new_scale(from), Point::new_scale(to) }));
+        }
+    });
+    return lines.empty() ? Polylines() : lines.begin()->second;
+}
+
+// How far the middle of the closest brim line is from the middle of the prime tower's outermost line, both as printed;
+// negative inside the tower. For G-code without arcs, which would be measured to their chords.
+double brim_to_tower(const std::string &gcode, const BoundingBoxf &where = BoundingBoxf(Vec2d(80., 90.), Vec2d(230., 230.)))
+{
+    const Polylines    tower = bed_lines(gcode, "Prime tower", where), brim = bed_lines(gcode, "Brim", where);
+    REQUIRE_FALSE(tower.empty());
+    REQUIRE_FALSE(brim.empty());
+    // The tower without the gaps in its wall and between its lines. More would round the corners at its ribs.
+    constexpr double CLOSE = 0.5;
+    const Polygons   grown = offset(tower, float(scale_(CLOSE)), jtRound);
+    Polygons         around;
+    for (const ExPolygon &area : union_ex(grown))
+        around.push_back(area.contour);
+    const auto free_at = [&](double gap) { // no brim line closer than this
+        return intersection_pl(brim, offset(around, float(scale_(gap - CLOSE)), jtRound)).empty();
+    };
+    double free = -8., touching = 8.;
+    REQUIRE(free_at(free));
+    while (touching - free > 0.01)
+        (free_at(0.5 * (free + touching)) ? free : touching) = 0.5 * (free + touching);
+    return free;
+}
+
+// The brim of "part" is wider than its distance to the tower. It ends at the tower's outermost line, so its own outer line
+// lies half a line outside that.
+void check_brim_ends_at_tower(TowerNeighbour &plate, double brim_width = 8.)
+{
+    plate.model.objects[2]->config.set_key_value("brim_width", new ConfigOptionFloat(brim_width));
+    plate.config.set_deserialize_strict("enable_arc_fitting", "0");
+    Print        print;
+    const double gap = brim_to_tower(plate.gcode(print));
+    CAPTURE(gap);
+    REQUIRE(print.has_wipe_tower());
+    CHECK(gap > 0.1);
+    CHECK(gap < 0.6);
+}
+
+} // namespace
+
+TEST_CASE("An object's brim ends at the outermost line of the prime tower", "[WipeTower][Brim][TowerBrim][Regression]")
+{
+    const Machine    &machine = *GENERATE(&X1C, &H2D, &U1, &Voron);
+    const std::string wall    = GENERATE(as<std::string>{}, "rectangle", "rib", "cone");
+    const std::string brim    = GENERATE(as<std::string>{}, "0", "3");
+    if (machine.bbl && wall == "cone")
+        return; // a Type 1 tower has none
+    CAPTURE(machine.printer, wall, brim);
+    TowerNeighbour plate(machine, wall);
+    plate.config.set_deserialize_strict("prime_tower_brim_width", brim);
+    check_brim_ends_at_tower(plate);
+}
+
+TEST_CASE("Every kind of brim ends at a prime tower without a brim", "[WipeTower][Brim][TowerBrim][Regression]")
+{
+    const Machine &machine = *GENERATE(&X1C, &U1);
+    TowerNeighbour plate(machine, "rectangle");
+    plate.config.set_deserialize_strict("prime_tower_brim_width", "0");
+    ModelObject *part = plate.model.objects[2];
+    SECTION("ears") { part->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btEar)); }
+    SECTION("outer and inner") { part->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterAndInner)); }
+    SECTION("painted ears") {
+        part->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btPainted));
+        part->brim_points.emplace_back(10.f, 5.f, -0.01f, 8.f); // on the side next to the tower
+    }
+    CAPTURE(machine.printer);
+    check_brim_ends_at_tower(plate);
+}
+
+TEST_CASE("An object's brim ends at a turned prime tower without a brim", "[WipeTower][Brim][TowerBrim][Regression]")
+{
+    const std::string wall = GENERATE(as<std::string>{}, "rectangle", "rib", "cone");
+    CAPTURE(wall);
+    TowerNeighbour plate(U1, wall);
+    plate.config.set_deserialize_strict({ { "prime_tower_brim_width", "0" }, { "wipe_tower_rotation_angle", "10" }, { "wipe_tower_x", "124" } });
+    check_brim_ends_at_tower(plate, 12.);
+}
+
+// Such a tower stands clear of its copy's brim width, which a painted ear, as an automatic brim, can go beyond.
+TEST_CASE("A brim wider than set ends at the copy's own prime tower", "[WipeTower][Brim][TowerBrim][ObjectTowers][Regression]")
+{
+    const Machine &machine = *GENERATE(&X1C, &U1, &Voron);
+    const std::string brim = GENERATE(as<std::string>{}, "0", "3");
+    CAPTURE(machine.printer, brim);
+    DynamicPrintConfig config = machine_config(machine, true);
+    config.set_deserialize_strict({ { "brim_type", "no_brim" }, { "skirt_loops", 0 }, { "prime_tower_brim_width", brim }, { "enable_arc_fitting", 0 } });
+    Model model;
+    add_row(model, machine, { 2, 2 }, 100.);
+    ModelObject *object = model.objects.front();
+    object->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btPainted));
+    object->config.set_key_value("brim_width", new ConfigOptionFloat(5.));
+    object->config.set_key_value("brim_object_gap", new ConfigOptionFloat(0.));
+    for (const Vec2f &side : { Vec2f(10.f, 0.f), Vec2f(-10.f, 0.f), Vec2f(0.f, 10.f), Vec2f(0.f, -10.f) })
+        object->brim_points.emplace_back(side.x(), side.y(), -0.51f, 14.f);
+    Print print;
+    print.is_BBL_printer() = machine.bbl;
+    print.apply(model, config);
+    const double gap = brim_to_tower(Test::gcode(print), BoundingBoxf(Vec2d(5., 5.), Vec2d(295., 295.)));
+    CAPTURE(gap);
+    REQUIRE(print.object_wipe_towers().size() == 2);
+    CHECK(gap > 0.1);
+    CHECK(gap < 0.5);
+}
+
+// The tower's lowest printed layer is not its lowest planned one, whose wall has no brim round it.
+TEST_CASE("An object's brim ends at a prime tower that skips its first layers", "[WipeTower][Brim][TowerBrim][Regression]")
+{
+    const Machine    &machine = *GENERATE(&X1C, &U1);
+    const std::string wall    = GENERATE(as<std::string>{}, "rectangle", "rib");
+    CAPTURE(machine.printer, wall);
+    TowerNeighbour plate(machine, wall);
+    plate.config.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", "1" }, { "timelapse_type", "0" }, { "bottom_shell_layers", "3" }, { "top_shell_layers", "2" },
+                                          { "wipe_tower_x", "126" } }); // the nozzle comes down to it beside the part
+    // The second filament comes only with the sparse infill, above the bottom layers.
+    plate.model.objects[1]->volumes.front()->config.set("extruder", 1);
+    plate.model.objects[0]->config.set("sparse_infill_filament", 2);
+    check_brim_ends_at_tower(plate, 14.);
+}
+
+TEST_CASE("A re-slice after a per-object prime tower changed lays the object brims of a fresh slice", "[WipeTower][Brim][TowerBrim][ObjectTowers][Regression]")
+{
+    const Machine &machine = *GENERATE(&X1C, &U1);
+    for (const std::string change : { "copy moved", "tower offset", "brim width", "tower width", "off", "on" }) {
+        CAPTURE(machine.printer, change);
+        DynamicPrintConfig config = machine_config(machine, change != "on");
+        config.set_deserialize_strict({ { "brim_type", "outer_only" }, { "brim_width", 6 }, { "brim_object_gap", 0 } });
+        Model model;
+        add_row(model, machine, { 2, 2 }, 100.);
+        Print      print;
+        const auto slice = [&](Print &p) {
+            p.is_BBL_printer() = machine.bbl;
+            p.apply(model, config);
+            return BrimAndGcode(Test::gcode(p));
+        };
+        slice(print);
+        if (change == "copy moved")
+            model.objects.back()->instances.front()->set_offset(model.objects.back()->instances.front()->get_offset() + Vec3d(7., 3., 0.));
+        else if (change == "tower offset")
+            model.objects.front()->config.set_key_value("prime_tower_offset_y", new ConfigOptionFloat(5.));
+        else if (change == "brim width")
+            config.set_deserialize_strict("prime_tower_brim_width", "1");
+        else if (change == "tower width")
+            config.set_deserialize_strict("prime_tower_width", "45");
+        else
+            config.set_deserialize_strict("prime_tower_per_object", change == "on" ? "1" : "0");
+        const BrimAndGcode again = slice(print);
+        Print              fresh_print;
+        const BrimAndGcode fresh = slice(fresh_print);
+        REQUIRE_FALSE(fresh.brim.empty());
+        CHECK((again.brim == fresh.brim));
+        CHECK((again.all == fresh.all));
+    }
+}
+
+// Flush into infill / objects needs the plate's tower. In a copy's own turn nothing is flushed into it, yet the tool order
+// left out the filaments of all it might have taken: the second object printed in the first one's.
+TEST_CASE("By object without a plate tower, flush into infill and objects changes no filament", "[ObjectTowers][FlushInto]")
+{
+    // Extruding moves per block, tool and feature, the prime tower's left out.
+    using Uses             = std::map<std::tuple<size_t, int, std::string>, size_t>;
+    const auto uses_of     = [](const std::string &gcode) {
+        Uses               out;
+        size_t             block = 0;
+        int                tool  = 0;
+        std::string        type;
+        std::istringstream lines(gcode);
+        for (std::string line; std::getline(lines, line);) {
+            if (line.find("move to origin position for next object") != std::string::npos)
+                ++block;
+            if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0)
+                type = line.substr(line.find(':') + 1);
+            else if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9') {
+                if (const int t = std::atoi(line.c_str() + 1); t < 2) // Bambu templates use T255 and T1000
+                    tool = t;
+            } else if (line.rfind("G1 ", 0) == 0 && line.find(" X") != std::string::npos && line.find(" E") != std::string::npos &&
+                       line.find(" E-") == std::string::npos && type.find("rime tower") == std::string::npos && !type.empty() &&
+                       type.find("Custom") == std::string::npos)
+                ++out[{ block, tool, type }];
+        }
+        return out;
+    };
+    const Machine *machine    = GENERATE(&U1, &X1C);
+    const bool     per_object = GENERATE(false, true);
+    INFO(machine->printer << ", prime tower per object " << per_object);
+    const auto slice = [&](const char *key) {
+        Print print;
+        Model model;
+        // One object of two colours, and one all in filament 2.
+        add_row(model, *machine, { 2, 2 }, 110.);
+        model.objects.back()->config.set("wall_filament", 2);
+        DynamicPrintConfig cfg = machine_config(*machine, per_object, true, per_object);
+        // One shell layer each, so the 1 mm cubes have sparse infill for a flush to take.
+        cfg.set_deserialize_strict({ { "flush_into_support", "0" }, { "sparse_infill_density", "20%" },
+                                     { "top_shell_layers", "1" }, { "bottom_shell_layers", "1" },
+                                     { "top_shell_thickness", "0" }, { "bottom_shell_thickness", "0" } });
+        if (key != nullptr)
+            cfg.set_deserialize_strict({ { key, "1" } });
+        process(print, model, cfg, *machine);
+        REQUIRE_FALSE(print.has_wipe_tower());
+        CHECK(print.object_wipe_towers().size() == (per_object ? 1 : 0));
+        return uses_of(Test::gcode(print));
+    };
+    const Uses off = slice(nullptr);
+    size_t     first[2] = { 0, 0 }, second[2] = { 0, 0 }, sparse = 0;
+    for (const auto &[use, moves] : off) {
+        (std::get<0>(use) == 0 ? first : second)[std::get<1>(use)] += moves;
+        if (std::get<2>(use).find("Sparse infill") != std::string::npos)
+            sparse += moves;
+    }
+    REQUIRE(sparse > 0);
+    CHECK(first[0] > 0);
+    CHECK(first[1] > 0);
+    CHECK(second[0] == 0);
+    CHECK(second[1] > 0);
+    CHECK(slice("flush_into_objects") == off);
+    CHECK(slice("flush_into_infill") == off);
+}
+
+// The same by layer: a nozzle per filament, a Bambu chute, and one extruder for all filaments.
+TEST_CASE("By layer without a tower, flush into infill and objects changes no filament", "[FlushInto]")
+{
+    // Extruding moves per tool and feature.
+    using Uses         = std::map<std::pair<int, std::string>, size_t>;
+    const auto uses_of = [](const std::string &gcode) {
+        Uses               out;
+        int                tool = 0;
+        std::string        type;
+        std::istringstream lines(gcode);
+        for (std::string line; std::getline(lines, line);) {
+            if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0)
+                type = line.substr(line.find(':') + 1);
+            else if (line.size() > 1 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9') {
+                if (const int t = std::atoi(line.c_str() + 1); t < 2) // Bambu templates use T255 and T1000
+                    tool = t;
+            } else if (line.rfind("G1 ", 0) == 0 && line.find(" X") != std::string::npos && line.find(" E") != std::string::npos &&
+                     line.find(" E-") == std::string::npos && !type.empty() && type.find("Custom") == std::string::npos)
+                ++out[{ tool, type }];
+        }
+        return out;
+    };
+    const Machine *machine = GENERATE(&U1, &X1C, &Voron);
+    // Infill filaments; the walls print in filament 1, or in 2 as well for the last cube.
+    const auto plate = GENERATE(table<std::string, std::vector<int>, bool>({
+        { "one object of two colours", { 2 }, false },
+        { "two objects of one colour each", { 1, 2 }, true },
+        { "two objects, filament 2 in the infill of one", { 1, 2 }, false } }));
+    INFO(machine->printer << ", " << std::get<0>(plate));
+    const auto slice = [&](const char *key) {
+        Print print;
+        Model model;
+        add_row(model, *machine, std::get<1>(plate), 60.);
+        if (std::get<2>(plate))
+            model.objects.back()->config.set("wall_filament", 2);
+        DynamicPrintConfig cfg = machine_config(*machine, false, false, false);
+        // One shell layer each, so the 1 mm cubes have sparse infill for a flush to take.
+        cfg.set_deserialize_strict({ { "flush_into_support", "0" }, { "sparse_infill_density", "20%" },
+                                     { "top_shell_layers", "1" }, { "bottom_shell_layers", "1" },
+                                     { "top_shell_thickness", "0" }, { "bottom_shell_thickness", "0" } });
+        if (key != nullptr)
+            cfg.set_deserialize_strict({ { key, "1" } });
+        process(print, model, cfg, *machine);
+        REQUIRE_FALSE(print.has_wipe_tower());
+        return uses_of(Test::gcode(print));
+    };
+    const Uses off       = slice(nullptr);
+    size_t     moves[2]  = { 0, 0 }, sparse[2] = { 0, 0 };
+    for (const auto &[use, count] : off) {
+        REQUIRE(use.first < 2);
+        moves[use.first] += count;
+        if (use.second.find("Sparse infill") != std::string::npos)
+            sparse[use.first] += count;
+    }
+    CHECK(moves[0] > 0);
+    CHECK(moves[1] > 0);
+    CHECK(sparse[1] > 0);
+    CHECK(slice("flush_into_objects") == off);
+    CHECK(slice("flush_into_infill") == off);
+}
+
+// ---------------------------------------------------------------------------------------------
+// "No sparse layers" by object: how far the head comes down beside a part already printed.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+const Machine CC{ "Elegoo", "Elegoo Centauri Carbon 0.4 nozzle", "0.20mm Standard @Elegoo CC 0.4 nozzle", "Elegoo PLA @ECC", { 128., 128. }, { 30., 200. }, false };
+
+// A 20 x 20 mm block: `base` mm in filament 1, then 1 mm with its halves in filaments 1 and 2. The first change of filament is
+// `base` mm up; with 0 every layer has both.
+ModelObject *add_two_colour_top(Model &model, const std::string &name, double base, const Vec2d &pos)
+{
+    ModelObject *object = model.add_object();
+    object->name        = name;
+    const auto part = [object](const Vec3d &size, const Vec3d &at, int filament) {
+        TriangleMesh box = make_cube(size.x(), size.y(), size.z());
+        box.translate(at.cast<float>());
+        ModelVolume *volume = object->add_volume(box);
+        volume->name        = "part" + std::to_string(object->volumes.size());
+        volume->config.set("extruder", filament);
+    };
+    if (base > 0.)
+        part({ 20., 20., base }, { 0., 0., 0. }, 1);
+    part({ 10., 20., 1. }, { 0., 0., base }, 1);
+    part({ 10., 20., 1. }, { 10., 0., base }, 2);
+    place(object, pos);
+    return object;
+}
+
+// How far below the top of what its block has printed the prime tower is printed, at worst.
+double tower_below_the_part(const std::string &block)
+{
+    bool               in_tower = false;
+    double             z = 0., top = 0., worst = 0.;
+    std::istringstream lines(block);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.find("WIPE_TOWER_START") != std::string::npos)
+            in_tower = true;
+        else if (line.find("WIPE_TOWER_END") != std::string::npos)
+            in_tower = false;
+        if (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0)
+            continue;
+        line.resize(std::min(line.size(), line.find(';')));
+        if (const size_t at = line.find(" Z"); at != std::string::npos)
+            z = std::atof(line.c_str() + at + 2);
+        const size_t e = line.find(" E");
+        if (e == std::string::npos || std::atof(line.c_str() + e + 2) <= 0. || (line.find(" X") == std::string::npos && line.find(" Y") == std::string::npos))
+            continue;
+        if (in_tower)
+            worst = std::max(worst, top - z);
+        else
+            top = std::max(top, z);
+    }
+    return worst;
+}
+
+std::string printed_lines(const std::string &gcode)
+{
+    std::string        out;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);)
+        if (!line.empty() && line.front() != ';')
+            out += line + "\n";
+    return out;
+}
+
+bool noticed_no_sparse_layers(const Print &print)
+{
+    for (PrintStep step : { psWipeTower, psSkirtBrim })
+        for (const PrintStateBase::Warning &w : print.step_state_with_warnings(step).warnings)
+            if (w.current && w.message.find("No sparse layers") != std::string::npos)
+                return true;
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Object towers: No sparse layers does not take the head down beside the object", "[ObjectTowers][NoSparseLayers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC, &Voron }) {
+        DYNAMIC_SECTION(m->printer)
+        {
+            std::string printed[2];
+            for (const bool no_sparse : { false, true }) {
+                INFO("no sparse layers " << no_sparse);
+                Print print;
+                Model model;
+                for (int i = 0; i < 2; ++i)
+                    add_two_colour_top(model, "block" + std::to_string(i), 6., Vec2d(m->bed_center.x() - 55. + 110. * i, m->bed_center.y()));
+                DynamicPrintConfig cfg = machine_config(*m, true);
+                cfg.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", no_sparse ? "1" : "0" } });
+                process(print, model, cfg, *m);
+                REQUIRE(print.object_wipe_towers().size() == 2);
+                const std::string gcode = Test::gcode(print);
+                size_t            with_tower = 0;
+                for (const std::string &block : blocks_of(gcode)) {
+                    with_tower += count_of(block, TOWER_START) > 0 ? 1 : 0;
+                    CHECK(tower_below_the_part(block) < 0.3);
+                }
+                CHECK(with_tower == 2);
+                // The option has no effect, and that is said.
+                CHECK(noticed_no_sparse_layers(print) == no_sparse);
+                printed[no_sparse] = printed_lines(gcode);
+            }
+            CHECK(printed[0] == printed[1]);
+        }
+    }
+}
+
+TEST_CASE("Object towers: no notice when No sparse layers has nothing to leave out", "[ObjectTowers][NoSparseLayers]")
+{
+    // Both filaments on every layer, the first included (add_cube's bottom surface prints in the wall filament).
+    Print print;
+    Model model;
+    for (int i = 0; i < 2; ++i)
+        add_two_colour_top(model, "block" + std::to_string(i), 0., Vec2d(U1.bed_center.x() - 55. + 110. * i, U1.bed_center.y()));
+    DynamicPrintConfig cfg = machine_config(U1, true);
+    cfg.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", "1" } });
+    process(print, model, cfg, U1);
+    REQUIRE(print.object_wipe_towers().size() == 2);
+    CHECK_FALSE(noticed_no_sparse_layers(print));
+}
+
+// One copy printed by object has the plate's tower, which "No sparse layers" does keep low: the same rule as by layer.
+TEST_CASE("One object printed by object is kept clear of a low prime tower", "[ObjectTowers][NoSparseLayers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC }) {
+        for (const bool by_object : { false, true }) {
+            for (const bool per_object : { false, true }) {
+                DYNAMIC_SECTION(m->printer << (by_object ? ", by object" : ", by layer") << (per_object ? ", tower per object" : ""))
+                {
+                    DynamicPrintConfig cfg = machine_config(*m, per_object, by_object);
+                    cfg.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", "1" }, { "skirt_loops", "0" } });
+                    // 8 mm from the tower.
+                    {
+                        Print print;
+                        Model model;
+                        add_two_colour_top(model, "block", 6., Vec2d(128., 128.));
+                        cfg.set_deserialize_strict({ { "wipe_tower_x", 160. }, { "wipe_tower_y", 110. } });
+                        const StringObjectException error = apply_validate(print, model, cfg, *m);
+                        INFO(error.string);
+                        CHECK(error.string.find("No sparse layers") != std::string::npos);
+                        // Also where the check before slicing was not asked.
+                        print.set_status_silent();
+                        CHECK_THROWS_AS(print.process(), Slic3r::SlicingError);
+                    }
+                    // Far from the tower, and lower than the rod: the tower stays low.
+                    {
+                        Print print;
+                        Model model;
+                        add_two_colour_top(model, "block", 6., Vec2d(200., 60.));
+                        cfg.set_deserialize_strict({ { "wipe_tower_x", 40. }, { "wipe_tower_y", 200. } });
+                        process(print, model, cfg, *m);
+                        REQUIRE(print.has_wipe_tower());
+                        CHECK(tower_below_the_part(Test::gcode(print)) > 5.);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Where a tower stands: clear of supports and raft, and room for the skirt.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// A 40 x 40 x 2 mm plate on a 10 x 10 mm foot 4 mm high, both halved in filaments 1 and 2. (Not lower: organic supports
+// under an overhang 2 mm up fail at random, with or without a tower.)
+void add_table(Model &model, const std::string &name, const Vec2d &pos)
+{
+    ModelObject *object = model.add_object();
+    object->name        = name;
+    for (int filament : { 1, 2 })
+        for (const auto &[half, z, height] : { std::make_tuple(5., 0., 4.), std::make_tuple(20., 4., 2.) }) {
+            TriangleMesh box = make_cube(half, 2. * half, height);
+            box.translate(Vec3f(filament == 1 ? float(-half) : 0.f, float(-half), float(z)));
+            ModelVolume *volume = object->add_volume(box);
+            volume->name        = "part" + std::to_string(object->volumes.size());
+            volume->config.set("extruder", filament);
+        }
+    place(object, pos);
+}
+
+// The extruded lines of a feature by print height, bed coordinates (scaled), from Bambu and compatible tags.
+std::map<int, Polylines> lines_of(const std::string &gcode, const std::string &feature)
+{
+    std::map<int, Polylines> out;
+    std::string              type;
+    double                   x = 0., y = 0., z = 0.;
+    std::istringstream       lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";TYPE:", 0) == 0 || line.rfind("; FEATURE:", 0) == 0)
+            type = line.substr(line.find(':') + 1);
+        if (line.size() < 3 || line[0] != 'G' || line[1] < '0' || line[1] > '3' || line[2] != ' ')
+            continue;
+        line.resize(std::min(line.size(), line.find(';')));
+        std::istringstream words(line);
+        double             nx = x, ny = y, e = 0.;
+        for (std::string word; words >> word;) {
+            const double value = std::atof(word.c_str() + 1);
+            switch (word.front()) {
+            case 'X': nx = value; break;
+            case 'Y': ny = value; break;
+            case 'Z': z = value; break;
+            case 'E': e = value; break;
+            default: break;
+            }
+        }
+        if (e > 0. && (nx != x || ny != y) && type.find(feature) != std::string::npos)
+            out[int(std::lround(z * 100.))].emplace_back(Points{ Point::new_scale(x, y), Point::new_scale(nx, ny) });
+        x = nx;
+        y = ny;
+    }
+    return out;
+}
+
+// The length (mm) of support or raft printed inside a tower's outline on the same layer, over the copies' blocks.
+double support_inside_towers(const std::string &gcode)
+{
+    double length = 0.;
+    for (const std::string &block : blocks_of(gcode)) {
+        std::map<int, Polylines> support = lines_of(block, "upport");
+        for (const auto &[z, tower] : lines_of(block, "rime tower")) {
+            Points points;
+            for (const Polyline &line : tower)
+                append(points, line.points);
+            const Polygon outline = Geometry::convex_hull(points);
+            if (outline.points.size() < 3)
+                continue;
+            for (const Polyline &line : intersection_pl(support[z], outline))
+                length += unscale<double>(line.length());
+        }
+    }
+    return length;
+}
+
+bool warned(const Print &print, const std::string &text)
+{
+    for (PrintStep step : { psWipeTower, psSkirtBrim })
+        for (const PrintStateBase::Warning &w : print.step_state_with_warnings(step).warnings)
+            if (w.current && w.message.find(text) != std::string::npos)
+                return true;
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Object towers: a tower stands clear of its object's supports and raft", "[ObjectTowers]")
+{
+    using Items = std::vector<std::pair<std::string, std::string>>;
+    const std::vector<std::pair<std::string, Items>> cases = {
+        { "supports, no brim", { { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "brim_type", "no_brim" }, { "support_expansion", "4" } } },
+        { "supports, brim", { { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_expansion", "8" } } },
+        { "tree supports, no brim", { { "enable_support", "1" }, { "support_type", "tree(auto)" }, { "brim_type", "no_brim" } } },
+        { "raft, no brim", { { "raft_layers", "3" }, { "brim_type", "no_brim" }, { "raft_first_layer_expansion", "5" } } },
+    };
+    for (const Machine *m : { &X1C, &U1, &CC })
+        for (const auto &[name, items] : cases) {
+            DYNAMIC_SECTION(m->printer << ", " << name)
+            {
+                DynamicPrintConfig cfg = machine_config(*m, true);
+                for (const auto &[key, value] : items)
+                    cfg.set_deserialize_strict(key, value);
+                Print print;
+                Model model;
+                for (const double at : { -58., 58. }) {
+                    const std::string object = "object" + std::to_string(int(at));
+                    // The raft goes round what stands on the bed: a block, not the table's narrow foot.
+                    if (cfg.opt_int("raft_layers") > 0)
+                        add_two_colour_top(model, object, 0., m->bed_center + Vec2d(at, at));
+                    else
+                        add_table(model, object, m->bed_center + Vec2d(at, at));
+                }
+                process(print, model, cfg, *m);
+                REQUIRE(print.object_wipe_towers().size() == 2);
+                const std::string gcode = Test::gcode(print);
+                CHECK_FALSE(lines_of(gcode, "upport").empty());
+                CHECK_FALSE(lines_of(gcode, "rime tower").empty());
+                CHECK(support_inside_towers(gcode) == 0.);
+            }
+        }
+}
+
+// Tree supports whose brim reaches farther than the settings tell before slicing: the tower is left out, and that is said.
+TEST_CASE("Object towers: no tower where supports turn out to stand", "[ObjectTowers]")
+{
+    DynamicPrintConfig cfg = machine_config(U1, true);
+    cfg.set_deserialize_strict({ { "enable_support", "1" }, { "support_type", "tree(auto)" }, { "support_style", "tree_slim" },
+                                 { "tree_support_auto_brim", "0" }, { "tree_support_brim_width", "20" }, { "brim_type", "no_brim" } });
+    Print print;
+    Model model;
+    add_table(model, "table0", U1.bed_center - Vec2d(58., 58.));
+    add_table(model, "table1", U1.bed_center + Vec2d(58., 58.));
+    process(print, model, cfg, U1);
+    CHECK(print.object_wipe_towers().empty());
+    CHECK(warned(print, "supports or a raft stand in its place"));
+    CHECK(support_inside_towers(Test::gcode(print)) == 0.);
+}
+
+TEST_CASE("Object towers: arrange keeps the room for supports and raft too", "[ObjectTowers]")
+{
+    Model model;
+    add_tall_cubes(model, X1C, 1);
+    ModelObject       &object = *model.objects.front();
+    DynamicPrintConfig cfg    = machine_config(X1C, true);
+    cfg.set_deserialize_strict({ { "brim_type", "no_brim" }, { "enable_support", "0" }, { "support_type", "normal(auto)" },
+                                 { "support_expansion", "4" }, { "raft_expansion", "1.5" }, { "raft_first_layer_expansion", "5" } });
+    const auto unit_length = [&object](const DynamicPrintConfig &config) {
+        ArrangePolygon ap = get_instance_arrange_poly(object.instances.front(), config);
+        REQUIRE(reserve_object_prime_tower(ap, object, config));
+        const Point size = get_extents(ap.poly.contour).size();
+        return unscale<double>(std::max(size.x(), size.y()));
+    };
+    const double plain = unit_length(cfg);
+    object.config.set_key_value("raft_layers", new ConfigOptionInt(2));
+    CHECK(unit_length(cfg) == Approx(plain + 6.5).margin(0.01));
+    object.config.erase("raft_layers");
+    object.config.set_key_value("enable_support", new ConfigOptionBool(true));
+    CHECK(unit_length(cfg) == Approx(plain + 11.).margin(0.01));
+}
+
+TEST_CASE("Object towers: the skirt round a tower stays on the plate", "[ObjectTowers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC })
+        for (const bool per_object : { false, true })
+            for (const char *min_length : { "0", "30" }) {
+                DYNAMIC_SECTION(m->printer << (per_object ? ", skirt per object" : ", combined skirt") << ", at least " << min_length << " mm of filament")
+                {
+                    DynamicPrintConfig cfg = machine_config(*m, true);
+                    cfg.set_deserialize_strict({ { "skirt_type", per_object ? "perobject" : "combined" }, { "skirt_loops", per_object ? "1" : "2" },
+                                                 { "skirt_distance", per_object ? "9" : "2" }, { "skirt_height", "1" },
+                                                 { "min_skirt_length", per_object ? "0" : min_length } });
+                    // The first copy near the left edge: its own skirt stays on the plate, one round a tower behind it would not.
+                    Print print;
+                    Model model;
+                    for (const double x : { per_object ? 25. : 17., 200. }) {
+                        ModelObject *object = add_cube(model, "cube" + std::to_string(int(x)), 2, Vec3f(1.f, 1.f, 0.25f));
+                        place(object, Vec2d(x, m->bed_center.y()));
+                    }
+                    process(print, model, cfg, *m);
+                    CHECK(print.object_wipe_towers().size() == 2);
+                    const BoundingBoxf bed(print.config().printable_area.values);
+                    size_t             loops = 0;
+                    BoundingBoxf       laid;
+                    for (const auto &[z, lines] : lines_of(Test::gcode(print), "kirt"))
+                        for (const Polyline &line : lines) {
+                            ++loops;
+                            for (const Point &point : line.points)
+                                laid.merge(unscale(point));
+                        }
+                    REQUIRE(loops > 0);
+                    CHECK(laid.min.x() >= bed.min.x());
+                    CHECK(laid.min.y() >= bed.min.y());
+                    CHECK(laid.max.x() <= bed.max.x());
+                    CHECK(laid.max.y() <= bed.max.y());
+                }
+            }
+}
+
+TEST_CASE("Object towers: no tower where its skirt would leave the plate, and that is said", "[ObjectTowers]")
+{
+    DynamicPrintConfig cfg = machine_config(U1, true);
+    cfg.set_deserialize_strict({ { "skirt_type", "combined" }, { "skirt_loops", "1" }, { "skirt_height", "1" }, { "skirt_distance", "110" } });
+    Print print;
+    Model model;
+    add_row(model, U1, { 2, 2 }, 40.);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(apply_validate(print, model, cfg, U1, &warnings).string.empty());
+    CHECK(print.plan_object_towers().towers.size() == 2);
+    for (const ObjectTowerPlacement &tower : print.plan_object_towers().towers)
+        CHECK_FALSE(tower.placed);
+    CHECK(std::count_if(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
+              return w.string.find("the skirt around the tower would leave the plate") != std::string::npos;
+          }) == 2);
+}
+
+TEST_CASE("Object towers: the path conflict check knows them", "[ObjectTowers]")
+{
+    for (const Machine *m : { &X1C, &U1, &CC, &Voron }) {
+        DYNAMIC_SECTION(m->printer)
+        {
+            Print print;
+            Model model;
+            add_row(model, *m, { 2, 2 }, 110.);
+            process(print, model, machine_config(*m, true), *m);
+            const std::vector<ConflictTower> towers = print.conflict_towers();
+            REQUIRE(towers.size() == 2);
+            // Nothing to report on a plate that is right.
+            CHECK_FALSE(print.get_conflict_result().has_value());
+            const PrintObjectPtrs objects = print.objects_mutable();
+            CHECK_FALSE(ConflictChecker::find_inter_of_lines_in_diff_objs(objects, towers).has_value());
+
+            // The second tower on its own copy, on the other copy, and on the other tower.
+            const auto reported = [&](const Vec2d &pos) {
+                FakeWipeTower moved = *towers[1].walls;
+                moved.set_pos(pos.cast<float>());
+                return ConflictChecker::find_inter_of_lines_in_diff_objs(objects, { towers[0], { &moved, towers[1].instance } });
+            };
+            for (const ConflictTower &copy : towers) {
+                const Vec3d             centre   = copy.instance->model_instance->get_offset();
+                const ConflictResultOpt conflict = reported(Vec2d(centre.x() - 5., centre.y() - 5.));
+                REQUIRE(conflict.has_value());
+                CHECK(conflict->_objName1 == "WipeTower");
+                CHECK(conflict->_obj1 == nullptr);
+                CHECK(conflict->_obj2 == copy.instance);
+                CHECK(conflict->_objName2 == copy.instance->model_instance->get_object()->name);
+            }
+            const ConflictResultOpt conflict = reported(towers[0].walls->pos.cast<double>() + Vec2d(3., 3.));
+            REQUIRE(conflict.has_value());
+            CHECK(conflict->_objName1 == "WipeTower");
+            CHECK(conflict->_obj2 != nullptr);
+        }
     }
 }

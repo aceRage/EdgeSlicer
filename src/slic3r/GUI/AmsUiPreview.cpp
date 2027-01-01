@@ -3,6 +3,7 @@
 #include "AMSDryCtrlDialog.hpp"
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
+#include "PretendPrinter.hpp"
 #include "Widgets/AMSControl.hpp"
 #include "Widgets/AMSDualView.hpp"
 #include "Widgets/StateColor.hpp"
@@ -27,37 +28,6 @@
 namespace Slic3r { namespace GUI {
 
 namespace {
-
-// A made-up H2D push: an AMS 2 Pro and an AMS on the right (main) extruder, an AMS HT drying on
-// the left (deputy) one, both external spools, the left extruder loaded from the HT and the right
-// one from A2. Only fields the parser reads.
-const char *k_h2d_push = R"({"print":{
-  "command":"push_status","msg":0,"sequence_id":"1",
-  "cfg":"0","fun":"0","aux":"0","stat":"0","fun2":"20",
-  "device":{"extruder":{"state":2,"info":[
-     {"id":0,"info":2,"temp":14418140,"snow":1,"spre":65535,"star":65535,"hnow":0,"htar":0,"stat":0},
-     {"id":1,"info":2,"temp":14418140,"snow":32768,"spre":65535,"star":65535,"hnow":1,"htar":1,"stat":0}]}},
-  "ams":{"ams_exist_bits":"13","tray_exist_bits":"100FE","tray_is_bbl_bits":"100FE","tray_read_done_bits":"100FE",
-    "tray_now":"1","tray_tar":"255","version":3,
-    "ams":[
-      {"id":"0","info":"3","humidity":"4","humidity_raw":"20","temp":"25.5","dry_time":0,"tray":[
-        {"id":"0"},
-        {"id":"1","tray_type":"PLA","tray_info_idx":"GFA00","tray_color":"00AE42FF","tag_uid":"1234567890ABCDEF","remain":80},
-        {"id":"2","tray_type":"PLA","tray_info_idx":"GFA00","tray_color":"56B7E6FF","tag_uid":"1234567890ABCDEF","remain":60},
-        {"id":"3","tray_type":"PLA","tray_info_idx":"GFA00","tray_color":"F4EE2AFF","tag_uid":"1234567890ABCDEF","remain":40}]},
-      {"id":"1","info":"1","humidity":"3","temp":"24.0","dry_time":0,"tray":[
-        {"id":"0","tray_type":"PETG","tray_info_idx":"GFG00","tray_color":"000000FF","tag_uid":"0000000000000000"},
-        {"id":"1","tray_type":"PETG","tray_info_idx":"GFG00","tray_color":"FFFFFFFF","tag_uid":"0000000000000000"},
-        {"id":"2","tray_type":"ABS","tray_info_idx":"GFB00","tray_color":"C12E1FFF","tag_uid":"0000000000000000"},
-        {"id":"3","tray_type":"TPU","tray_info_idx":"GFU01","tray_color":"8E9089FF","tag_uid":"0000000000000000"}]},
-      {"id":"128","info":"840124","humidity":"4","humidity_raw":"21","temp":"44.0","dry_time":615,
-       "dry_setting":{"dry_filament":"PLA","dry_temperature":45,"dry_duration":24},"dry_sf_reason":[6],"tray":[
-        {"id":"0","tray_type":"PLA","tray_info_idx":"GFA00","tray_color":"E0201DFF","tag_uid":"1234567890ABCDEF"}]}
-    ]},
-  "vir_slot":[
-    {"id":"254","tray_type":"","tray_color":"00000000"},
-    {"id":"255","tray_type":"PETG","tray_info_idx":"GFG00","tray_color":"FFFFFFFF"}]
-}})";
 
 #ifdef _WIN32
 bool looks_blank(const wxBitmap &bmp)
@@ -170,7 +140,7 @@ bool run_ams_ui_preview_if_asked()
     auto obj = std::make_unique<MachineObject>(nullptr, "preview-h2d", "PREVIEW00000000", "0.0.0.0");
     obj->printer_type = "O1D";
     try {
-        obj->parse_json(k_h2d_push);
+        obj->parse_json(PretendPrinter::h2d_made_up_push());
     } catch (...) {
         BOOST_LOG_TRIVIAL(error) << "AMS preview: parse_json threw";
     }

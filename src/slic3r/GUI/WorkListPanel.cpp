@@ -1,18 +1,29 @@
 #include "WorkListPanel.hpp"
+#include "slic3r/GUI/AgentPicker.hpp"
 
 #include "GUI.hpp"
 #include "GcodeArchive.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "format.hpp"
 #include "RemoteAccess.hpp"
 #include "RemoteHub.hpp"
+#include "RemoteSend.hpp"
+#include "SnapmakerLan.hpp"
+#include "AgentLaunch.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "slic3r/Utils/BambuConnect.hpp"
+#include "slic3r/Utils/WorkListDispatch.hpp"
 #include "slic3r/GUI/Widgets/WebView.hpp"
 #include "slic3r/Utils/HubHomeLogic.hpp"
 #include "slic3r/Utils/PrintersMonitor.hpp"
 #include "slic3r/Utils/WorkListAdd.hpp"
 #include "libslic3r/Utils.hpp"
 
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
+#include <boost/nowide/convert.hpp>
 #include <wx/dnd.h>
 #include <wx/filedlg.h>
 #include <wx/sizer.h>
@@ -58,7 +69,7 @@ static std::string error_of(const std::pair<int, std::string>& res)
 {
     const json j = parse_body(res.second);
     if (j.is_object() && j.contains("error") && j["error"].is_string()) return j["error"].get<std::string>();
-    return res.first == 0 || res.first == 502 ? "The phone hub did not answer." : "The hub refused (" + std::to_string(res.first) + ").";
+    return res.first == 0 || res.first == 502 ? _u8L("The phone hub did not answer.") : GUI::format(_u8L("The hub refused (%1%)."), res.first);
 }
 
 namespace {
@@ -220,7 +231,12 @@ void WorkListPanel::OnScriptMessage(wxWebViewEvent& evt)
     const std::string  raw = evt.GetString().ToUTF8().data();
     const WLP::Message m   = WLP::parse_message(raw);
     switch (m.kind) {
-    case WLP::Message::Kind::Get: get_list(); break;
+    case WLP::Message::Kind::Get:
+        // The Snapmaker printers on this network, as the phone's list looks for them: while the tab is open.
+        if (m_shown && !RemoteHub::no_hub()) SnapmakerLan::search_in_background();
+        get_list();
+        break;
+    case WLP::Message::Kind::AddAddress: add_address(m.address); break;
     case WLP::Message::Kind::History: get_history(); break;
     case WLP::Message::Kind::Pause: call("pause", "POST", "/pause", json{ { "paused", m.paused } }); break;
     case WLP::Message::Kind::Plate: call("plate", "POST", "/printers/" + encode_segment(m.id) + "/plate_clear", json::object()); break;
@@ -235,6 +251,36 @@ void WorkListPanel::OnScriptMessage(wxWebViewEvent& evt)
         break;
     }
     case WLP::Message::Kind::Drag: show_drop_overlay(); break;
+    case WLP::Message::Kind::StartPreview: start_preview(m.id, m.printer, m.body); break;
+    case WLP::Message::Kind::Start: {
+        // The hub decides (manual start rules, the click's plate token) and hands the send to this
+        // window or another live one; the page hears the hub's word, then follows the list.
+        json body            = m.body;
+        body["instance_pid"] = (long long) wxGetProcessId();
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: Start asked for job " << m.id;
+        call("start", "POST", "/jobs/" + m.id + "/start", body);
+        break;
+    }
+    case WLP::Message::Kind::HandOff: {
+        const std::string id  = m.id;
+        const long long   rev = m.rev;
+        CallAfter([this, id, rev]() { hand_off(id, rev); });
+        break;
+    }
+    case WLP::Message::Kind::Export: {
+        const std::string id = m.id;
+        CallAfter([this, id]() { export_file(id); });
+        break;
+    }
+    case WLP::Message::Kind::Requeue: call("requeue", "POST", "/jobs/" + m.id + "/requeue", json{ { "rev", m.rev } }); break;
+    case WLP::Message::Kind::Printed: call("printed", "POST", "/jobs/" + m.id + "/printed", json{ { "rev", m.rev } }); break;
+    // PR 7: the auto-start switch (the page showed the enable warning first), a paused lane, quiet hours.
+    case WLP::Message::Kind::Rule:
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: automatic start " << (m.body.value("auto_start", false) ? "on" : "off") << " asked for " << m.id;
+        call("rule", "POST", "/printers/" + encode_segment(m.id) + "/rule", m.body);
+        break;
+    case WLP::Message::Kind::Resume: call("resume", "POST", "/printers/" + encode_segment(m.id) + "/resume", m.body); break;
+    case WLP::Message::Kind::Settings: call("settings", "POST", "/settings", m.body); break;
     case WLP::Message::Kind::Invalid:
         if (raw.compare(0, 9, "worklist_") == 0)
             BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: refused message \"" << raw.substr(0, 80) << "\"";
@@ -317,6 +363,169 @@ void WorkListPanel::call(const std::string& action, const std::string& method, c
     }).detach();
 }
 
+void WorkListPanel::add_address(const std::string& address)
+{
+    std::weak_ptr<bool> alive = m_alive;
+    std::thread([this, alive, address]() {
+        json answer = { { "action", "address" }, { "ok", false } };
+        if (RemoteHub::no_hub()) {
+            answer["error"] = "The Work List belongs to the main EdgeSlicer install; this copy can only show it.";
+        } else {
+            SnapmakerLan::Device d;
+            std::string          error;
+            bool                 ok = false;
+            try { ok = SnapmakerLan::add(address, 80, d, error); } catch (...) {}
+            answer["ok"] = ok;
+            if (ok) answer["message"] = "Added " + (d.name.empty() ? d.ip : d.name) + ". It appears here within a few seconds.";
+            else answer["error"] = error.empty() ? std::string("The printer could not be added.") : error;
+        }
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: printer address entered -> " << (answer["ok"].get<bool>() ? "added" : "refused");
+        RemoteAccess::post_to_app([this, alive, answer]() {
+            auto a = alive.lock();
+            if (!a || !*a) return;
+            RunPageScript("__worklistDone", answer);
+            get_list();
+        });
+    }).detach();
+}
+
+// ---- PR 5: Start's confirm sheet, Hand off, Export ----------------------------------------------------
+
+// The job's file as the hub keeps it (loopback): {path, name, size, job, target_printer ...}, or an
+// error sentence.
+static json worklist_payload_info(const std::string& job_id, std::string& error)
+{
+    std::pair<int, std::string> res { 503, "" };
+    try { res = RemoteHub::worklist_call("GET", "/jobs/" + job_id + "/payload"); } catch (...) {}
+    const json b = parse_body(res.second);
+    if (res.first != 200 || !b.is_object()) {
+        error = error_of(res);
+        return json();
+    }
+    return b;
+}
+
+void WorkListPanel::start_preview(const std::string& job_id, const std::string& printer_in, const json& overrides)
+{
+    std::weak_ptr<bool> alive = m_alive;
+    std::thread([this, alive, job_id, printer_in, overrides]() {
+        json        answer = { { "id", job_id }, { "ok", false } };
+        std::string error;
+        const json  info = worklist_payload_info(job_id, error);
+        if (info.is_object()) {
+            const json        job     = info.value("job", json::object());
+            const std::string printer = printer_in.empty() ? info.value("target_printer", std::string()) : printer_in;
+            answer["printer"]         = printer;
+            if (printer.empty()) {
+                answer["error"] = "Pick the printer this job should start on.";
+            } else {
+                const WorkListDispatch::SendPlan plan = WorkListDispatch::send_plan(job, printer, overrides, true);
+                RemoteSend::Request req;
+                req.plate              = -1;
+                req.printer            = printer;
+                req.mode               = "print";
+                req.name               = plan.name;
+                req.mapping            = plan.mapping;
+                req.complete_mapping   = !(overrides.is_object() && overrides.contains("mapping"));
+                req.ams_mapping        = plan.ams_mapping;
+                req.unload_at_end      = plan.unload_at_end;
+                req.bed_leveling       = plan.bed_leveling;
+                req.flow_cali          = plan.flow_cali;
+                req.timelapse          = plan.timelapse;
+                req.use_ams            = plan.use_ams;
+                req.nozzle_offset_cali = plan.nozzle_offset_cali;
+                req.worklist_job       = job_id;
+                GcodeArchive::Record payload;
+                payload.path = info.value("path", std::string());
+                payload.file = info.value("name", std::string());
+                payload.size = info.value("size", 0LL);
+                payload.json = WorkListDispatch::payload_sidecar(job, printer);
+                json                        sheet;
+                std::pair<int, std::string> rc(500, "not run");
+                try {
+                    rc = RemoteSend::preview_payload(req, payload, sheet);
+                } catch (const std::exception& e) {
+                    rc = { 500, e.what() };
+                } catch (...) {}
+                if (rc.first == 200) {
+                    answer["ok"]    = true;
+                    answer["sheet"] = sheet;
+                } else {
+                    answer["error"] = rc.second.empty() ? std::string("The printer could not be read for this job.") : rc.second;
+                    answer["status"] = rc.first;
+                }
+            }
+        } else {
+            answer["error"] = error;
+        }
+        BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: confirm sheet for job " << job_id << (answer["ok"].get<bool>() ? " ready" : " refused");
+        RemoteAccess::post_to_app([this, alive, answer]() {
+            auto a = alive.lock();
+            if (a && *a) RunPageScript("__worklistSheet", answer);
+        });
+    }).detach();
+}
+
+void WorkListPanel::hand_off(const std::string& job_id, long long rev)
+{
+    auto done = [this](bool ok, const std::string& text) {
+        RunPageScript("__worklistDone", json{ { "action", "handoff" }, { "ok", ok }, { "error", ok ? std::string() : text },
+                                              { "message", text } });
+    };
+    // Agent test mode: the hand-off opens bambu-connect:// in another program (as the plater's own).
+    if (Slic3r::AgentTestMode::refuse("Bambu Connect hand-off")) {
+        done(false, "Hand off is not available in this test copy.");
+        return;
+    }
+    if (BambuConnect::detect_installed() == BambuConnect::Installed::No) {
+        done(false, "Bambu Connect is not installed on this PC. Use Export to save the file instead.");
+        return;
+    }
+    std::string error;
+    const json  info = worklist_payload_info(job_id, error);
+    if (!info.is_object()) { done(false, error); return; }
+    const std::string dir = BambuConnect::prepare_temp_dir();
+    if (dir.empty()) { done(false, "Could not create a temporary folder for the file to send to Bambu Connect."); return; }
+    const std::string display = BambuConnect::display_name_for(info.value("name", std::string("job.gcode.3mf")));
+    const boost::filesystem::path src = boost::filesystem::path(boost::nowide::widen(info.value("path", std::string())));
+    const boost::filesystem::path dst = boost::filesystem::path(boost::nowide::widen(dir)) /
+                                        boost::filesystem::path(boost::nowide::widen(BambuConnect::temp_file_name_for(display)));
+    boost::system::error_code ec;
+    boost::filesystem::copy_file(src, dst, boost::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) { done(false, "The job's file could not be copied for Bambu Connect."); return; }
+    const std::string url = BambuConnect::build_import_url(boost::nowide::narrow(dst.wstring()), display);
+    BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: hand off job " << job_id << " to Bambu Connect, url length " << url.size();
+    if (!launch_default_browser(wxString::FromUTF8(url), wxBROWSER_NOBUSYCURSOR)) {
+        done(false, "Bambu Connect could not be opened.");
+        return;
+    }
+    // Given away: the job leaves the list for History (we cannot follow it).
+    call("handoff", "POST", "/jobs/" + job_id + "/handoff", json{ { "rev", rev } });
+}
+
+void WorkListPanel::export_file(const std::string& job_id)
+{
+    auto done = [this](bool ok, const std::string& text) {
+        RunPageScript("__worklistDone", json{ { "action", "export" }, { "ok", ok }, { "error", ok ? std::string() : text },
+                                              { "message", text } });
+    };
+    std::string error;
+    const json  info = worklist_payload_info(job_id, error);
+    if (!info.is_object()) { done(false, error); return; }
+    const std::string name = info.value("name", std::string("job.gcode"));
+    const bool        three = boost::algorithm::iends_with(name, ".gcode.3mf");
+    wxFileDialog dlg(this, _L("Export the job's file"), wxEmptyString, wxString::FromUTF8(name),
+                     three ? wxString("G-code 3MF (*.gcode.3mf)|*.gcode.3mf") : wxString("G-code (*.gcode)|*.gcode"),
+                     wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dlg.ShowModal() != wxID_OK) { done(false, "Export cancelled."); return; }
+    boost::system::error_code ec;
+    boost::filesystem::copy_file(boost::filesystem::path(boost::nowide::widen(info.value("path", std::string()))),
+                                 boost::filesystem::path(dlg.GetPath().ToStdWstring()), boost::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) { done(false, "The file could not be written: " + ec.message()); return; }
+    BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: exported job " << job_id;
+    done(true, "Exported " + into_u8(dlg.GetFilename()) + ". The job stays in the list until you remove it.");
+}
+
 void WorkListPanel::add_files(const std::string& printer_id)
 {
     // Every way out of here ends in a sentence on the page (__worklistDone with a message) and in a
@@ -335,7 +544,7 @@ void WorkListPanel::add_files(const std::string& printer_id)
     const long long ms     = (long long) std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     wxArrayString   picked;
     if (answer == wxID_OK)
-        dlg.GetPaths(picked);
+        AgentPicker::picked_paths(dlg, picked);
     std::vector<std::string> paths;
     for (const wxString& p : picked) paths.push_back(into_u8(p));
     BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): picker " << (answer == wxID_OK ? "OK" : "cancelled") << " after " << ms
@@ -351,7 +560,7 @@ void WorkListPanel::add_paths(const std::vector<std::string>& paths, const std::
 {
     if (RemoteHub::no_hub()) {
         BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: add files (" << from << "): refused, this copy does not own the hub";
-        json a = WLP::add_outcome(0, std::max<size_t>(paths.size(), 1), 0, "The Work List belongs to the main EdgeSlicer install; this copy can only show it.", false);
+        json a = WLP::add_outcome(0, std::max<size_t>(paths.size(), 1), 0, _u8L("The Work List belongs to the main EdgeSlicer install; this copy can only show it."), false);
         a["code"] = "read_only";
         RunPageScript("__worklistDone", a);
         return;
@@ -366,15 +575,16 @@ void WorkListPanel::add_paths(const std::vector<std::string>& paths, const std::
         long long rev = WorkListAdd::read_rev(hub);
         for (const std::string& path : paths) {
             if (rev < 0) {
-                first_error = "The phone hub did not answer.";
+                first_error = _u8L("The phone hub did not answer.");
                 break;
             }
-            const WLP::FileMeta meta = WLP::read_file_meta(path);
+            WLP::FileMeta meta = WLP::read_file_meta(path);
+            WLP::check_amounts(meta, path);
             // A file whose model is not known can only go to one named printer (design 7.2).
             if (printer_id.empty() && meta.printer_model.empty()) {
                 ++skipped;
                 if (first_error.empty())
-                    first_error = "The printer model of a file could not be read; add it from a printer's lane instead.";
+                    first_error = _u8L("The printer model of a file could not be read; add it from a printer's lane instead.");
                 continue;
             }
             const auto res = WorkListAdd::post_job(hub, [&](long long r) { return WLP::add_body(path, meta, printer_id, r); }, rev);

@@ -278,6 +278,9 @@ struct ConfigSubstitutionContext
     ForwardCompatibilitySubstitutionRule 	rule;
     ConfigSubstitutions					    substitutions;
     std::vector<std::string>                unrecogized_keys;
+    // EdgeSlicer: a value above 0 of the removed min_layer_time_pause was read, whether global or an object's, a part's or
+    // a height range's.
+    bool                                    had_min_layer_time_pause { false };
     // Bambu Studio override semantics for "nil" slots (per-object / per-part / layer-range
     // settings in a 3MF). While non-empty, the values being deserialized are overrides, and a nil
     // slot inherits the same slot of these parent configs, searched from the back (nearest) to
@@ -2238,6 +2241,10 @@ public:
     // For enums (when type == coEnum). Maps enum_values to enums.
     // Initialized by ConfigOptionEnum<xxx>::get_enum_values()
     const t_config_enum_values         *enum_keys_map   = nullptr;
+
+    // Only the names in enum_values are loaded, although enum_keys_map knows more: the enum is shared by several options,
+    // and this one can not use all of it (set for the infill patterns).
+    bool                                enum_values_only = false;
 
     bool has_enum_value(const std::string &value) const {
         for (const std::string &v : enum_values)

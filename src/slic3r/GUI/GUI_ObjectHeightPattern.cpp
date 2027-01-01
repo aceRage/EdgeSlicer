@@ -297,7 +297,7 @@ void ObjectList::height_pattern_dialog(int obj_hint, int pattern_id)
         const HeightPatternExpansion exp = expand_height_colour_pattern(plan.pattern, plan.geo.tops, plan.geo.layer_height,
                                                                          plan.geo.height, filaments);
         if (!exp.ok() || exp.ranges.empty()) {
-            const wxString why = exp.ok() ? _L("no band fits inside the object") : from_u8(exp.error);
+            const wxString why = exp.ok() ? _L("no band fits inside the object") : _(exp.error);
             if (idx == primary) {
                 MessageDialog err(nullptr, why, _L("Color Pattern"), wxOK | wxICON_WARNING);
                 err.ShowModal();
@@ -336,7 +336,7 @@ void ObjectList::height_pattern_dialog(int obj_hint, int pattern_id)
             const HeightPatternApplyResult r = apply_height_colour_pattern(*mo, plan.pattern, plan.geo.tops, plan.geo.layer_height,
                                                                            true, plan.geo.height, filaments);
             if (!r.ok) {
-                failed += "\n" + hpo_object_name(*mo) + ": " + from_u8(r.error);
+                failed += "\n" + hpo_object_name(*mo) + ": " + _(r.error);
                 continue;
             }
             changed_object(plan.obj_idx);
@@ -418,7 +418,7 @@ void ObjectList::height_pattern_reset(int obj_idx, int pattern_id)
     }
     const HeightPatternExpansion exp = expand_height_colour_pattern(pattern, geo.tops, geo.layer_height, geo.height, filaments);
     if (!exp.ok() || exp.ranges.empty()) {
-        wxString why = exp.ok() ? _L("No band fits inside the object.") : from_u8(exp.error);
+        wxString why = exp.ok() ? _L("No band fits inside the object.") : _(exp.error);
         if (!exp.ok())
             why += "\n\n" + _L("Use Edit to pick filaments the project has.");
         MessageDialog err(nullptr, why, _L("Color Pattern"), wxOK | wxICON_WARNING);
@@ -439,7 +439,7 @@ void ObjectList::height_pattern_reset(int obj_idx, int pattern_id)
         Plater::TakeSnapshot snapshot(wxGetApp().plater(), "Reset Color Pattern");
         const HeightPatternApplyResult r = apply_height_colour_pattern(*mo, pattern, geo.tops, geo.layer_height, true, geo.height, filaments);
         if (!r.ok) {
-            MessageDialog err(nullptr, from_u8(r.error), _L("Color Pattern"), wxOK | wxICON_WARNING);
+            MessageDialog err(nullptr, _(r.error), _L("Color Pattern"), wxOK | wxICON_WARNING);
             err.ShowModal();
             return;
         }

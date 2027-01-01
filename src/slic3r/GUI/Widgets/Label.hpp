@@ -62,7 +62,16 @@ public:
     // `font` in the theme's button face, or `font` itself when the theme has none.
     static wxFont ThemedButtonFont(wxFont const &font);
 
+    // The interface font at `size`, in the text size chosen in Preferences (TextSize.hpp).
     static wxFont sysFont(int size, bool bold = false);
+    // The same font whatever the text size: for text drawn into a picture or a texture of a fixed size.
+    static wxFont fixedFont(int size, bool bold = false);
+    // `font`, given at its size for 100 %, in the chosen text size. For a font that is not one of the shared ones.
+    static wxFont ScaledFont(wxFont font);
+    // FromDIP() for the height or width of something that holds text: follows the text size.
+    static int TextDIP(int dip, const wxWindow *window);
+    // The same for something that holds an icon too: grows with a larger text, keeps its size with a smaller one.
+    static int RoomDIP(int dip, const wxWindow *window);
 
     static wxSize split_lines(wxDC &dc, int width, const wxString &text, wxString &multiline_text);
 };

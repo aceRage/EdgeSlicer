@@ -67,6 +67,18 @@ public:
     // Background:  hidden and nothing asked for this -> take the do-nothing branch.
     enum class Mode { Interactive, Request, Background };
     static Mode dialog_mode();
+    // Whether a slice may stop to ask how the filaments are arranged on the nozzles (DualNozzle::confirm_before_slice,
+    // FlowType::confirm_grouping_before_slice). A slice the phone starts never asks; nor does one an agent starts with
+    // plate_slice {no_dialog} while a NoArrangementDialogScope is alive. The scope works in agent test mode only and
+    // answers no dialog: anything else the app asks still comes up. GUI thread.
+    static bool asks_for_arrangement();
+    struct NoArrangementDialogScope
+    {
+        NoArrangementDialogScope();
+        ~NoArrangementDialogScope();
+        NoArrangementDialogScope(const NoArrangementDialogScope&)            = delete;
+        NoArrangementDialogScope& operator=(const NoArrangementDialogScope&) = delete;
+    };
     // Installed once, before the GUI_App exists (GUI_Init.cpp): a wxModalDialogHook that
     // answers every ShowModal() itself while the instance is hidden or serving a request.
     static void install_dialog_policy();
@@ -105,6 +117,32 @@ public:
         ~AutoConfirmScope();
     };
 
+    // Work List PR 8b: an automatic start must never approve a question a person would have been
+    // asked. A worker thread that holds DenyDialogsHere has every GUI-thread call it makes through
+    // call_on_main() run inside a deny scope: any dialog that opens there is answered with its
+    // do-nothing button (No / Cancel, or OK for a pure notice; class rules that would approve are
+    // ignored), in a visible window as well as a hidden one, before AutoConfirmScope and agent test
+    // mode, and counted. The executor compares dialogs_denied() before and after preparing the send
+    // and refuses to send when it moved. Dialogs a person opens meanwhile are not touched.
+    struct DenyDialogsHere
+    {
+        DenyDialogsHere();
+        ~DenyDialogsHere();
+    };
+    // Work List PR 10: this process is the hidden dispatcher a hub started (WorkListDispatcher::ENV
+    // in its environment). marker: set at start, never changes. is_dispatcher(): the marker and still
+    // hidden - while it holds, every dialog gets its do-nothing answer (never Request mode's Yes),
+    // attention never shows the window, and only automatic Work List tickets are executed. A person
+    // who shows the window takes it over: it behaves like any window from then on.
+    static bool     dispatcher_marker();
+    bool            is_dispatcher();
+    // The dispatcher's own limit (a hub that lost track of it): quits past SELF_LIMIT_S when it is not
+    // sending and still hidden with no project. GUI thread (the heartbeat), every 30 s.
+    void            dispatcher_self_check();
+    static bool     deny_dialogs();      // GUI thread: inside a denied call right now
+    static unsigned dialogs_denied();    // any thread: how many dialogs a denied call answered, ever
+    static void     note_dialog_denied(); // GUI thread, by the dialog answer sites
+
     // Called by the Plater's slicing handlers (GUI thread) so that /api/jobs can report
     // progress of a slice started through the API.
     void note_slice_progress(int plate, int percent, const std::string& text);
@@ -137,6 +175,9 @@ public:
     // Arrange / orient jobs (PR D) end here, from the UI job worker's finalize on the GUI thread.
     // state: done | error | cancelled. Unlike finish_job it never touches the send / control flags.
     void finish_plate_job(int id, const std::string& state, const std::string& error, const nlohmann::json& result);
+    // GUI_App: start-up has settled (the first-run check ran). The instance file says so, and the hub
+    // hands a hidden dispatcher Work List tickets only from then on (follow-up on #1566).
+    void on_startup_settled();
 
 private:
     RemoteAccess() = default;
@@ -213,6 +254,8 @@ private:
     ApiResponse api_archive_delete(const std::string& id);
     ApiResponse api_archive_send(const std::string& id, const std::string& form_body);
     ApiResponse api_archive_preview(const std::string& id, const std::string& form_body);
+    // Work List PR 5: the hub's dispatch ticket for a person's Start (loopback only).
+    ApiResponse api_worklist_dispatch(const std::string& form_body);
     ApiResponse api_presets();
     ApiResponse api_select_preset(const std::string& type, const std::string& name, int index);
     ApiResponse api_filament_color(int index, const std::string& color);

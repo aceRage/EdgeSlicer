@@ -5,12 +5,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <set>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
+
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/calib.hpp"
 #include "test_data.hpp"
@@ -256,4 +262,88 @@ TEST_CASE("The PA line test prints with the speed and extrusion of the filament 
                 CHECK(move.e_per_mm == Approx(e_per_mm).epsilon(0.005));
         }
     }
+}
+
+namespace {
+
+std::string read_source_file(const boost::filesystem::path &relative)
+{
+    const boost::filesystem::path path = boost::filesystem::path(TEST_DATA_DIR).parent_path().parent_path() / relative;
+    boost::nowide::ifstream       in(path.string());
+    REQUIRE(in.good());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+std::string source_window(const std::string &src, const std::string &signature, size_t length)
+{
+    const size_t pos = src.find(signature);
+    REQUIRE(pos != std::string::npos);
+    return src.substr(pos, length);
+}
+
+DynamicPrintConfig flow_calib_like_config(int fill_multiline)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"sparse_infill_pattern", "rectilinear"},
+                                   {"sparse_infill_density", "35%"},
+                                   {"fill_multiline", fill_multiline},
+                                   {"wall_loops", 1},
+                                   {"top_shell_layers", 0},
+                                   {"bottom_shell_layers", 0},
+                                   {"top_shell_thickness", 0},
+                                   {"bottom_shell_thickness", 0},
+                                   {"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2},
+                                   {"skirt_loops", 0},
+                                   {"brim_type", "no_brim"},
+                                   {"infill_direction", 45}});
+    return config;
+}
+
+size_t sparse_infill_polylines(const DynamicPrintConfig &config, bool object_forces_single_line)
+{
+    Print print;
+    Model model;
+    init_print({TestMesh::cube_20x20x20}, print, model, config);
+    if (object_forces_single_line) {
+        model.objects.front()->config.set_key_value("fill_multiline", new ConfigOptionInt(1));
+        print.apply(model, config);
+    }
+    print.process();
+
+    size_t count = 0;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions()) {
+            Polylines printed;
+            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+                if (entity->role() == erInternalInfill)
+                    entity->collect_polylines(printed);
+            count += printed.size();
+        }
+    return count;
+}
+
+} // namespace
+
+TEST_CASE("Flow rate calibration paths force a single infill line", "[Calib][FlowRate]")
+{
+    // Orca #18611: the Calibration menu and the Bambu wizard both pin fill_multiline on each object.
+    const std::string plater = source_window(read_source_file("src/slic3r/GUI/Plater.cpp"),
+                                             "void adjust_settings_for_flowrate_calib(", 6000);
+    const std::string wizard = source_window(read_source_file("src/slic3r/Utils/CalibUtils.cpp"),
+                                             "bool CalibUtils::calib_flowrate(", 6000);
+    CHECK(plater.find("set_key_value(\"fill_multiline\", new ConfigOptionInt(1))") != std::string::npos);
+    CHECK(wizard.find("set_key_value(\"fill_multiline\", new ConfigOptionInt(1))") != std::string::npos);
+}
+
+TEST_CASE("Object fill_multiline 1 keeps flow-rate calibration sparse infill single-line", "[Calib][FlowRate][Slice]")
+{
+    // The GUI calibration path is not linked into fff_print_tests. This slices the same object override
+    // those paths write: process Fill Multiline 3, object fill_multiline 1, matching a process of 1.
+    const size_t process_three     = sparse_infill_polylines(flow_calib_like_config(3), false);
+    const size_t process_one       = sparse_infill_polylines(flow_calib_like_config(1), false);
+    const size_t object_override   = sparse_infill_polylines(flow_calib_like_config(3), true);
+    REQUIRE(process_one > 0);
+    CHECK(process_three > process_one);
+    CHECK(object_override == process_one);
 }

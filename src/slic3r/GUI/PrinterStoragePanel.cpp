@@ -134,7 +134,7 @@ PrinterStoragePanel::Source PrinterStoragePanel::snapmaker_source()
             pstore::Target            t    = pstore::target_for_snapmaker(d.ip, d.port, name, "sm:" + d.id);
             SnapmakerLan::Status st;
             if (SnapmakerLan::cached_status(d, st) && st.login_required)
-                t = pstore::unsupported_target(name, "This printer asks for a login on its local network API, so its files cannot be read from here.");
+                t = pstore::unsupported_target(name, L("This printer asks for a login on its local network API, so its files cannot be read from here."));
             if (t.kind == pstore::Target::Kind::None)
                 continue;
             if (has_connected && d.id == connected.id)
@@ -143,8 +143,8 @@ PrinterStoragePanel::Source PrinterStoragePanel::snapmaker_source()
         }
         if (out.list.empty())
             out.list.push_back(pstore::unsupported_target(
-                "Snapmaker", "No Snapmaker printer on the local network is known yet. Connect to it on the printer page over the "
-                             "LAN (a printer reached only through the Snapmaker cloud has no file access from here), then refresh."));
+                "Snapmaker", L("No Snapmaker printer on the local network is known yet. Connect to it on the printer page over the "
+                               "LAN (a printer reached only through the Snapmaker cloud has no file access from here), then refresh.")));
         return out;
     };
 }
@@ -495,10 +495,10 @@ void PrinterStoragePanel::update_status()
     case FileGridStatus::Ready: text = wxString(); break;
     case FileGridStatus::Empty: text = _L("There are no G-code files on the printer."); break;
     case FileGridStatus::Failed:
-        text = _L("The printer's files could not be listed.") + "\n" + from_u8(m_model->GetStatusMessage());
+        text = _L("The printer's files could not be listed.") + "\n" + _(m_model->GetStatusMessage());
         break;
     case FileGridStatus::NotSupported:
-        text = _L("Storage is not available for this printer.") + "\n" + from_u8(m_model->GetStatusMessage());
+        text = _L("Storage is not available for this printer.") + "\n" + _(m_model->GetStatusMessage());
         break;
     }
     m_message->SetLabel(text);
@@ -672,7 +672,7 @@ void PrinterStoragePanel::on_delete()
             return;
         }
         show_note(wxEmptyString);
-        MessageDialog(this, wxString::Format(_L("Could not delete \"%s\"."), from_u8(id)) + "\n\n" + from_u8(r.message), _L("Delete file"),
+        MessageDialog(this, wxString::Format(_L("Could not delete \"%s\"."), from_u8(id)) + "\n\n" + _(r.message), _L("Delete file"),
                       wxOK | wxICON_ERROR)
             .ShowModal();
     });
@@ -700,7 +700,7 @@ void PrinterStoragePanel::on_print()
             const wxString head = (r.status == pstore::Status::Offline || r.status == pstore::Status::Unauthorized) ?
                                       _L("The printer could not be asked whether it is free.") :
                                       _L("This file cannot be started from here now.");
-            MessageDialog(this, head + "\n\n" + from_u8(r.message), _L("Print"),
+            MessageDialog(this, head + "\n\n" + _(r.message), _L("Print"),
                           wxOK | wxICON_ERROR)
                 .ShowModal();
             return;
@@ -743,7 +743,7 @@ void PrinterStoragePanel::on_print()
                 return;
             }
             show_note(wxEmptyString);
-            MessageDialog(this, wxString::Format(_L("The print of \"%s\" did not start."), from_u8(id)) + "\n\n" + from_u8(res.message),
+            MessageDialog(this, wxString::Format(_L("The print of \"%s\" did not start."), from_u8(id)) + "\n\n" + _(res.message),
                           _L("Print"), wxOK | wxICON_ERROR)
                 .ShowModal();
         });

@@ -1,0 +1,15 @@
+# Source files whose marked texts stay out of the translation files on purpose. scripts/i18n_catalog.py reads this.
+# One path, or folder with a "/" at its end, per line, then " # " and the reason.
+src/slic3r/GUI/Mcp/ # names of the automation (MCP) commands: read by the AI client that calls them, shown nowhere in the app
+src/libslic3r/SLA/ # resin printing is not offered: there is no resin printer preset and MainFrame does not create its settings tabs
+src/libslic3r/SLAPrint.cpp # resin printing is not offered
+src/libslic3r/SLAPrintSteps.cpp # resin printing is not offered
+src/slic3r/GUI/Gizmos/GLGizmoHollow.cpp # resin printing is not offered
+src/slic3r/GUI/Gizmos/GLGizmoSlaSupports.cpp # resin printing is not offered
+src/slic3r/GUI/Jobs/SLAImportDialog.hpp # resin printing is not offered
+src/slic3r/GUI/AuxiliaryDialog.cpp # never opened
+src/slic3r/GUI/ConfigWizard.cpp # never opened: WebGuideDialog is the setup wizard
+src/slic3r/GUI/FlashForge/FFWebViewPanel.cpp # not compiled
+src/slic3r/GUI/FlashForge/ReLoginDialog.cpp # not compiled
+src/slic3r/GUI/Gizmos/GLGizmoAdvancedCut.cpp # not compiled: GLGizmoCut is the cut tool
+src/slic3r/GUI/SysInfoDialog.cpp # not compiled

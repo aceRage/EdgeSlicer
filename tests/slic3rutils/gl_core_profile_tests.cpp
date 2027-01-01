@@ -637,6 +637,67 @@ TEST_CASE("OpenGL core profile: start-up, shaders, GLModel, plain VBO and dashed
         CHECK(drain_gl_errors() == GL_NO_ERROR);
     }
 
+    SECTION("the object shaders mark overhangs with overhang_color, and with today's red while it is not set")
+    {
+        gl_test_trace("SECTION the object shaders mark overhangs with overhang_color");
+        // A triangle over the whole target, 5 mm above the bed, facing down in the world (the flipped normal matrix)
+        // and toward the camera on screen.
+        GLModel::Geometry g;
+        g.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3N3 };
+        g.add_vertex(Vec3f(-1.f, -1.f, 5.f), Vec3f(0.f, 0.f, 1.f));
+        g.add_vertex(Vec3f(3.f, -1.f, 5.f), Vec3f(0.f, 0.f, 1.f));
+        g.add_vertex(Vec3f(-1.f, 3.f, 5.f), Vec3f(0.f, 0.f, 1.f));
+        g.add_triangle(0, 1, 2);
+        GLModel model;
+        model.init_from(std::move(g));
+        model.set_color(ColorRGBA(0.5f, 0.5f, 0.5f, 1.f));
+        Matrix3f face_down = Matrix3f::Identity();
+        face_down(2, 2)    = -1.f;
+
+        // phong is optional in the app (the realistic view falls back to gouraud), so a broken one would go unnoticed
+        for (const char* name : { "gouraud", "phong", "mm_gouraud" }) {
+            INFO("shader " << name);
+            GLShaderProgram* shader = manager->get_shader(name);
+            CHECK(shader != nullptr);
+            if (shader == nullptr)
+                continue;
+            const auto draw = [&](bool slope, const ColorRGB& overhang) {
+                target.clear();
+                shader->start_using();
+                shader->set_uniform("view_model_matrix", Geometry::translation_transform(Vec3d(0., 0., -5.5)));
+                shader->set_uniform("projection_matrix", Transform3d::Identity());
+                shader->set_uniform("view_normal_matrix", Matrix3d(Matrix3d::Identity()));
+                shader->set_uniform("volume_world_matrix", Transform3d::Identity());
+                shader->set_uniform("z_range", Vec2f(-1000.f, 1000.f));
+                shader->set_uniform("clipping_plane", std::array<float, 4>{ 0.f, 0.f, 0.f, 1.f });
+                shader->set_uniform("use_color_clip_plane", false);
+                shader->set_uniform("print_volume.type", -1);
+                shader->set_uniform("volume_mirrored", false);
+                shader->set_uniform("slope.actived", slope);
+                shader->set_uniform("slope.normal_z", -0.5f);
+                shader->set_uniform("slope.volume_world_normal_matrix", face_down);
+                shader->set_uniform("overhang_color", overhang);
+                model.render();
+                // leave the shared program as the other sections expect it
+                shader->set_uniform("slope.actived", false);
+                shader->set_uniform("overhang_color", ColorRGB(0.f, 0.f, 0.f));
+                shader->stop_using();
+                return OffscreenTarget::pixel(size / 2, size / 2);
+            };
+            const auto off    = draw(false, ColorRGB(0.f, 0.f, 1.f));
+            const auto unset  = draw(true, ColorRGB(0.f, 0.f, 0.f));
+            const auto red    = draw(true, ColorRGB(0.78f, 0.f, 0.f));
+            const auto blue   = draw(true, ColorRGB(0.f, 0.f, 1.f));
+            CHECK(int(off[0]) == int(off[2])); // the grey model, unmarked
+            CHECK(int(off[0]) > 0);
+            CHECK(int(red[0]) > int(red[2]));
+            CHECK(unset == red);
+            CHECK(int(blue[2]) > int(blue[0]));
+        }
+        CHECK(drain_gl_errors() == GL_NO_ERROR);
+        model.reset();
+    }
+
     SECTION("Showcase: env_map (a samplerCube on unit 6) sees a complete fallback cube while no environment is bound")
     {
         gl_test_trace("SECTION Showcase: env_map sees a complete fallback cube while no env");

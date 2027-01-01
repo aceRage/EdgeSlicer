@@ -37,7 +37,9 @@ endif ()
 Snapmaker_Orca_add_cmake_project(
     wxWidgets
     GIT_REPOSITORY "https://github.com/SoftFever/Orca-deps-wxWidgets"
-    GIT_SHALLOW ON
+    # wxWidgets 3.1.5 with the patches of the "master" branch there. Pinned, so that a new deps build gets the version the
+    # code is tested with. GIT_SHALLOW only finds a commit while it is the last one of a branch.
+    GIT_TAG 139e4f2a62a9d1c40bdcf36523d94a517b14ca79
     DEPENDS ${PNG_PKG} ${ZLIB_PKG} ${EXPAT_PKG} ${JPEG_PKG}
     CMAKE_ARGS
         -DwxBUILD_PRECOMP=ON

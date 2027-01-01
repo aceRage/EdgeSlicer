@@ -30,6 +30,8 @@
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/ServerLifetime.hpp"
 #include "slic3r/Utils/HubHandover.hpp"
+#include "slic3r/Utils/PrivateHubRules.hpp"
+#include "common_func/PrivateHubGuard.hpp"
 #include "slic3r/Utils/WinFirewall.hpp"
 #include "slic3r/Utils/TailscaleCli.hpp" // where the CLI lives per platform, and the POSIX way to run it
 #include "slic3r/Utils/HubPlatform.hpp"   // go2rtc/ffmpeg lookup, macOS/Linux firewall, port holder, route, keep-alive, child processes
@@ -37,6 +39,8 @@
 #include "slic3r/Utils/HubPairing.hpp"    // LAN discovery: the TXT record, pairing requests, known-phone reconnect
 #include "slic3r/Utils/HubAnnounce.hpp"   // LAN discovery: the OS mDNS registration
 #include "slic3r/Utils/WorkListStore.hpp"   // the Work List's store and its /hub/worklist routes
+#include "slic3r/Utils/WorkListPhone.hpp"   // PR 9: the app's /r/<token>/worklist routes (D13)
+#include "slic3r/Utils/WorkListDispatcher.hpp" // PR 10: the hidden dispatcher's rules
 #include "slic3r/Utils/HubMoonrakerThumb.hpp" // a printer's own job picture when the archive has none
 #include "slic3r/Utils/HubMosaic.hpp"     // the TV wall's camera mosaic (one H.264 stream per page)       // SIGTERM/SIGINT/SIGHUP -> the tray's Quit, and the shutdown safety net
 
@@ -88,6 +92,7 @@
 #  include <iphlpapi.h>
 #  include <netioapi.h>
 #  include <windows.h>
+#  include <psapi.h>
 #  pragma comment(lib, "iphlpapi.lib")
 #else
 #  include <cerrno>
@@ -133,6 +138,9 @@ using tcp      = asio::ip::tcp;
 using json     = nlohmann::json;
 
 static const int         HUB_PORT           = 13640;
+// This process runs a hub of its own, an agent's test copy's (namespace PrivateHub at the end of this file). Set once
+// at start-up, only in agent test mode; false in every other process.
+static std::atomic<bool> s_private_hub { false };
 // The stream player is served by the hub itself (resources/web/orca/player.html plus verbatim
 // copies of go2rtc's two scripts); only its WebSocket goes on to go2rtc, with the hub's
 // credentials attached. go2rtc's own API is never reachable from a browser.
@@ -404,7 +412,7 @@ static const char* status_text(int status)
     case 403: return "403 Forbidden";            case 415: return "415 Unsupported Media Type";
     case 404: return "404 Not Found";            case 409: return "409 Conflict";
     case 413: return "413 Payload Too Large";    case 502: return "502 Bad Gateway";
-    case 429: return "429 Too Many Requests";
+    case 410: return "410 Gone";                 case 429: return "429 Too Many Requests";
     case 503: return "503 Service Unavailable";  default:  return "500 Internal Server Error";
     }
 }
@@ -1328,6 +1336,7 @@ public:
     // otherwise its stdin is empty.
     bool start(const std::vector<std::string>& args, void* job, bool with_stdin = false)
     {
+        if (Slic3r::AgentTestMode::refuse("running a helper program")) return false;
 #ifdef _WIN32
         std::wstring cmd;
         for (const std::string& a : args) {
@@ -2766,7 +2775,10 @@ std::vector<std::string> Testing::pair_features()
                                    "printer_camera_bambu",
                                    // skip objects v1 (SkipObjects.hpp): skip_objects on the printer rows, GET
                                    // /api/printers/<id>/objects and action=skip_objects on /control
-                                   SkipObjects::PAIR_FEATURE };
+                                   SkipObjects::PAIR_FEATURE,
+                                   // GET/POST /r/<token>/worklist...: the Work List for the app (WorkListPhone.hpp,
+                                   // tests/design_work_list_queue.md section 8; D13: no auto-start switch, no lane resume)
+                                   WorkList::Phone::FEATURE };
     for (const std::string& s : SliceV1::pair_features())
         f.push_back(s);
     for (const std::string& s : PaintV1::pair_features())
@@ -3095,6 +3107,7 @@ static bool port_free_any(int port)
 
 static int free_webrtc_port()
 {
+    if (Slic3r::AgentTestMode::refuse("listening on the network for WebRTC")) return 0;
     for (int p = WEBRTC_PORT_FIRST; p <= WEBRTC_PORT_LAST; ++p)
         if (port_free_any(p)) return p;
     return 0;
@@ -4508,6 +4521,7 @@ static void relay_h264(tcp::socket& client, const std::string& url)
     std::string host = hostport, port = "80";
     const size_t colon = hostport.rfind(':');
     if (colon != std::string::npos) { host = hostport.substr(0, colon); port = hostport.substr(colon + 1); }
+    if (Slic3r::AgentTestMode::refuse_host(host, "camera stream relay")) { respond(client, 403, "text/plain", "refused in agent test mode"); return; }
     asio::io_context          ioc;
     tcp::resolver             resolver(ioc);
     boost::system::error_code ec;
@@ -4776,6 +4790,8 @@ struct Instance
     bool        needs_attention { false };
     std::string attention_reason;
     bool        alive { false };
+    bool        dispatcher { false };            // Work List PR 10: a hidden dispatcher a hub started
+    bool        settled { true };                // a dispatcher: its start-up (the first-run check) has run
 };
 
 class HubServer
@@ -4840,7 +4856,23 @@ public:
     std::string new_link(); // rotate the phone token (explicit only); returns the new one
     long     spawn_slicer(const std::string& file, bool hidden = false); // "" = an empty window
     // One request to an instance's loopback API (HTTP: never on the tray's GUI thread).
-    std::pair<int, std::string> instance_post(long pid, const std::string& sub);
+    // `form` is added to the POST body ("via=hub&<form>"), already url-encoded.
+    std::pair<int, std::string> instance_post(long pid, const std::string& sub, const std::string& form = std::string());
+    // Work List PR 5: hand a Start's ticket to a slicer window (the one that asked, else any live one).
+    // `only`: hand it to prefer_pid and to no other window (PR 8b, a Bambu automatic start).
+    // PR 10: `exclude_dispatchers` keeps the hidden dispatcher out (a person's Start); `taken_by` gets
+    // the pid that took the ticket.
+    bool worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why, bool only = false, bool exclude_dispatchers = false,
+                           long* taken_by = nullptr);
+    bool worklist_executor_available(long prefer_pid, bool exclude_dispatchers = false);
+    // Work List PR 10: the hidden dispatcher (WorkListDispatcher.hpp). `full` after a printer poll
+    // (spawn / keep / quit decisions); otherwise only whether it is still running (every loop round).
+    void worklist_dispatcher_tick(bool full);
+    void worklist_dispatcher_ended_locked(long long now, const std::string& how);
+    // A job is being sent or printing: the printer rows are asked for watched status.
+    bool worklist_watching();
+    // Work List PR 7: one scheduler tick after the printer poll (automatic starts, notifications).
+    void worklist_auto_tick();
     bool     instance_window(long pid, bool show);
     bool     instance_quit(long pid, bool discard);
     std::vector<Instance> instances(bool probe);
@@ -4909,15 +4941,31 @@ private:
     std::vector<json> archive_records(); // every record, newest first; cached (see m_archive_cache)
     json  info_json();
     json  instances_json();
+    void  forget_saved_access(json& notify, json& webpush, json& apppush); // PrivateHub, from start()
     void  write_hub_json();
     void  update_notify_link(); // tell RemoteNotify which link a notification should open
     bool  bind(bool lan);
     bool  bind_admin();
+    // ---- PrivateHub (the end of this file) ----
+    bool  bind_private();
+    std::vector<json> m_made_up;                  // its made-up printers; m_mutex held
+    std::atomic<bool> m_poll_now { false };       // poll the printers in the next round of loop()
+public:
+    struct Ends { int port { 0 }; int admin_port { 0 }; std::string secret, token; };
+    Ends  ends() { std::lock_guard<std::mutex> lock(m_mutex); return { m_port, m_admin_port, m_secret, m_token }; }
+    void  set_made_up(std::vector<json> printers);
+    bool  shows_made_up();                        // every one of them has its row
+private:
     void  accept_loop(std::shared_ptr<tcp::acceptor> acceptor, bool admin);
     void  serve(std::unique_ptr<tcp::socket> sock, bool admin);
     void  handle_hub(tcp::socket& client, Request& r);
     // /hub/worklist*: the Work List's store (WorkListStore.hpp). No dispatch yet (design PR 5+).
     void  handle_worklist(tcp::socket& client, Request& r);
+    // PR 9: the same store through the token plane (/r/<token>/worklist...), limited to what the
+    // app may do (WorkList::Phone); `rest` is the path after "/worklist".
+    void  handle_worklist_phone(tcp::socket& client, Request& r, const std::string& rest);
+    // A person's Start (the PC's tab or the app): decide, write Sending, hand the ticket to a window.
+    WorkList::Reply worklist_start(const std::string& job_id, const json& b, long prefer_pid);
     json  printer_row(const std::string& id); // one row of printers_json(), or null
     void  handle_phone(tcp::socket& client, Request& r, const std::string& rest);
     void  start_go2rtc();
@@ -4984,6 +5032,27 @@ private:
 
     std::mutex                     m_mutex;
     std::unique_ptr<WorkList::Store> m_worklist; // <datadir>/hub/worklist, made in start()
+    // Work List PR 10: the one hidden dispatcher this hub started (loop thread; m_wl_disp_mutex).
+    struct WlDispatcher
+    {
+        long                          pid { 0 };
+        void*                         process { nullptr }; // Windows: its handle, so only that process is ever stopped
+        WorkListDispatcher::Life      life;
+        std::vector<std::string>      tickets;     // the Work List tickets it took
+        std::string                   signature;   // what it was started for
+        std::string                   verdict;     // the last life verdict logged
+        std::uint64_t                 mem_registered { 0 }, mem_last { 0 }, mem_peak { 0 };
+    };
+    std::mutex                       m_wl_disp_mutex;
+    WlDispatcher                     m_wl_disp;
+    long long                        m_wl_disp_last_end { 0 };
+    int                              m_wl_disp_idle_runs { 0 };
+    std::string                      m_wl_disp_last_sig;
+    std::string                      m_wl_disp_last_spawn_verdict; // logged on change only
+    void*                            m_wl_disp_job { nullptr };    // Windows: kill-on-close job, so it never outlives the hub
+    // Follow-up on #1566: a dispatcher asked for attention (first-run setup, no printer...). No other
+    // is started until a window is opened on this PC (a person can fix it there) or the setting goes off.
+    std::string                      m_wl_disp_attention;
     std::string                    m_token;
     // The last few links this hub replaced. They authenticate nothing - they exist so a phone
     // that still has one is told what happened instead of getting a bare 404.
@@ -5235,9 +5304,9 @@ json HubServer::info_json()
     j["port"]        = m_port;
     j["admin_port"]  = m_admin_port;
     j["phone"]       = m_phone;
-    j["token"]       = m_token;
+    j["token"]       = s_private_hub ? std::string() : m_token; // a test copy has no use for a phone link
     j["go2rtc_port"] = m_go2rtc_port;
-    j["relay_port"]  = BambuCamRelay::get().port();
+    j["relay_port"]  = s_private_hub ? 0 : BambuCamRelay::get().port();
     j["version"]     = std::string(SLIC3R_VERSION);
     j["exe"]         = own_exe_identity();
     j["remote"]      = remote_json_locked();
@@ -5260,7 +5329,7 @@ json HubServer::info_json()
     // Set only when bind() had to step past HUB_PORT, so a hub sitting on 13640 as usual sends no
     // port_note at all. `held_by` is "" when the probe could not tell what has it (gone by the
     // time we looked, or a non-Windows build).
-    if (m_port != HUB_PORT) {
+    if (m_port != HUB_PORT && !s_private_hub) {
         json note;
         note["default_port"] = HUB_PORT;
         note["port"]         = m_port;
@@ -5292,6 +5361,9 @@ json HubServer::info_json()
 
 void HubServer::write_hub_json()
 {
+    // hub.json is how other processes find a hub and what they need to command it, so a private hub leaves none; its
+    // token and settings live as long as its process.
+    if (s_private_hub) return;
     json j;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -5506,9 +5578,10 @@ void HubServer::accept_event(json& event)
     // this hub's ring either way; only the delivery is skipped, so one printer is one notification
     // however many EdgeSlicer data dirs are running.
     update_notify_link();
-    bool              deliver_it = true;
+    // Never from a test copy, and it never takes a printer's claim: that lock is one per PC, not per data folder.
+    bool              deliver_it = !Slic3r::AgentTestMode::enabled();
     const std::string printer_id = p.value("id", std::string());
-    if (HubPushOwner::claimable_kind(p.value("kind", std::string())) && !printer_id.empty() && RemoteNotify::has_destinations()) {
+    if (deliver_it && HubPushOwner::claimable_kind(p.value("kind", std::string())) && !printer_id.empty() && RemoteNotify::has_destinations()) {
         deliver_it = push_owner().claim(printer_id);
         if (!deliver_it)
             BOOST_LOG_TRIVIAL(info) << "RemoteHub: event " << id << " on " << printer_id
@@ -5611,7 +5684,8 @@ void HubServer::poll_printers()
 {
     const std::vector<Instance> live = instances(false);
     const long long             seen = m_watch_ms.load();
-    const bool                  watched = seen != 0 && now_millis() - seen < 45000;
+    // Work List PR 5: a job being sent or printing keeps the rows watched, so its end is seen.
+    const bool                  watched = (seen != 0 && now_millis() - seen < 45000) || worklist_watching();
     // Whether a notification would go anywhere (a destination, a browser, the app): an Elegoo printer's
     // print is then watched to its end even with nobody looking (ElegooSdcpMonitor).
     bool notify = false;
@@ -5637,6 +5711,10 @@ void HubServer::poll_printers()
         json rows;
         try { rows = json::parse(body); } catch (...) { round_complete = false; continue; }
         if (!rows.is_object() || !rows.contains("printers") || !rows["printers"].is_array()) { round_complete = false; continue; }
+        if (s_private_hub) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            PrivateHubRules::add_rows(rows, m_made_up, now_millis() / 1000);
+        }
         if (rows.contains("configured") && rows["configured"].is_array()) {
             for (const json& id : rows["configured"])
                 if (id.is_string() && !id.get<std::string>().empty()) round_configured.insert(id.get<std::string>());
@@ -6449,6 +6527,8 @@ void HubServer::load_events()
 // port the last attempt used (for the caller's log line on total failure).
 static std::shared_ptr<tcp::acceptor> try_bind_range(asio::io_context& ioc, const asio::ip::address_v4& addr, int* out_port)
 {
+    // The range belongs to the PC's hub: no test copy may listen there, whatever led here.
+    if (Slic3r::AgentTestMode::refuse("listening on the phone hub's ports")) return nullptr;
     auto acceptor = std::make_shared<tcp::acceptor>(ioc);
     boost::system::error_code ec;
     acceptor->open(tcp::v4(), ec);
@@ -6474,6 +6554,7 @@ static std::shared_ptr<tcp::acceptor> try_bind_range(asio::io_context& ioc, cons
 
 bool HubServer::bind(bool lan)
 {
+    if (s_private_hub) return bind_private();
     // Close the OLD acceptor before trying to bind the new one. This used to run the other way
     // round (bind first, close on success) and that was the actual bug behind "the phone link
     // came back on 13641 for no reason": on a fresh start the hub binds 127.0.0.1:13640
@@ -6589,8 +6670,21 @@ bool HubServer::bind(bool lan)
 // The control plane: 127.0.0.1 on whatever ephemeral port the OS hands out, written to hub.json
 // so the slicer instances, the tray and the hub page can find it. It is never rebound, so the
 // /relay/h264 URLs registered in go2rtc stay valid when phone access flips the main listener.
+static std::shared_ptr<tcp::acceptor> private_acceptor(asio::io_context& ioc); // PrivateHub, the end of this file
+
 bool HubServer::bind_admin()
 {
+    if (s_private_hub) {
+        auto acceptor = private_acceptor(m_life.io());
+        if (!acceptor) return false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_admin_acceptor = acceptor;
+            m_admin_port     = (int) acceptor->local_endpoint().port();
+        }
+        m_life.spawn([this, acceptor]() { accept_loop(acceptor, true); });
+        return true;
+    }
     auto acceptor = std::make_shared<tcp::acceptor>(m_life.io());
     boost::system::error_code ec;
     acceptor->open(tcp::v4(), ec);
@@ -8198,9 +8292,12 @@ std::vector<Instance> HubServer::instances(bool probe)
             inst.hidden  = j.value("hidden", false);
             inst.needs_attention  = j.value("needs_attention", false);
             inst.attention_reason = j.value("attention_reason", "");
+            inst.dispatcher       = j.value("dispatcher", false);
+            inst.settled          = j.value("settled", !inst.dispatcher); // a dispatcher says so once its start-up ran
             inst.title   = j.value("title", "");
             inst.path    = j.value("path", "");
         } catch (...) {}
+        if (s_private_hub && inst.pid != current_pid()) continue; // its own window only
         if (inst.pid <= 0 || inst.port <= 0 || !pid_alive(inst.pid)) {
             boost::system::error_code ig;
             fs::remove(it->path(), ig);
@@ -8258,6 +8355,7 @@ json HubServer::instances_json()
         ji["hidden"]  = inst.hidden;
         ji["needs_attention"]  = inst.needs_attention;
         ji["attention_reason"] = inst.attention_reason;
+        ji["dispatcher"]       = inst.dispatcher; // PR 10: the Work List's hidden sender, not a window to work in
         j["instances"].push_back(ji);
     }
     return j;
@@ -8290,6 +8388,7 @@ HubServer::Snapshot HubServer::snapshot()
 // broke all three for no reason anybody asked for. new_link() is the only thing that replaces it.
 bool HubServer::set_phone(bool on, const std::string& token)
 {
+    if (s_private_hub) return false; // loopback only, for its whole life
     bool changed;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -8420,6 +8519,7 @@ json HubServer::remote_json_locked() const
 
 bool HubServer::set_remote(bool on, std::string& error)
 {
+    if (s_private_hub) { error = "A test copy's private hub has no remote access."; return false; } // Serve is one per PC
     int port;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -8532,7 +8632,7 @@ long HubServer::spawn_slicer(const std::string& file, bool hidden)
     return pid;
 }
 
-std::pair<int, std::string> HubServer::instance_post(long pid, const std::string& sub)
+std::pair<int, std::string> HubServer::instance_post(long pid, const std::string& sub, const std::string& form)
 {
     Instance target;
     for (const Instance& inst : instances(false))
@@ -8548,29 +8648,460 @@ std::pair<int, std::string> HubServer::instance_post(long pid, const std::string
     Http::post("http://127.0.0.1:" + std::to_string(target.port) + sub)
         .timeout_connect(2).timeout_max(120)
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .set_post_body(std::string("via=hub"))
+        .set_post_body(std::string("via=hub") + (form.empty() ? std::string() : "&" + form))
         .on_complete([&](std::string b, unsigned s) { status = (int) s; body = b; })
         .on_error([&](std::string b, std::string err, unsigned s) { status = s ? (int) s : 502; body = b.empty() ? json_error(err) : b; })
         .perform_sync();
     return { status, body };
 }
 
+bool HubServer::worklist_executor_available(long prefer_pid, bool exclude_dispatchers)
+{
+    for (const Instance& inst : instances(false))
+        if (inst.alive && inst.port > 0 && !(exclude_dispatchers && inst.dispatcher) &&
+            WorkListDispatcher::takes_tickets(inst.dispatcher, inst.settled, inst.needs_attention) && (prefer_pid <= 0 || inst.pid == prefer_pid))
+            return true;
+    // The window that asked is gone: any other live window may execute it.
+    if (prefer_pid > 0) return worklist_executor_available(0, exclude_dispatchers);
+    return false;
+}
+
+bool HubServer::worklist_dispatch(long prefer_pid, const std::string& ticket, std::string& why, bool only, bool exclude_dispatchers, long* taken_by)
+{
+    if (taken_by) *taken_by = 0;
+    std::vector<long> order;
+    for (const Instance& inst : instances(false))
+        if (inst.alive && inst.port > 0) {
+            // PR 10: a person's Start never goes to the hidden dispatcher (it runs automatic starts only).
+            if (exclude_dispatchers && inst.dispatcher) continue;
+            // Follow-up on #1566: never one still starting up, or one that asked for attention.
+            if (!WorkListDispatcher::takes_tickets(inst.dispatcher, inst.settled, inst.needs_attention)) continue;
+            if (inst.pid == prefer_pid) order.insert(order.begin(), inst.pid);
+            else if (!only) order.push_back(inst.pid);
+        }
+    if (order.empty()) {
+        why = only ? "The EdgeSlicer window that has this printer selected is no longer open." : "No EdgeSlicer window is open to send it.";
+        return false;
+    }
+    // One window takes it: the first that accepts. A window that refuses (busy sending, no hub of its
+    // own, the safety switch) leaves it to the next.
+    for (long pid : order) {
+        const auto res = instance_post(pid, "/api/worklist/dispatch", "ticket=" + ticket);
+        if (res.first == 202 || res.first == 200) {
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List dispatch taken by pid " << pid;
+            if (taken_by) *taken_by = pid;
+            return true;
+        }
+        const json b = json::parse(res.second, nullptr, false);
+        why = b.is_object() && b.contains("error") && b["error"].is_string() ? b["error"].get<std::string>()
+                                                                               : "The EdgeSlicer window did not take the job (" + std::to_string(res.first) + ").";
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List dispatch refused by pid " << pid << ": " << res.first;
+    }
+    return false;
+}
+
+bool HubServer::worklist_watching()
+{
+    if (!m_worklist) return false;
+    // PR 7: an armed automatic job (not paused, its printer's switch on) counts as a watcher, or its
+    // printer's status would never be fresh enough to start it (design 4.2 rule 3).
+    return m_worklist->wants_watching((WorkList::Time) std::time(nullptr));
+}
+
+static void worklist_canonical_row(json& row); // below, with printer_row()
+// The hub's printer rows as the Work List sees them: models in one spelling, and a U1 that answers only
+// through the Device tab's Snapmaker cloud session under its own id (WorkList::apply_cloud_routes).
+static json worklist_rows(json rows)
+{
+    for (json& row : rows) worklist_canonical_row(row);
+    WorkList::apply_cloud_routes(rows);
+    return rows;
+}
+
+static bool worklist_dispatch_off()
+{
+    const char* off = std::getenv("EDGE_WORKLIST_NO_DISPATCH");
+    return off && std::string(off) == "1";
+}
+
+// Work List PR 7 (design 4.2, 4.3, 9): the hub's scheduler. Runs on the hub's own loop right after
+// the printer poll and observe_printers(), on the same rows. The store decides and writes the start
+// down (Sending, the spent plate token, the stagger) before the ticket leaves; then a live slicer
+// window executes it exactly like a person's Start, re-checking the printer itself first. With no
+// window open, or EDGE_WORKLIST_NO_DISPATCH=1, nothing starts (the jobs wait as needs_slicer).
+void HubServer::worklist_auto_tick()
+{
+    if (!m_worklist) return;
+    json rows = worklist_rows(printers_json());
+    const WorkList::Time now = (WorkList::Time) std::time(nullptr);
+    std::time_t          t   = (std::time_t) now;
+    std::tm              lt {};
+#ifdef _WIN32
+    localtime_s(&lt, &t);
+#else
+    localtime_r(&t, &lt);
+#endif
+    const int  minute = lt.tm_hour * 60 + lt.tm_min;
+    const bool exec   = !worklist_dispatch_off() && worklist_executor_available(0);
+    const WorkList::Store::AutoTick tick = m_worklist->auto_tick(rows, exec, now, minute);
+    if (!tick.ticket.empty()) {
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List automatic start of job " << tick.job_id << " on " << tick.printer;
+        std::string why;
+        // PR 8b: a Bambu start goes only to the window that has the printer selected and connected.
+        if (tick.only_pid > 0) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List automatic start only for pid " << tick.only_pid;
+        long taken_by = 0;
+        if (!worklist_dispatch(tick.only_pid, tick.ticket, why, tick.only_pid > 0, false, &taken_by)) {
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start not delivered: " << why;
+            m_worklist->dispatch_undelivered(tick.ticket, why, (WorkList::Time) std::time(nullptr));
+        } else {
+            // PR 10: the hidden dispatcher took it. Remembered, so that if it ends before it answers,
+            // the job is settled at once (Unknown and the lane paused once it had redeemed the ticket).
+            std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+            if (m_wl_disp.pid > 0 && taken_by == m_wl_disp.pid) {
+                m_wl_disp.tickets.push_back(tick.ticket);
+                m_wl_disp.life.last_work = (long long) std::time(nullptr);
+                BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List automatic start of job " << tick.job_id << " is sent by the hidden dispatcher pid "
+                                        << taken_by;
+            }
+        }
+    }
+    for (json& e : m_worklist->take_notices()) {
+        const std::string id  = e.contains("printer") && e["printer"].is_object() ? e["printer"].value("id", std::string()) : std::string();
+        const json        row = id.empty() ? json() : printer_row(id);
+        std::string       name = row.is_object() ? row.value("alias", std::string()) : std::string();
+        if (name.empty() && row.is_object()) name = row.value("name", std::string());
+        e["printer"] = { { "id", id }, { "name", name.empty() ? id : name },
+                         { "kind", row.is_object() ? row.value("kind", std::string("printhost")) : std::string("printhost") } };
+        e["instance"] = 0;
+        try { accept_event(e); } catch (...) {}
+    }
+}
+
+// ---- Work List PR 10: the hidden dispatcher ---------------------------------------------------------------
+// With the setting on (WorkList::Settings::hidden_dispatcher, PC only) and no EdgeSlicer window open,
+// the hub starts ONE hidden EdgeSlicer of its own for automatic jobs that wait only for a window
+// (WorkListDispatcher::jobs_needing_window). It is an ordinary executor: auto_tick still decides each
+// start on its fresh rows and writes Sending first; the process runs the executor path in the PR 8b
+// deny scope and takes automatic tickets only. It is tracked by its process handle; only that process
+// is ever stopped, by /api/quit first and by force only past its limits (WorkListDispatcher::
+// life_verdict). Its memory is logged when it comes up and when it ends.
+
+static std::uint64_t wl_process_memory(void* process, std::uint64_t* peak)
+{
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS pmc = {};
+    pmc.cb = sizeof(pmc);
+    if (process && ::GetProcessMemoryInfo((HANDLE) process, &pmc, sizeof(pmc))) {
+        if (peak) *peak = (std::uint64_t) pmc.PeakWorkingSetSize;
+        return (std::uint64_t) pmc.WorkingSetSize;
+    }
+#else
+    (void) process; (void) peak;
+#endif
+    return 0;
+}
+
+static std::string wl_mb(std::uint64_t bytes) { return bytes == 0 ? std::string("n/a") : std::to_string(bytes >> 20) + " MB"; }
+
+// Whether the process behind `process` (Windows: the handle we kept) still runs. Elsewhere only the pid.
+static bool wl_process_running(void* process, long pid)
+{
+#ifdef _WIN32
+    if (!process) return false;
+    return ::WaitForSingleObject((HANDLE) process, 0) == WAIT_TIMEOUT;
+#else
+    (void) process;
+    return pid_alive(pid);
+#endif
+}
+
+static int wl_local_minute(WorkList::Time now)
+{
+    std::time_t t = (std::time_t) now;
+    std::tm     lt {};
+#ifdef _WIN32
+    localtime_s(&lt, &t);
+#else
+    localtime_r(&t, &lt);
+#endif
+    return lt.tm_hour * 60 + lt.tm_min;
+}
+
+// The dispatcher is gone (it exited, was stopped, or crashed): every ticket it took and did not
+// answer is settled now - a redeemed one is Unknown and its lane paused (the send may have reached
+// the printer), one it never redeemed failed with nothing sent. Never re-sent by itself.
+void HubServer::worklist_dispatcher_ended_locked(long long now, const std::string& how)
+{
+    WlDispatcher& d = m_wl_disp;
+    if (d.pid <= 0) return;
+    unsigned long code = 0;
+#ifdef _WIN32
+    if (d.process) {
+        DWORD c = 0;
+        if (::GetExitCodeProcess((HANDLE) d.process, &c)) code = c;
+    }
+#endif
+    int open = 0;
+    for (const std::string& t : d.tickets)
+        if (m_worklist && m_worklist->ticket_open(t, (WorkList::Time) now)) {
+            ++open;
+            m_worklist->dispatch_undelivered(t, "The hidden EdgeSlicer that was sending this job stopped before it answered. Check the printer.",
+                                             (WorkList::Time) now);
+        }
+    const bool delivered = !d.tickets.empty() && open == 0;
+    BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher pid " << d.pid << " ended (" << how << ", exit code " << code << ") after "
+                            << (now - d.life.spawned) << " s; " << d.tickets.size() << " start(s) handed to it, " << open
+                            << " unanswered; memory at start " << wl_mb(d.mem_registered) << ", last " << wl_mb(d.mem_last) << ", peak "
+                            << wl_mb(d.mem_peak);
+    if (open > 0)
+        BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List: " << open
+                                   << " start(s) the hidden dispatcher had not answered are settled (Unknown and the lane paused if it had begun)";
+#ifdef _WIN32
+    if (d.process) ::CloseHandle((HANDLE) d.process);
+#endif
+    m_wl_disp_last_end  = now;
+    m_wl_disp_idle_runs = WorkListDispatcher::next_idle_runs(m_wl_disp_idle_runs, delivered);
+    m_wl_disp_last_sig  = d.signature;
+    d                   = WlDispatcher();
+}
+
+void HubServer::worklist_dispatcher_tick(bool full)
+{
+    if (!m_worklist) return;
+    const long long now = now_unix();
+    {
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        if (m_wl_disp.pid > 0 && !wl_process_running(m_wl_disp.process, m_wl_disp.pid)) worklist_dispatcher_ended_locked(now, "exited");
+    }
+    if (!full) return;
+
+    // Who is there: our dispatcher (registered yet?), a dispatcher an earlier hub started (its marker),
+    // and the windows a person can use, counting slicers that were started and have not registered.
+    instances_in_flight(); // prunes the recent spawns
+    long   mine = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        mine = m_wl_disp.pid;
+    }
+    bool     registered = false, orphan = false, hidden = true, attention = false;
+    std::string path, attention_reason;
+    int      windows = 0;
+    std::vector<Instance> live = instances(false);
+    for (const Instance& inst : live) {
+        if (inst.pid == mine && mine > 0) {
+            registered       = true;
+            hidden           = inst.hidden;
+            path             = inst.path;
+            attention        = inst.needs_attention;
+            attention_reason = inst.attention_reason;
+        } else if (inst.dispatcher) {
+            orphan = true;
+        } else {
+            ++windows;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto& s : m_recent_spawns)
+            if (s.first != mine && std::none_of(live.begin(), live.end(), [&](const Instance& i) { return i.pid == s.first; })) ++windows;
+    }
+
+    json rows = worklist_rows(printers_json());
+    const WorkList::Time                 wnow = (WorkList::Time) now;
+    const WorkList::Store::DispatcherNeed need = m_worklist->dispatcher_need(rows, wnow, wl_local_minute(wnow));
+    const bool                           enabled = m_worklist->hidden_dispatcher_on();
+
+    // Follow-up on #1566: can a hidden EdgeSlicer work on this data dir at all? Not before the first-run
+    // setup is finished (it would stop at the wizard), and not after one asked for attention, until a
+    // window is opened here. The settings file is only read (shared, like the access codes).
+    std::string block;
+    if (enabled) {
+        std::string conf_text;
+        const bool  conf_read = read_whole_file_shared((fs::path(data_dir()) / (SLIC3R_APP_KEY ".conf")).string(), conf_text);
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        if (windows > 0) m_wl_disp_attention.clear(); // a person opened EdgeSlicer here: they can see to it
+        if (registered && attention && m_wl_disp_attention.empty()) {
+            m_wl_disp_attention = attention_reason.empty() ? std::string("it asked for attention") : attention_reason;
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List hidden dispatcher pid " << mine << " asked for attention (" << m_wl_disp_attention
+                                       << "); no other is started until an EdgeSlicer window is opened on this PC";
+        }
+        block = WorkListDispatcher::spawn_block(conf_read, conf_read && WorkListDispatcher::setup_finished(conf_text), m_wl_disp_attention);
+    } else {
+        std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+        m_wl_disp_attention.clear();
+    }
+    m_worklist->set_dispatcher_blocked(block);
+
+    std::lock_guard<std::mutex> lock(m_wl_disp_mutex);
+    WlDispatcher& d = m_wl_disp;
+    if (d.pid > 0) {
+        std::uint64_t peak = 0;
+        const std::uint64_t mem = wl_process_memory(d.process, &peak);
+        if (mem > 0) d.mem_last = mem;
+        if (peak > d.mem_peak) d.mem_peak = peak;
+        if (registered && d.life.registered <= 0) {
+            d.life.registered = now;
+            d.mem_registered  = mem;
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher pid " << d.pid << " is up after " << (now - d.life.spawned)
+                                    << " s, memory " << wl_mb(mem);
+        }
+        WorkListDispatcher::LifeInput in;
+        in.now       = now;
+        in.busy      = std::any_of(d.tickets.begin(), d.tickets.end(), [&](const std::string& t) { return m_worklist->ticket_open(t, wnow); });
+        in.has_work  = need.transient;
+        in.windows   = windows;
+        in.attention = attention;
+        in.owned     = !registered || (hidden && path.empty());
+        in.memory    = d.mem_last;
+        in.enabled   = enabled;
+        if (in.busy || need.transient) d.life.last_work = now;
+        const WorkListDispatcher::Verdict v = WorkListDispatcher::life_verdict(d.life, in);
+        const std::string key = std::string(WorkListDispatcher::act_name(v.act)) + ":" + v.reason;
+        if (key != d.verdict) {
+            d.verdict = key;
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher pid " << d.pid << ": " << WorkListDispatcher::act_name(v.act) << " ("
+                                    << v.reason << (attention && !attention_reason.empty() ? ": " + attention_reason : std::string()) << ")";
+        }
+        switch (v.act) {
+        case WorkListDispatcher::Act::Keep: break;
+        case WorkListDispatcher::Act::Disown:
+            // A person showed it or opened a project in it: it is theirs now, never stopped by the hub.
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List hidden dispatcher pid " << d.pid
+                                       << " was taken over by a person; the hub no longer manages it";
+#ifdef _WIN32
+            if (d.process) ::CloseHandle((HANDLE) d.process);
+#endif
+            m_wl_disp_last_end  = now;
+            m_wl_disp_idle_runs = WorkListDispatcher::next_idle_runs(m_wl_disp_idle_runs, false);
+            m_wl_disp_last_sig  = d.signature;
+            d                   = WlDispatcher();
+            break;
+        case WorkListDispatcher::Act::Quit: {
+            d.life.quit_asked = now;
+            const long pid    = d.pid;
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List asks the hidden dispatcher pid " << pid << " to quit (" << v.reason << "), memory "
+                                    << wl_mb(d.mem_last) << ", peak " << wl_mb(d.mem_peak);
+            // Off this thread: a slicer that does not answer must not hold up the hub's loop. The
+            // request goes to that pid's own loopback port only.
+            spawn([this, pid]() {
+                try { instance_quit(pid, true); } catch (...) {}
+            });
+            break;
+        }
+        case WorkListDispatcher::Act::Kill: {
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List stops the hidden dispatcher pid " << d.pid << " (" << v.reason << "), memory "
+                                       << wl_mb(d.mem_last) << ", peak " << wl_mb(d.mem_peak);
+#ifdef _WIN32
+            // Only the process this hub started: its own handle, never a pid looked up again.
+            if (d.process) {
+                ::TerminateProcess((HANDLE) d.process, 1);
+                ::WaitForSingleObject((HANDLE) d.process, 5000);
+            }
+            if (!wl_process_running(d.process, d.pid)) worklist_dispatcher_ended_locked(now, "stopped: " + v.reason);
+#else
+            // No handle to trust here: a pid may have been reused. It is asked to quit and its own
+            // limit (SELF_LIMIT_S) ends it.
+            const long pid = d.pid;
+            spawn([this, pid]() {
+                try { instance_quit(pid, true); } catch (...) {}
+            });
+#endif
+            break;
+        }
+        }
+        return;
+    }
+
+    WorkListDispatcher::SpawnInput in;
+    in.now     = now;
+    in.enabled = enabled;
+#ifdef _WIN32
+    in.supported = true;
+#else
+    in.supported = false;
+#endif
+    in.dispatch_off     = worklist_dispatch_off();
+    in.windows          = windows;
+    in.dispatcher_alive = orphan;
+    in.wanted           = need.jobs.empty() ? std::string() : need.signature;
+    in.last_end         = m_wl_disp_last_end;
+    in.idle_runs        = m_wl_disp_idle_runs;
+    in.last_signature   = m_wl_disp_last_sig;
+    in.blocked          = block;
+    const WorkListDispatcher::Spawn verdict = WorkListDispatcher::should_spawn(in);
+    if (verdict != WorkListDispatcher::Spawn::Yes) {
+        // Logged when it changes, and only once there is something to say (the setting is on).
+        const std::string key = enabled ? std::string(WorkListDispatcher::spawn_name(verdict)) + ":" + std::to_string(need.jobs.size()) : std::string();
+        if (key != m_wl_disp_last_spawn_verdict) {
+            m_wl_disp_last_spawn_verdict = key;
+            if (enabled && !need.jobs.empty())
+                BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher not started (" << WorkListDispatcher::spawn_name(verdict)
+                                        << (verdict == WorkListDispatcher::Spawn::Blocked ? ": " + block : std::string()) << ") for "
+                                        << need.jobs.size() << " job(s) that wait for a window";
+        }
+        return;
+    }
+    m_wl_disp_last_spawn_verdict.clear();
+    std::vector<std::string> args = { current_exe(), "--datadir", data_dir() };
+    std::vector<std::pair<std::string, std::string>> env { { "SNORCA_NEW_INSTANCE", "1" }, { "SNORCA_HIDDEN", "1" }, { ENV_HUB_CHILD, "1" },
+                                                           { WorkListDispatcher::ENV, "1" } };
+    void* process = nullptr;
+    void* job     = nullptr;
+#ifdef _WIN32
+    // Its own kill-on-close job: the dispatcher never outlives this hub (a send cut by that is found
+    // in Sending at the next hub start and becomes Unknown).
+    if (!m_wl_disp_job) {
+        HANDLE hj = ::CreateJobObjectW(nullptr, nullptr);
+        if (hj) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli = {};
+            jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            ::SetInformationJobObject(hj, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+            m_wl_disp_job = hj;
+        }
+    }
+    job = m_wl_disp_job;
+#endif
+    const long pid = spawn_process(args, env, false, job, &process);
+    if (pid <= 0) {
+        BOOST_LOG_TRIVIAL(error) << "RemoteHub: Work List could not start a hidden dispatcher";
+        m_wl_disp_last_end  = now; // the gap before trying again
+        m_wl_disp_idle_runs = WorkListDispatcher::next_idle_runs(m_wl_disp_idle_runs, false);
+        m_wl_disp_last_sig  = in.wanted;
+        return;
+    }
+    d.pid          = pid;
+    d.process      = process;
+    d.life.spawned = now;
+    d.signature    = in.wanted;
+    {
+        std::lock_guard<std::mutex> l2(m_mutex);
+        m_recent_spawns.emplace_back(pid, now); // counts against the instance cap until it registers
+    }
+    std::string ids;
+    for (const std::string& id : need.jobs) ids += (ids.empty() ? "" : ", ") + id;
+    BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List started a hidden dispatcher pid " << pid << " for " << need.jobs.size() << " job(s) ("
+                            << ids << "); no EdgeSlicer window was open";
+}
+
 bool HubServer::instance_window(long pid, bool show) { return instance_post(pid, std::string("/api/window?show=") + (show ? "1" : "0")).first == 200; }
 bool HubServer::instance_quit(long pid, bool discard) { return instance_post(pid, std::string("/api/quit") + (discard ? "?discard=1" : "")).first == 200; }
+
+// One spelling of the model for the Work List's checks, as the Reprint list compares them: a Bambu
+// code ("C12", "O1C2-V2") becomes its name ("Bambu Lab P1S").
+static void worklist_canonical_row(json& row)
+{
+    if (!row.is_object()) return;
+    const std::string m = row.contains("model_key") && row["model_key"].is_string() && !row["model_key"].get<std::string>().empty()
+                              ? row["model_key"].get<std::string>()
+                              : (row.contains("model") && row["model"].is_string() ? row["model"].get<std::string>() : std::string());
+    row["model_key"] = GcodeArchive::canonical_model(m, GcodeArchive::model_names());
+}
 
 // Loopback-only: the slicer instances and the hub's own page (GET /hub/) talk to these.
 json HubServer::printer_row(const std::string& id)
 {
-    for (json row : printers_json())
-        if (row.is_object() && row.contains("id") && row["id"].is_string() && row["id"].get<std::string>() == id) {
-            // One spelling of the model for the Work List's checks, as the Reprint list compares
-            // them: a Bambu code ("C12") becomes its name ("Bambu Lab P1S").
-            const std::string m = row.contains("model_key") && row["model_key"].is_string() && !row["model_key"].get<std::string>().empty()
-                                      ? row["model_key"].get<std::string>()
-                                      : (row.contains("model") && row["model"].is_string() ? row["model"].get<std::string>() : std::string());
-            row["model_key"] = GcodeArchive::canonical_model(m, GcodeArchive::model_names());
-            return row;
-        }
+    for (const json& row : worklist_rows(printers_json()))
+        if (row.is_object() && row.contains("id") && row["id"].is_string() && row["id"].get<std::string>() == id) return row;
     return json();
 }
 
@@ -8597,9 +9128,16 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
     const WorkList::Time now = (WorkList::Time) std::time(nullptr);
     WorkList::Reply      out;
     if (route.kind == WorkList::Route::Kind::List) {
-        out = m_worklist->list(now);
+        // The tab is open: the printer rows are asked for watched status (Elegoo, Moonraker), so
+        // "The plate is clear" and Start can be offered.
+        m_watch_ms = now_millis();
+        // PR 6: each waiting job checked against the printer rows (model, nozzle, filament; pools).
+        const json rows = worklist_rows(printers_json());
+        out = m_worklist->list(now, rows);
     } else if (route.kind == WorkList::Route::Kind::History) {
         out = m_worklist->history();
+    } else if (route.kind == WorkList::Route::Kind::Payload) {
+        out = m_worklist->payload(route.id);
     } else {
         if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
         std::string body;
@@ -8625,11 +9163,162 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
             out = m_worklist->plate_clear(id, printer_row(id), "desktop", now);
             break;
         }
+        case WorkList::Route::Kind::Start: {
+            long pid = 0;
+            if (b.contains("instance_pid") && b["instance_pid"].is_number_integer()) pid = (long) b["instance_pid"].get<long long>();
+            out = worklist_start(route.id, b, pid);
+            break;
+        }
+        // PR 7: the auto-start switch, a paused lane and the schedule. This loopback control plane
+        // (X-Hub-Secret) is the PC's own; a token / app route must pass another source and is refused.
+        case WorkList::Route::Kind::Rule: {
+            const std::string id = percent_decode(route.id);
+            out = m_worklist->set_rule(id, b, printer_row(id), "desktop", now);
+            if (out.status == 200)
+                BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start " << (out.body.value("auto_start", false) ? "ON" : "off") << " for " << id;
+            break;
+        }
+        case WorkList::Route::Kind::Resume: out = m_worklist->resume_lane(percent_decode(route.id), b, "desktop"); break;
+        case WorkList::Route::Kind::Settings:
+#ifndef _WIN32
+            // PR 10: the hidden dispatcher is Windows-only in this version (it is tracked and stopped by
+            // its process handle).
+            if (b.is_object() && b.contains("hidden_dispatcher") && b["hidden_dispatcher"].is_boolean() && b["hidden_dispatcher"].get<bool>()) {
+                out = WorkList::Reply{ 409, json{ { "error", "Starting a hidden EdgeSlicer for automatic jobs is not available on this system yet." },
+                                                  { "code", "not_available" } } };
+                break;
+            }
+#endif
+            out = m_worklist->set_settings(b, "desktop");
+            if (out.status == 200 && b.is_object() && b.contains("hidden_dispatcher"))
+                BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List hidden dispatcher setting " << (m_worklist->hidden_dispatcher_on() ? "on" : "off");
+            break;
+        case WorkList::Route::Kind::Redeem: out = m_worklist->redeem(b, now); break;
+        case WorkList::Route::Kind::Outcome: out = m_worklist->outcome(route.id, b, now); break;
+        case WorkList::Route::Kind::HandOff: out = m_worklist->hand_off(route.id, b, now); break;
+        case WorkList::Route::Kind::Requeue: out = m_worklist->requeue(route.id, b); break;
+        case WorkList::Route::Kind::Printed: out = m_worklist->printed(route.id, b, now); break;
         default: respond_json(client, 404, json_error("not found")); return;
         }
         if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << r.path << " -> rev " << out.body.value("rev", 0LL);
         else BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << r.path << " refused: " << out.status << " " << out.body.value("code", std::string());
     }
+    respond_json(client, out.status, out.body.dump());
+}
+
+// Work List PR 5: a person's Start from the confirm sheet (the PC's tab, or since PR 9 the app). The
+// hub decides and writes Sending before anything leaves the PC, then hands a single-use ticket to a
+// slicer window (`prefer_pid` first, else any live one). The ticket never leaves this function in an
+// answer: only the executor ever holds it.
+WorkList::Reply HubServer::worklist_start(const std::string& job_id, const json& b, long prefer_pid)
+{
+    if (worklist_dispatch_off())
+        return WorkList::Reply{ 409, json{ { "error", "Starting from the Work List is switched off on this PC (EDGE_WORKLIST_NO_DISPATCH)." },
+                                           { "code", "dispatch_off" } } };
+    const WorkList::Time now = (WorkList::Time) std::time(nullptr);
+    // Which printer: the job's own target, or the one named for a pool job.
+    std::string printer = b.value("printer", std::string());
+    if (printer.empty())
+        for (const WorkList::Job& j : m_worklist->snapshot().jobs)
+            if (j.id == job_id) printer = j.target_printer;
+    // The row is at most one poll (10 s) old: the open tab (or the app's list) keeps the rows watched.
+    const json rows = worklist_rows(printers_json());
+    const json row  = printer.empty() ? json() : printer_row(printer);
+    // PR 12: a send through the Snapmaker cloud goes to the window whose Device tab has that session, and
+    // to no other: another window's session is another printer's, or none.
+    bool only = false;
+    if (row.is_object() && row.value("route", std::string()) == "cloud") {
+        only       = true;
+        prefer_pid = row.contains("instance") && row["instance"].is_number_integer() ? (long) row["instance"].get<long long>() : 0;
+    }
+    // PR 10: a person's Start goes to a window a person can see, never to the hidden dispatcher.
+    WorkList::Reply out = m_worklist->start(job_id, b, row, (!only || prefer_pid > 0) && worklist_executor_available(prefer_pid, true), now, rows);
+    if (out.status == 200) {
+        const std::string ticket = out.body.value("ticket", std::string());
+        std::string       why;
+        if (!worklist_dispatch(prefer_pid, ticket, why, only, true)) {
+            m_worklist->dispatch_undelivered(ticket, why, (WorkList::Time) std::time(nullptr));
+            out = WorkList::Reply{ 503, json{ { "error", why }, { "code", "not_delivered" } } };
+        } else {
+            out.body["delivered"] = true;
+        }
+    }
+    out.body.erase("ticket"); // only the executor ever holds it
+    return out;
+}
+
+// Work List PR 9 (design section 8, D13): the app's routes, under the token plane. Only what
+// WorkList::Phone allows reaches the store, with a body rebuilt from the keys the phone may set;
+// the auto-start switch, Resume lane, quiet hours, adding files, Hand off and "It printed" answer
+// 403 pc_only, and the executor's routes (ticket, outcome, payload) do not exist here (404).
+void HubServer::handle_worklist_phone(tcp::socket& client, Request& r, const std::string& rest)
+{
+    const WorkList::Phone::Gate gate = WorkList::Phone::route(r.method, rest);
+    if (gate.status != 200) {
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.method << " /worklist" << rest << " refused: " << gate.status << " " << gate.code;
+        respond_json(client, gate.status, json{ { "error", gate.text }, { "code", gate.code } }.dump());
+        return;
+    }
+    if (!m_worklist) { respond_json(client, 404, json{ { "error", "The Work List is not available on this PC." }, { "code", "not_found" } }.dump()); return; }
+    const WorkList::Route& route = gate.route;
+    const WorkList::Time   now   = (WorkList::Time) std::time(nullptr);
+    auto rows_now = [this]() { return worklist_rows(printers_json()); };
+    WorkList::Reply out;
+    if (route.kind == WorkList::Route::Kind::List) {
+        // The app's list is open: the rows are asked for watched status, as for the PC's tab, so
+        // "Plate is clear" and Start can be offered from the phone.
+        m_watch_ms = now_millis();
+        const json rows = rows_now();
+        out = m_worklist->list(now, rows);
+        if (out.status == 200) out.body = WorkList::Phone::list(out.body, rows, now);
+    } else if (route.kind == WorkList::Route::Kind::History) {
+        out = m_worklist->history();
+    } else {
+        if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
+        std::string body;
+        if (!read_small_body(client, r, body, 16 * 1024)) { respond_json(client, 413, json_error("that is too large")); return; }
+        const json in = json::parse(body.empty() ? std::string("{}") : body, nullptr, false);
+        if (in.is_discarded() || !in.is_object()) { respond_json(client, 400, json{ { "error", "bad JSON" }, { "code", "bad_request" } }.dump()); return; }
+        json                  b;
+        const WorkList::Reply shaped = WorkList::Phone::body(route.kind, in, b);
+        if (shaped.status != 200) { respond_json(client, shaped.status, shaped.body.dump()); return; }
+        if (!route.id.empty() && route.kind != WorkList::Route::Kind::PlateClear) {
+            const WorkList::Document doc = m_worklist->snapshot();
+            const WorkList::Job*     job = nullptr;
+            for (const WorkList::Job& j : doc.jobs)
+                if (j.id == route.id) job = &j;
+            const WorkList::Reply g = WorkList::Phone::job_gate(route.kind, job);
+            if (g.status != 200) { respond_json(client, g.status, g.body.dump()); return; }
+        }
+        switch (route.kind) {
+        case WorkList::Route::Kind::Edit: out = m_worklist->edit(route.id, b, json(), now); break; // hold only: no target
+        case WorkList::Route::Kind::Move: out = m_worklist->move(route.id, b); break;
+        case WorkList::Route::Kind::Remove: out = m_worklist->remove(route.id, b, now); break;
+        case WorkList::Route::Kind::Requeue: out = m_worklist->requeue(route.id, b); break;
+        case WorkList::Route::Kind::Pause: out = m_worklist->set_paused(b); break;
+        case WorkList::Route::Kind::PlateClear: {
+            const std::string id = percent_decode(route.id);
+            if (id.empty() || id.size() > 200 || id.find('/') != std::string::npos) {
+                respond_json(client, 404, json{ { "error", "The PC does not know this printer." }, { "code", "unknown_printer" } }.dump());
+                return;
+            }
+            m_watch_ms = now_millis();
+            out = m_worklist->plate_clear(id, printer_row(id), "phone", now);
+            break;
+        }
+        case WorkList::Route::Kind::Start:
+            m_watch_ms = now_millis();
+            out = worklist_start(route.id, b, 0); // any live window; the phone never picks one
+            break;
+        default: respond_json(client, 404, json{ { "error", "No such Work List route." }, { "code", "not_found" } }.dump()); return;
+        }
+        if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.path.substr(r.path.find("/worklist")) << " -> rev " << out.body.value("rev", 0LL);
+        else BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.path.substr(r.path.find("/worklist")) << " refused: " << out.status << " " << out.body.value("code", std::string());
+    }
+    // A stale rev answers the current list: the phone's view of it.
+    if (out.body.is_object() && out.body.contains("list") && out.body["list"].is_object())
+        out.body["list"] = WorkList::Phone::list(out.body["list"], rows_now(), now);
+    out.body.erase("ticket");
     respond_json(client, out.status, out.body.dump());
 }
 
@@ -8644,7 +9333,7 @@ void HubServer::handle_hub(tcp::socket& client, Request& r)
         // lands on this route with a short timeout, and a stale cache used to make it wait for two
         // tailscale CLI runs (up to 15 s each) - long enough for the probe to give up and report
         // a running hub as gone (the Home tab's false "not running", 2026-09-23).
-        remote_state_nowait();
+        if (!s_private_hub) remote_state_nowait();
         respond_json(client, 200, info_json().dump());
     } else if (r.path == "/hub/remote" && r.method == "POST") {
         // ?on=1|0 turns Tailscale Serve for this hub on or off; ?add= / ?remove= edit the allow-list.
@@ -9182,6 +9871,11 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
         respond_json(client, 200, summary_json().dump());
         return;
     }
+    // GET/POST /worklist... (PR 9, feature work_list): the Work List for the app (handle_worklist_phone).
+    if (rest == "/worklist" || rest.compare(0, 10, "/worklist/") == 0) {
+        handle_worklist_phone(client, r, rest.substr(9));
+        return;
+    }
     if (r.method == "GET" && (rest == "/pair" || rest == "/pair/")) {
         // r.ts_login / r.fwd_proto are only ever set here by a loopback peer (Tailscale Serve);
         // the caller clears them for anybody else.
@@ -9465,6 +10159,15 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
             { {"method", "GET"},  {"path", "/printers/{id}/thumbnail.png"}, {"description", "the running job's picture for that printer, from the G-code archive; 404 when there is none"} },
             { {"method", "POST"}, {"path", "/printers/{id}/forget"}, {"description", "Content-Type application/json, body ignored ({}): remove a printer - the Printers tab's Remove printer. A leftover (/summary configured: false) loses its hub row; any other printer is deleted at its source first (a saved print-host device, a LAN Snapmaker with a tombstone so discovery does not re-add it, a Bambu LAN printer's login), by a live slicer window or, with none open, by the hub itself. /summary rows carry remove {mode remove|logout|explain, kind, reason?}. {ok, id, forgotten, removed, done[], reason_kind} on 200; 404 no such row; 409 {error, reason_kind} for what cannot be removed here: bambu_cloud (remove it from the Bambu account), preset_host, device_connection, needs_slicer (a Bambu LAN log out with no slicer open). Rows the slicer stops listing also go by themselves after 5 minutes, and at once when the hub starts. (The loopback control plane's POST /hub/printers/{id}/forget?removed=1 is the Printers tab's Remove printer: the printer was just deleted at its source, so it is taken off the configured list and its row goes.)"} },
             { {"method", "POST"}, {"path", "/printers/{id}/camera"}, {"description", "Content-Type application/json, body ignored ({}): add this printer's camera on the hub when no Stream-tab camera watches it (feature printer_camera). Only the id is taken from the request; the hub derives the camera from its own row - a LAN Snapmaker U1 (relayed into go2rtc as u1_<id>), an Elegoo Centauri Carbon (the hub's MJPEG relay) or a Bambu printer on the PC's LAN, LAN mode or cloud-bound (feature printer_camera_bambu: the LAN liveview the printer reported, RTSPS/RTSP as the go2rtc stream d_<id>, port 6000 as rkind p1 through /bambu?id=, with the access code the slicer saved on this PC - never in any answer) - keeps it in memory (12 h without a viewer) and lists it in /state hosts with id = the printer id and derived: true. Opens no printer connection; the relay connects while somebody watches. {ok, camera, derived, ready, host {id, alias, rkind, rcam, rname, rurl, relay?, qnames?, derived?}} on 200 (derived false: a Stream-tab camera already covers the printer; ready false: the go2rtc stream is not listed yet, play it a moment later); {error, code} otherwise: 404 no_printer, 409 not_configured | no_camera | no_lan_address (a Bambu camera must be on a private or link-local address of one of this PC's own networks) | needs_slicer (open EdgeSlicer on the PC and select the printer once) | lan_liveview_off | no_access_code, 503 relay_down | settings_unreadable (try again), 429 rate_limited with retry_after (6 new cameras a minute; one ask per printer at a time). A refusal is repeated from memory for 30 s."} },
+            { {"method", "GET"},  {"path", "/worklist"},            {"description", "feature work_list: the Work List as the app sees it: {rev, paused, jobs [display rows with state, block_reason, compat, auto_wait], rules, plate_tokens, settings (read-only), dispatch_running, caps, printers [{id, name, model, kind, online, watched, state, plate_offered, can_start, auto_start, lane_paused, lane_pause_reason, plate_token {active, age_s, by} | null}], phone {api, actions, pc_only}}. Asking keeps the printers watched while the app shows the list"} },
+            { {"method", "GET"},  {"path", "/worklist/history"},    {"description", "finished rows: {rows [{job_id, title, printer, result, created, started_at, finished_at, archive_id}]}"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}"},  {"description", "Content-Type application/json {rev, hold}: Hold / Release; any other key is 403 pc_only. Every edit names the rev it was made against: 409 stale with the current list otherwise"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}/move"}, {"description", "{rev, before: job id | \"\" (last)}"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}/remove"}, {"description", "{rev}: not while sending or printing (409 busy); a job whose send is in doubt (unknown) is settled at the PC (403 pc_only)"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}/requeue"}, {"description", "{rev}: a failed or cancelled job waits again; unknown: 403 pc_only"} },
+            { {"method", "POST"}, {"path", "/worklist/jobs/{id}/start"}, {"description", "{rev, confirm: true, plate_clear: true, printer? (a pool job), mapping?, ams_mapping?}: a person's Start; the hub checks the printer and the file, writes Sending and hands the job to a slicer window on the PC ({ok, rev, delivered}); refusals {error, code} in words (printer_busy, plate_not_confirmed, needs_slicer, lane_paused, filament_mismatch, printer_required + suggested, ...). A warning only a person at the PC may accept (another nozzle size) is never accepted here: the job goes back to waiting with the reason in attempt.error and auto_wait.text"} },
+            { {"method", "POST"}, {"path", "/worklist/printers/{id}/plate_clear"}, {"description", "{}: the person checked the plate; one print per confirmation, offered only while the printer is idle or finished (409 plate_not_offered / status_unknown otherwise)"} },
+            { {"method", "POST"}, {"path", "/worklist/pause"},      {"description", "{paused: bool}: the global Paused / Running switch for automatic starts"} },
             { {"method", "GET"},  {"path", "/ping.gif"},            {"description", "a 43-byte never-cached GIF; the phone page's beacon for \"is the home network reachable from here\""} },
             { {"method", "GET"},  {"path", "/events?since={id}"},   {"description", "printer events the slicer instances reported (started / finished / failed / cancelled / paused / resumed / runout / error), newest last: {events, last_id, hub_instance}. hub_instance changes only when a data dir's hub settings are created, so a client can tell an id reset from an id it has already seen"} },
             { {"method", "GET"},  {"path", "/push/key"},            {"description", "the hub's VAPID public key, for PushManager.subscribe()"} },
@@ -9535,6 +10238,12 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
         for (const Instance& inst : instances(false))
             if (inst.pid == pid) target = inst;
         if (!target.alive) { respond_json(client, 404, json_error("no such slicer instance")); return; }
+        // Work List PR 10: the hidden dispatcher only sends Work List jobs; nobody works in it from the
+        // phone (it would be stopped under them). Its status stays readable.
+        if (target.dispatcher && sub != "/api/info") {
+            respond_json(client, 409, json_error("this hidden EdgeSlicer only sends Work List jobs; open a window to work"));
+            return;
+        }
         const std::string base = "http://127.0.0.1:" + std::to_string(target.port);
         // paint_v1 (H2): the tablet's paint for a session (/apply), and its spray (/spray, paint_v1_spray). Spooled like an upload - a painted object's
         // body is MBs and the proxy takes 64 KiB - then handed to the slicer, which reads it once and
@@ -9672,6 +10381,11 @@ void HubServer::serve(std::unique_ptr<tcp::socket> owner, bool admin)
         // only the control plane. Anything a tunnel can front is on the other socket.
         const bool control_route = r.path.compare(0, 5, "/hub/") == 0 || r.path == "/relay/h264" || r.path == "/relay/mosaic";
         if (admin != control_route) { respond(client, 404, "text/plain", "not found"); return; }
+        // A test copy's private hub answers a named few routes (PrivateHubRules); everything else ends here.
+        if (s_private_hub && !PrivateHubRules::route_allowed(admin, r.method, admin ? r.path : PrivateHubRules::without_token(r.path))) {
+            respond_json(client, 403, json{ { "error", "A test copy's private hub does not answer this route." }, { "code", "not_in_private_hub" } }.dump());
+            return;
+        }
 
         // Through Tailscale Serve (a loopback peer carrying Tailscale-User-Login, which Serve sets
         // and strips from clients) only allow-listed tailnet logins get anything at all.
@@ -9994,13 +10708,14 @@ bool HubServer::start()
     }
     // The durable relay identity, minted once per data dir. Only the hubid is ever logged: the
     // public key is long and uninteresting in a log, and the private key must never appear in one.
-    if (!m_identity.valid()) {
+    if (s_private_hub) forget_saved_access(notify_saved, webpush_saved, apppush_saved);
+    else if (!m_identity.valid()) {
         m_identity = mint_hub_identity();
         if (m_identity.valid()) BOOST_LOG_TRIVIAL(info) << "RemoteHub: this data dir's hub id is " << m_identity.hubid;
         else BOOST_LOG_TRIVIAL(warning) << "RemoteHub: could not generate the hub identity (Ed25519 unavailable); remote registration will not be possible";
     }
     m_secret = random_hex(16);
-    m_state  = read_file(streams_json_path());
+    m_state  = s_private_hub ? std::string() : read_file(streams_json_path()); // no cameras
     m_state_rev = (long long) now_millis();
     load_events(); // what the printers did before this hub was restarted, and where the ids got to
     load_printers(); // ... and what they were doing, so the app's first refresh is not blank
@@ -10034,9 +10749,9 @@ bool HubServer::start()
     gc_uploads(); // whatever last time left behind, before anything new lands
     if (ms_since(t_gc) > 2000) BOOST_LOG_TRIVIAL(warning) << "RemoteHub: tidying uploads took " << ms_since(t_gc) << " ms";
     const auto t_go2rtc = std::chrono::steady_clock::now();
-    start_go2rtc();
+    if (!s_private_hub) start_go2rtc();
     if (ms_since(t_go2rtc) > 2000) BOOST_LOG_TRIVIAL(warning) << "RemoteHub: starting go2rtc took " << ms_since(t_go2rtc) << " ms";
-    BambuCamRelay::get().port();
+    if (!s_private_hub) BambuCamRelay::get().port();
     // The control plane first: register_streams() points go2rtc at /relay/h264 on the admin port.
     if (!bind_admin()) return false;
     // bind() itself reconciles Tailscale Serve's forwarding target against m_port whenever
@@ -10047,7 +10762,7 @@ bool HubServer::start()
     if (!bind(m_phone)) return false;
     write_hub_json();
     BOOST_LOG_TRIVIAL(info) << "RemoteHub: up after " << ms_since(t_start) << " ms";
-    register_streams();
+    if (!s_private_hub) register_streams();
     return true;
 }
 
@@ -10067,6 +10782,9 @@ void HubServer::loop(bool idle_exit)
         if (m_quit) break;
         flush_logs(); // the file sink buffers; keep hub.log readable while we run
         reap_go2rtc();
+        // Work List PR 10: a hidden dispatcher that ended (or crashed) mid-send is settled within a
+        // round, not after the send deadline.
+        try { worklist_dispatcher_tick(false); } catch (...) {}
         // A hub whose install folder was deleted under it (a scratch test copy that was removed)
         // would serve blank pages for days and be reused by the next slicer. Two stats every
         // SELF_CHECK_INTERVAL_S; when the executable or the web pages are gone on consecutive looks
@@ -10094,9 +10812,18 @@ void HubServer::loop(bool idle_exit)
         // The printers every open window can see, remembered here so /summary and /state can
         // answer once every window is closed. One round costs one loopback GET per instance and
         // runs on this thread, never on a request.
-        if (std::chrono::steady_clock::now() - printers_at >= std::chrono::milliseconds(PRINTERS_POLL_MS)) {
+        if (m_poll_now.exchange(false) || std::chrono::steady_clock::now() - printers_at >= std::chrono::milliseconds(PRINTERS_POLL_MS)) {
             printers_at = std::chrono::steady_clock::now();
             try { poll_printers(); } catch (...) {}
+            // Work List PR 5: follow the started jobs to Done / Failed / Cancelled.
+            if (m_worklist) {
+                try {
+                    const int changed = m_worklist->observe_printers(worklist_rows(printers_json()), (WorkList::Time) std::time(nullptr));
+                    if (changed > 0) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List followed " << changed << " job(s)";
+                } catch (...) {}
+                try { worklist_auto_tick(); } catch (...) {} // PR 7: automatic starts
+                try { worklist_dispatcher_tick(true); } catch (...) {} // PR 10: the hidden dispatcher
+            }
             try { sweep_derived(); } catch (...) {}
             // Hub-driven Live Activity updates for the phones that turned them on: decided right
             // after the poll, so a push carries the freshest row the hub has. The sends run on
@@ -10116,7 +10843,11 @@ void HubServer::loop(bool idle_exit)
             std::lock_guard<std::mutex> lock(m_mutex);
             phone = m_phone;
         }
-        const bool busy = phone || !instances(false).empty();
+        // PR 10: with the hidden dispatcher switched on, armed automatic jobs (and sends or prints to
+        // follow) keep the hub up with no window open; it may start the dispatcher for them.
+        bool worklist_keeps = false;
+        try { worklist_keeps = m_worklist && m_worklist->keeps_hub((WorkList::Time) std::time(nullptr)); } catch (...) {}
+        const bool busy = phone || !instances(false).empty() || worklist_keeps;
         const auto now  = std::chrono::steady_clock::now();
         if (busy) idle_since = now;
         else if (now - idle_since > std::chrono::seconds(IDLE_EXIT_SECONDS)) {
@@ -10631,6 +11362,13 @@ public:
     // may be gone by then, which is why it is looked up again rather than captured.
     void balloon(const std::string& title, const std::string& text, const std::string& severity)
     {
+        // Test harnesses only: a hub on an emulated printer must not put its notices on the desktop of whoever
+        // runs the gate. The event itself is stored and delivered as always (accept_event).
+        static const bool off = std::getenv("SNORCA_NO_TRAY_NOTICES") != nullptr;
+        if (off) {
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: tray notice not shown (SNORCA_NO_TRAY_NOTICES): " << title;
+            return;
+        }
         HubTaskBarIcon* self = this; // the concrete type: show_notification() is ours, not wxTaskBarIcon's
         const wxString t = wxString::FromUTF8(title), b = wxString::FromUTF8(text);
         const int      flags = severity == "error" ? wxICON_ERROR : severity == "warning" ? wxICON_WARNING : wxICON_INFORMATION;
@@ -11150,8 +11888,10 @@ static Info parse_info(const std::string& body)
 // admin_port is where /hub/* answers (the loopback-only control plane); port is the listener the
 // phone and any tunnel use. Everything below talks to the control plane.
 struct HubFile { int port { 0 }; int admin_port { 0 }; long pid { 0 }; std::string secret; std::string exe; bool exists { false }; bool parsed { false }; bool pid_alive { false }; };
+static HubFile private_hub_file(); // PrivateHub, the end of this file
 static HubFile hub_file()
 {
+    if (s_private_hub) return private_hub_file(); // from memory: a file could name somebody else's hub
     HubFile h;
     // hub.json is rewritten in place when the rename over it fails (a reader has it open), so a
     // read can catch it empty or half written: that is a moment to wait out, not a missing hub.
@@ -11228,13 +11968,13 @@ std::pair<int, std::string> onvif_discover()
 
 Info set_phone(bool on, const std::string& token)
 {
-    if (s_no_hub) return query(); // the hub belongs to another copy: report it, change nothing
+    if (s_no_hub || s_private_hub) return query(); // the hub belongs to another copy: report it, change nothing
     return hub_call("POST", std::string("/hub/phone?on=") + (on ? "1" : "0") + (valid_token(token) ? "&token=" + token : ""), "", 5);
 }
 
-Info new_link() { return s_no_hub ? query() : hub_call("POST", "/hub/newlink", "", 5); }
+Info new_link() { return s_no_hub || s_private_hub ? query() : hub_call("POST", "/hub/newlink", "", 5); }
 
-void quit() { if (s_no_hub) return; hub_call("POST", "/hub/quit", "", 3); }
+void quit() { if (s_no_hub || s_private_hub) return; hub_call("POST", "/hub/quit", "", 3); }
 
 std::string saved_state()
 {
@@ -11485,6 +12225,7 @@ static void stop_pending()
 // (exclusively on Windows): nothing - not the old hub, not an orphan - still holds it.
 static bool port_free_for_hub(int port)
 {
+    if (Slic3r::AgentTestMode::refuse("listening on the phone hub's ports")) return false;
     try {
         asio::io_context ioc;
         tcp::acceptor    a(ioc);
@@ -11524,8 +12265,11 @@ void init_hub_mode(bool no_hub_flag, bool take_hub_flag)
         BOOST_LOG_TRIVIAL(info) << "RemoteHub: normal hub mode (" << HubHandover::hub_mode_rule_name(d.rule) << ")";
 }
 
+static Info private_ensure(); // PrivateHub, the end of this file
+
 Info ensure_running(const std::string& token_hint, bool phone_on)
 {
+    if (s_private_hub) return private_ensure(); // its own, inside this process; nothing below is reached
     // --no-hub / marker: a client of whatever hub runs. No spawn, no handover, no phone switch, no
     // state push, no kill; a dead Info (alive == false) when there is none.
     if (s_no_hub) {
@@ -11705,6 +12449,315 @@ Info ensure_running(const std::string& token_hint, bool phone_on)
     }
     if (!state.empty()) post_state(state);
     return i;
+}
+
+// ---- the private hub of an agent's test copy --------------------------------------------------------------------
+//
+// PrivateHubGuard.hpp says when there is one, PrivateHubRules.hpp what it answers. It is a HubServer in this process
+// rather than a second one: agent test mode covers it like the rest of the copy (no helper program, no other computer,
+// no send), nothing can outlive the copy, and there is no tray icon, balloon or pairing prompt (HubApp has those).
+// What it shares with the PC's hub is nothing: its ports are the system's choice and never one of EdgeSlicer's own
+// (private_acceptor), its lock and files are in <datadir>/hub, it writes no hub.json, and it is found through memory.
+
+// Asked at start-up and again wherever the hub starts or listens. "" when it may.
+static std::string private_refusal()
+{
+    PrivateHubGuard::Facts f;
+    f.option    = true;
+    f.test_mode = Slic3r::AgentTestMode::enabled();
+#ifdef _WIN32
+    f.windows = true;
+#endif
+    f.scratch = !data_dir().empty() && PrivateHubGuard::made_by_launcher(std::filesystem::u8path(data_dir()));
+    return PrivateHubGuard::refusal(f);
+}
+
+// A listener on 127.0.0.1 and a port the system picked, or none. A port EdgeSlicer uses for something else is passed
+// over; it stays bound, not listening, until another is found, so that the system does not hand it out again.
+static std::shared_ptr<tcp::acceptor> private_acceptor(asio::io_context& ioc)
+{
+    if (const std::string refused = private_refusal(); !refused.empty()) {
+        BOOST_LOG_TRIVIAL(error) << "RemoteHub: private hub: " << refused;
+        return nullptr;
+    }
+    std::vector<std::shared_ptr<tcp::acceptor>> passed_over;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        auto                      acceptor = std::make_shared<tcp::acceptor>(ioc);
+        boost::system::error_code ec;
+        acceptor->open(tcp::v4(), ec);
+#ifdef _WIN32
+        if (!ec) acceptor->set_option(asio::detail::socket_option::boolean<SOL_SOCKET, SO_EXCLUSIVEADDRUSE>(true), ec);
+#endif
+        if (!ec) acceptor->bind(tcp::endpoint(asio::ip::address_v4::loopback(), 0), ec);
+        const int port = ec ? 0 : (int) acceptor->local_endpoint(ec).port();
+        if (ec) break;
+        if (!PrivateHubGuard::port_allowed(port)) {
+            passed_over.push_back(std::move(acceptor));
+            continue;
+        }
+        acceptor->listen(32, ec);
+        if (ec) break;
+        return acceptor;
+    }
+    BOOST_LOG_TRIVIAL(error) << "RemoteHub: private hub: no port to listen on";
+    return nullptr;
+}
+
+bool HubServer::bind_private()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_acceptor) return true; // one listener for its whole life
+    }
+    auto acceptor = private_acceptor(m_life.io());
+    if (!acceptor) return false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_acceptor = acceptor;
+        m_lan      = false;
+        m_port     = (int) acceptor->local_endpoint().port();
+    }
+    m_life.spawn([this, acceptor]() { accept_loop(acceptor, false); });
+    return true;
+}
+
+// Whatever a settings file in the scratch folder says: no phone switch, no remote access, no known phone, nobody to
+// notify and no identity to register with.
+void HubServer::forget_saved_access(json& notify, json& webpush, json& apppush)
+{
+    m_phone = m_remote_on = false;
+    m_allowed_logins.clear();
+    m_old_tokens.clear();
+    m_token    = random_token();
+    m_identity = Testing::HubIdentity();
+    notify = webpush = apppush = json::object();
+    std::lock_guard<std::mutex> lock(m_pair_mutex);
+    m_lan_pairing = m_reconnect_known = false;
+    m_known_devices.forget_all();
+    m_known_loaded = true;
+}
+
+void HubServer::set_made_up(std::vector<json> printers)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const json& p : m_made_up) m_printers.erase(p.value("id", std::string()));
+    m_made_up  = std::move(printers);
+    m_poll_now = true;
+}
+
+bool HubServer::shows_made_up()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return std::all_of(m_made_up.begin(), m_made_up.end(), [this](const json& p) { return m_printers.count(p.value("id", std::string())) > 0; });
+}
+
+namespace {
+struct PrivateState
+{
+    std::mutex                 mutex; // the fields below; never held during a request or a wait
+    std::shared_ptr<HubServer> server;
+    std::thread                loop;
+    std::shared_ptr<std::atomic<bool>> loop_ended;
+    bool                       stopped { false };
+    std::string                why; // it could not start: not tried again
+    std::vector<json>          printers;
+};
+PrivateState& private_state()
+{
+    static PrivateState* state = new PrivateState(); // leaked: the hub's threads may outlast the statics
+    return *state;
+}
+std::shared_ptr<HubServer> private_server()
+{
+    std::lock_guard<std::mutex> lock(private_state().mutex);
+    return private_state().server;
+}
+} // namespace
+
+static HubFile private_hub_file()
+{
+    HubFile h;
+    if (const std::shared_ptr<HubServer> server = private_server()) {
+        const HubServer::Ends e = server->ends();
+        h.port       = e.port;
+        h.admin_port = e.admin_port;
+        h.secret     = e.secret;
+        h.pid        = current_pid();
+        h.exe        = own_exe_identity();
+        h.exists = h.parsed = h.pid_alive = true;
+    }
+    return h;
+}
+
+static Info private_ensure()
+{
+    {
+        std::lock_guard<std::mutex> ensure_lock(s_ensure_mutex); // one start, also against stop()
+        PrivateState&               st = private_state();
+        bool                        start = false;
+        {
+            std::lock_guard<std::mutex> lock(st.mutex);
+            if (st.stopped || !st.why.empty()) return Info();
+            start = !st.server;
+        }
+        if (start) {
+            std::string why = private_refusal();
+            if (why.empty()) {
+                ensure_dirs();
+                // One hub per data folder, as for any other: a second copy on the same folder gets none.
+                long holder = 0;
+                if (take_hub_lock(holder) != LockTry::Taken) why = "another process holds this data folder's hub lock";
+            }
+            auto server = std::make_shared<HubServer>(std::string(), false);
+            if (why.empty()) {
+                bool up = false;
+                try { up = server->start(); } catch (const std::exception& e) { why = e.what(); }
+                if (!up) {
+                    if (why.empty()) why = "the hub could not listen";
+                    // Its threads are drained, or it is left in place for them (as HubApp::stop_server does).
+                    if (!server->shutdown()) (void) new std::shared_ptr<HubServer>(server);
+                }
+            }
+            std::lock_guard<std::mutex> lock(st.mutex);
+            if (!why.empty()) {
+                st.why = why;
+                BOOST_LOG_TRIVIAL(error) << "RemoteHub: this copy's private hub did not start: " << why;
+                return Info();
+            }
+            st.server     = server;
+            st.loop_ended = std::make_shared<std::atomic<bool>>(false);
+            st.loop       = std::thread([server, ended = st.loop_ended]() {
+                try { server->loop(false); } catch (const std::exception& e) { BOOST_LOG_TRIVIAL(error) << "RemoteHub: private hub: " << e.what(); }
+                *ended = true;
+            });
+            const HubServer::Ends e = server->ends();
+            BOOST_LOG_TRIVIAL(warning) << "RemoteHub: this copy's private hub listens on 127.0.0.1:" << e.port << " and 127.0.0.1:" << e.admin_port;
+        }
+    }
+    return query();
+}
+
+namespace PrivateHub {
+
+std::string enable()
+{
+    const std::string refused = private_refusal();
+    if (!refused.empty()) return refused;
+    s_no_hub      = false; // --no-hub is still passed, so that a copy without a private hub is a client only
+    s_private_hub = true;
+    return {};
+}
+
+bool on() { return s_private_hub; }
+
+void stop()
+{
+    if (!s_private_hub) return;
+    std::lock_guard<std::mutex>        ensure_lock(s_ensure_mutex);
+    PrivateState&                      st = private_state();
+    std::shared_ptr<HubServer>         server;
+    std::shared_ptr<std::atomic<bool>> ended;
+    std::thread                        loop;
+    {
+        std::lock_guard<std::mutex> lock(st.mutex);
+        st.stopped = true;
+        server.swap(st.server);
+        ended = st.loop_ended;
+        loop  = std::move(st.loop);
+    }
+    if (!server) return;
+    server->request_quit("close");
+    for (int i = 0; i < 150 && !*ended; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (*ended) {
+        loop.join();
+        if (server->shutdown()) {
+#ifdef _WIN32
+            if (s_hub_lock != INVALID_HANDLE_VALUE) ::CloseHandle(s_hub_lock); // the data folder's; nothing here runs a hub again
+            s_hub_lock = INVALID_HANDLE_VALUE;
+#endif
+            return;
+        }
+    } else {
+        loop.detach();
+        BOOST_LOG_TRIVIAL(error) << "RemoteHub: the private hub's loop did not end; it goes with the process";
+    }
+    (void) new std::shared_ptr<HubServer>(server); // threads still use it: left in place, the process is ending
+}
+
+json state()
+{
+    PrivateState& st = private_state();
+    json          j{ { "on", on() }, { "running", false } };
+    if (!on()) {
+        j["why"] = "This copy was started without --private-hub: edge_mcp.py start --private-hub, on a new data folder.";
+        return j;
+    }
+    const std::shared_ptr<HubServer> server = private_server();
+    std::lock_guard<std::mutex>      lock(st.mutex);
+    j["printers"] = st.printers;
+    if (server) {
+        const HubServer::Ends e = server->ends();
+        j["running"]    = true;
+        j["address"]    = "127.0.0.1";
+        j["port"]       = e.port;
+        j["admin_port"] = e.admin_port;
+        j["pid"]        = current_pid();
+    } else
+        j["why"] = !st.why.empty() ? st.why : st.stopped ? "It has ended with this copy." : "It is still starting.";
+    return j;
+}
+
+std::string set_printers(const json& printers)
+{
+    const std::shared_ptr<HubServer> server = private_server();
+    if (!on() || !server) return "This copy has no private hub running.";
+    PrivateHubRules::Printers checked = PrivateHubRules::check_printers(printers);
+    if (!checked.ok) return checked.why;
+    {
+        std::lock_guard<std::mutex> lock(private_state().mutex);
+        private_state().printers = checked.list;
+    }
+    server->set_made_up(checked.list);
+    // Its next round, within two seconds, asks this copy's window for its printers and adds these.
+    for (int i = 0; i < 150 && !server->shows_made_up(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return server->shows_made_up() ? std::string() : "The hub did not take them in 15 s: this copy's window did not answer it.";
+}
+
+std::pair<int, std::string> request(bool control, const std::string& method, const std::string& path, const std::string& body)
+{
+    const std::shared_ptr<HubServer> server = private_server();
+    if (!on() || !server) return { 0, "This copy has no private hub running." };
+    const HubServer::Ends e = server->ends();
+    // Judged by the hub as well; here it saves sending a path that is no path.
+    if (path.empty() || path[0] != '/' || std::any_of(path.begin(), path.end(), [](unsigned char c) { return c <= ' ' || c >= 127; }) ||
+        !PrivateHubRules::route_allowed(control, method, path.substr(0, path.find('?'))))
+        return { 403, json{ { "error", "A test copy's private hub does not answer this route." }, { "code", "not_in_private_hub" } }.dump() };
+    const std::string url = "http://127.0.0.1:" + std::to_string(control ? e.admin_port : e.port) + (control ? std::string() : "/r/" + e.token) + path;
+    int               status = 0;
+    std::string       answer;
+    Http              http = method == "GET" ? Http::get(url) : Http::post(url);
+    if (method != "GET") http.header("Content-Type", "application/json").set_post_body(body.empty() ? std::string("{}") : body);
+    if (control) http.header("X-Hub-Secret", e.secret); // never logged
+    http.timeout_connect(2).timeout_max(60)
+        .on_complete([&](std::string b, unsigned s) { status = (int) s; answer = std::move(b); })
+        .on_error([&](std::string b, std::string err, unsigned s) { status = (int) s; answer = b.empty() ? err : std::move(b); })
+        .perform_sync();
+    for (const std::string* secret : { &e.token, &e.secret })
+        for (size_t at = answer.find(*secret); at != std::string::npos; at = answer.find(*secret, at)) answer.replace(at, secret->size(), "***");
+    return { status, answer };
+}
+
+} // namespace PrivateHub
+
+void Testing::private_hub_off()
+{
+    PrivateState&               st = private_state();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    if (st.server) return; // PrivateHub::stop() first
+    st.stopped = false;
+    st.why.clear();
+    st.printers.clear();
+    s_private_hub = false;
 }
 
 } // namespace RemoteHub

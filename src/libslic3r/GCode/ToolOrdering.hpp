@@ -28,6 +28,9 @@ class PrintObject;
 class LayerTools;
 namespace CustomGCode { struct Item; }
 class PrintRegion;
+struct PrintInstance;
+struct ReachDemand;
+class SupportReach;
 
 // Object of this class holds information about whether an extrusion is printed immediately
 // after a toolchange (as part of infill/perimeter wiping) or not. One extrusion can be a part
@@ -52,6 +55,20 @@ public:
     float mark_wiping_extrusions(const Print& print, unsigned int old_extruder, unsigned int new_extruder, float volume_to_wipe);
 
     void ensure_perimeters_infills_order(const Print& print);
+
+    // Without a prime tower: marks parts of the layer that `incoming` prints first, until `need` mm3 are through its nozzle
+    // (PrimeIntoModel.hpp).
+    // `order`: the layer's filaments as the export prints them. `loaded`: the one in hand before, negative when not known.
+    // `visits`: with "Exclude objects" on, the copies in the export's order; otherwise null.
+    void   mark_priming(const Print &print, const SupportReach &reach, unsigned int incoming, double need,
+                        const std::vector<unsigned int> &order, int loaded, const std::vector<const PrintInstance *> *visits);
+    // The mm3 marked for it that way.
+    double planned_priming(unsigned int filament) const {
+        auto it = m_priming.find(filament);
+        return it == m_priming.end() ? 0. : it->second;
+    }
+    // Whether the layer has enough to prime it in, but not where "Exclude objects" allows it.
+    bool   priming_lost_to_exclude_object(unsigned int filament) const { return m_priming_lost_to_exclude_object.count(filament) > 0; }
 
     bool is_overriddable(const ExtrusionEntityCollection& ee, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) const;
     bool is_overriddable_and_mark(const ExtrusionEntityCollection& ee, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) {
@@ -78,6 +95,13 @@ public:
 
     void set_layer_tools_ptr(const LayerTools* lt) { m_layer_tools = lt; }
 
+    // Whether some copy of `object` prints this extrusion with another filament to take a flush.
+    // (Negative: the usual filament, see get_extruder_overrides().)
+    bool is_overridden_in_any_copy(const ExtrusionEntity *entity, const PrintObject *object) const {
+        auto it = entity_map.find(std::make_tuple(entity, object));
+        return it != entity_map.end() && std::any_of(it->second.begin(), it->second.end(), [](int32_t e) { return e >= 0; });
+    }
+
     // For tests (shared tool pass S3): how many of `object`'s extrusions some copy prints with another filament to take a
     // flush.
     size_t overridden_entities(const PrintObject *object) const {
@@ -89,8 +113,9 @@ public:
     }
 
 private:
-    int first_nonsoluble_extruder_on_layer(const PrintConfig& print_config) const;
-    int last_nonsoluble_extruder_on_layer(const PrintConfig& print_config) const;
+    // `reaches`: only one of these; empty = any.
+    int first_nonsoluble_extruder_on_layer(const PrintConfig& print_config, const std::function<bool(unsigned int)> &reaches = {}) const;
+    int last_nonsoluble_extruder_on_layer(const PrintConfig& print_config, const std::function<bool(unsigned int)> &reaches = {}) const;
 
     // This function is called from mark_wiping_extrusions and sets extruder that it should be printed with (-1 .. as usual)
     void set_extruder_override(const ExtrusionEntity* entity, const PrintObject* object, size_t copy_id, int extruder, size_t num_of_copies);
@@ -108,6 +133,9 @@ private:
     // BBS
     std::map<const PrintObject*, int> support_map;
     std::map<const PrintObject*, int> support_intf_map;
+    // By filament, the mm3 mark_priming() marked for it.
+    std::map<unsigned int, double> m_priming;
+    std::set<unsigned int>         m_priming_lost_to_exclude_object;
     bool something_overridable = false;
     bool something_overridden = false;
     const LayerTools* m_layer_tools = nullptr;    // so we know which LayerTools object this belongs to
@@ -340,6 +368,16 @@ struct MixedLayeringSharedPlan
 class ToolOrdering
 {
 public:
+    // What the nozzle reach rules look at: the objects ordered here and the filaments the print uses, which have a nozzle
+    // (0-based, sorted).
+    struct ReachScope
+    {
+        const Print                     *print = nullptr;
+        std::vector<const PrintObject *> objects;
+        std::vector<unsigned int>        printing;
+
+        bool uses(unsigned int filament) const { return std::binary_search(printing.begin(), printing.end(), filament); }
+    };
     ToolOrdering() = default;
 
     // Tests only (S2 review (e)): while one of these lives, a grouped build is discarded as if it saved no tool change,
@@ -366,7 +404,7 @@ public:
         m_layer_tools.clear(); m_tool_order_cache.clear(); m_shared_member_z.clear(); m_object_filaments.clear(); m_shared_pass = MixedLayeringSharedPlan();
     }
 
-    // Only valid for non-sequential print:
+    // Only valid where Print::custom_gcodes_at_height_apply():
 	// Assign a pointer to a custom G-code to the respective ToolOrdering::LayerTools.
 	// Ignore color changes, which are performed on a layer and for such an extruder, that the extruder will not be printing above that layer.
 	// If multiple events are planned over a span of a single layer, use the last one.
@@ -447,6 +485,28 @@ private:
     void                mark_skirt_layers(const PrintConfig &config, coordf_t max_layer_height);
     void 				collect_extruder_statistics(bool prime_multi_material);
     void                reorder_extruders_for_minimum_flush_volume();
+    ReachScope          reach_scope() const;
+    // One copy of a part a flush may go into, near the edge of a nozzle's reach, whose own filament is not on the layer.
+    struct UnownedPart
+    {
+        LayerTools                      &lt;
+        const PrintObject               &object;
+        const PrintInstance             &copy;
+        coordf_t                         print_z;
+        const ExtrusionEntityCollection &part;
+        unsigned int                     own;
+    };
+    void                for_each_unowned_part(const ReachScope &scope, const SupportReach &reach, const std::function<void(const UnownedPart &)> &visit);
+    // What the free supports, and the parts above, ask of the filament map: per object, the layers a nozzle does not reach
+    // and the filaments that may print them, the layer's and the object's own.
+    std::vector<ReachDemand> support_reach_demands();
+    // Dual-nozzle reach: where no filament of a layer has a nozzle that reaches a free support, or a part a flush may go
+    // into, schedules one whose nozzle does: the object's own, else any the print uses. Needs the filament map, so it runs
+    // after the grouping. The export picks the support's filament with the same function (support_layer_filaments).
+    void                schedule_reaching_filaments();
+    // The parts of it. Also before the filaments of a manual map are grouped, where it may add one no layer has yet.
+    void                schedule_reaching_parts();
+    void                restore_first_layer_order();
     // Every layer's filament order, nozzle by nozzle, by Bambu Studio's reorder_filaments_for_multi_nozzle_extruder (the
     // routine the filament grouping scores its maps with): each nozzle's filaments ordered by its extruder's flush matrix
     // from what that nozzle holds. The first layer, layers that keep their order and the layers get_custom_seq names keep
@@ -466,6 +526,9 @@ private:
         std::map<int, std::set<NozzleVolumeType>>    filament_unprintable_volumes;
     };
     LayerData collect_layer_and_unprintable_data();
+
+public:
+    // The filament -> nozzle map of a plate that prints `layer_filaments`, in `mode`.
     static MultiNozzleUtils::LayeredNozzleGroupResult get_recommended_filament_maps(
         Print*                                            print,
         const std::vector<std::vector<unsigned int>>&     layer_filaments,
@@ -473,12 +536,19 @@ private:
         const std::vector<std::set<int>>&                 physical_unprintables,
         const std::vector<std::set<int>>&                 geometric_unprintables,
         const std::map<int, std::set<NozzleVolumeType>>&  unprintable_volumes,
-        const std::unordered_map<int, int>&               nozzle_status = {});
+        const std::unordered_map<int, int>&               nozzle_status = {},
+        // Above 0: the search for a map is limited by its work (ClusteringBudget::max_work) and not by the clock, so it is quick
+        // and finds the same map on every computer. Plates of many filaments and layers can get another map than without.
+        int64_t                                           max_work = 0);
 
+private:
     // BBS
     std::vector<unsigned int> generate_first_layer_tool_order(const Print& print);
     std::vector<unsigned int> generate_first_layer_tool_order(const PrintObject& object);
     void                      update_mixed_layer_height_settings();
+    // The physical filament (1-based) a configured wall filament prints the first object layer with: itself, or what a
+    // mixed one resolves to on the first object that has it there.
+    unsigned int              first_layer_wall_filament(unsigned int filament_id_1based) const;
 
     // Resolve a 1-based filament ID through the mixed-filament manager.
     // Returns the resolved physical extruder (1-based).  If the ID is not a
@@ -504,6 +574,9 @@ private:
     const DynamicPrintConfig*  m_print_full_config = nullptr;
     const PrintConfig*         m_print_config_ptr = nullptr;
     const PrintObject*         m_print_object_ptr = nullptr;
+    // Whether "flush into infill / objects / support" can act on this ordering, so an extrusion it may take needs no tool
+    // of its own. False without the plate's tower: nothing is flushed into the print.
+    bool                       m_flush_into_extrusions = true;
     // Ultra (dual-nozzle): non-const handle to the owning Print, set in the Print constructor so the
     // grouping compute can store its result. Null in the ByObject/PrintObject path (grouping is skipped
     // there anyway). See reorder_extruders_for_minimum_flush_volume().
@@ -545,6 +618,31 @@ FlushOrderCacheKey make_flush_order_cache_key(const std::vector<unsigned int> &e
 // Out-of-range entries, duplicates and non-numeric tokens are dropped, so a partially valid string
 // still orders the filaments it does name. Exposed for unit testing.
 std::vector<unsigned int> parse_cyclic_order(const std::string& str, unsigned int number_of_extruders);
+
+// The hand-set (Manual) 1-based filament -> extruder map the grouping works on, made whole: a map shorter than the
+// filaments (a filament added after the map was made) gives the missing ones the master extruder (1-based, clamped to
+// the extruders), and on a one-extruder machine (P3C, H3C) every filament is on extruder 1 whatever the map says (a map
+// made for an H2C). Covers filament_count entries and every used filament. Exposed for unit testing.
+std::vector<int> complete_manual_filament_map(std::vector<int> map, size_t filament_count, const std::vector<unsigned int>& used_filaments,
+                                              int master_extruder, size_t extruder_count);
+// The filament map in these settings, made whole where a plate prints with it: a two-nozzle Bambu plate with a manual map or
+// printed by object. After a filament is added the map can be shorter than the filaments; the grouping then gives the missing
+// ones the master extruder, so the cut, the temperatures and the prime tower estimate have to as well. Any other map is
+// returned as it is.
+std::vector<int> whole_filament_map(const ConfigBase &config);
+
+// An automatic map that leaves a brim or a free support out of reach of every filament that may print it is made again,
+// once, with filaments kept off the nozzles that do not reach them (`regroup` groups with those limits). Returns the
+// better map.
+MultiNozzleUtils::LayeredNozzleGroupResult regroup_to_reach(
+    const PrintConfig                                &config,
+    std::vector<ReachDemand>                          supports,
+    const std::vector<ReachDemand>                   &brims,
+    MultiNozzleUtils::LayeredNozzleGroupResult        grouping,
+    const std::vector<std::set<int>>                 &physical_unprintables,
+    const std::vector<std::set<int>>                 &geometric_unprintables,
+    const std::map<int, std::set<NozzleVolumeType>>  &unprintable_volumes,
+    const std::function<MultiNozzleUtils::LayeredNozzleGroupResult(const std::vector<std::set<int>> &)> &regroup);
 
 namespace GroupReorder {
 // Each extruder's filaments x filaments flush matrix the filament grouping scores maps with, times its flush

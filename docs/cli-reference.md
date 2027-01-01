@@ -293,6 +293,8 @@ These options are for the desktop app's background features and for testing. Non
 | `--hub-token` | `token` | string | empty | With `--hub`: the token for the phone link, used only when the data folder has none yet. |
 | `--hub-phone` | | bool | off | With `--hub`: start with phone access (the LAN listener) enabled. |
 | `--no-hub` | | bool | off | Use a hub that is already running as a client, but never start, restart or take over the hub. Also set by `EDGESLICER_NO_HUB=1` or a file named `edgeslicer_no_hub` next to the executable. |
+| `--mcp-instance` | `name` | string | empty | For automated tests, with `--mcp`: a name for this copy when several run on one data folder (`edge_mcp.py start --instance`). Its `server.json` is then in `<datadir>/mcp/instance-<name>/`. Letters, digits, `-` and `_`, at most 32. |
+| `--private-hub` | | bool | off | For automated tests, with `--mcp`, Windows only: this copy runs a phone hub of its own inside its process, on 127.0.0.1 and ports the system picks. Needs a data folder made by `edge_mcp.py start --private-hub`. |
 | `--take-hub` | | bool | off | Normal hub behaviour even when the environment variable or marker file asks for none. Also set by `EDGESLICER_TAKE_HUB=1`. |
 | `--hidden` | | bool | off | Start the GUI without a window or taskbar button. |
 | `--hms-lookup` | `serial:code[:lang]` | string | empty | Print a printer's own text for an error code, from the local tables, and exit (development and test). Prints `HMS_*=` lines on standard output. |
@@ -481,6 +483,8 @@ Whether the plate data is "sliced" depends on `--slice` in the same run: `--slic
 
 * `return_code` and `error_string` repeat the exit status and its meaning. `plate_index` names the plate
   the run stopped on (0 for a failure before slicing).
+* `error_detail` appears when slicing or the G-code export stopped a plate: the reason in words, as printed on stderr
+  (for example which part of which object the nozzle cannot reach).
 * `time_s` is the estimated print time in seconds; `filament_g` and `filament_mm3` the estimated usage.
 * **New keys (added in the CLI gaps change; every key above is unchanged).** Per sliced plate:
   `layers`; `filaments` (one entry per filament slot that extruded: `index`, `preset`, `type`, `colour`,

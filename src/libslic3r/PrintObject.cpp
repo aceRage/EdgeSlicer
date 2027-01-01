@@ -1,7 +1,9 @@
+#include "AABBTreeIndirect.hpp"
 #include "AdaptiveLayerMerge.hpp"
 #include "AutoDrop.hpp"
 #include "Exception.hpp"
 #include "Print.hpp"
+#include "ConsistentLayerTimeInfill.hpp"
 #include "DeterminismDump.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
@@ -9,7 +11,6 @@
 #include "FineDetail.hpp"
 #include "Geometry.hpp"
 #include "I18N.hpp"
-#include "ImageRowWalls.hpp"
 #include "Layer.hpp"
 #include "LocalesUtils.hpp"
 #include "MixedFilament.hpp"
@@ -110,14 +111,17 @@ PrintObject::PrintObject(Print* print, ModelObject* model_object, const Transfor
     // requiring less bits to represent Clipper coordinates.
 
 	// Snug bounding box of a rotated and scaled object by the 1st instantion, without the instance translation applied.
-	// All the instances share the transformation matrix with the exception of translation in XY and rotation by Z,
+	// The instances usually share the transformation matrix with the exception of translation in XY and rotation by Z,
 	// therefore a bounding box from 1st instance of a ModelObject is good enough for calculating the object center,
 	// snug height and an approximate bounding box in XY.
-    BoundingBoxf3  bbox        = model_object->raw_bounding_box();
+    // Edge: a copy of another size or tilt is measured by itself.
+    const ModelInstance &own_instance = *instances.front().model_instance;
+    const bool     own_shape   = !Geometry::same_shape_up_to_z_rotation(model_object->instances.front()->get_matrix(), own_instance.get_matrix());
+    BoundingBoxf3  bbox        = own_shape ? model_object->instance_bounding_box(own_instance, true) : model_object->raw_bounding_box();
     Vec3d 		   bbox_center = bbox.center();
     
 	// We may need to rotate the bbox / bbox_center from the original instance to the current instance.
-	double z_diff = Geometry::rotation_diff_z(model_object->instances.front()->get_rotation(), instances.front().model_instance->get_rotation());
+	double z_diff = own_shape ? 0. : Geometry::rotation_diff_z(model_object->instances.front()->get_rotation(), own_instance.get_rotation());
 	if (std::abs(z_diff) > EPSILON) {
 		auto z_rot  = Eigen::AngleAxisd(z_diff, Vec3d::UnitZ());
 		bbox 		= bbox.transformed(Transform3d(z_rot));
@@ -128,7 +132,7 @@ PrintObject::PrintObject(Print* print, ModelObject* model_object, const Transfor
     m_center_offset = Point::new_scale(bbox_center.x(), bbox_center.y());
     // Size of the transformed mesh. This bounding may not be snug in XY plane, but it is snug in Z.
     m_size = (bbox.size() * (1. / SCALING_FACTOR)).cast<coord_t>();
-    m_max_z = scaled(model_object->instance_bounding_box(0).max(2));
+    m_max_z = scaled((own_shape ? model_object->instance_bounding_box(own_instance) : model_object->instance_bounding_box(0)).max(2));
 
     this->set_instances(std::move(instances));
 }
@@ -386,14 +390,6 @@ static void anchor_bridges_in_neighbours(const LayerPtrs &layers, ThrowOnCancel 
     throw_on_cancel();
 }
 
-// Resin rim height is a per-object setting and several objects may share a plate: every rim error
-// names its object and carries its id, so the slicing error notification links to it.
-[[noreturn]] static void throw_resin_rim_error(const PrintObject &object, const std::string &reason)
-{
-    // TRN %1% object name, %2% why its resin rim cannot be printed.
-    throw SlicingError(Slic3r::format(_u8L("Object %1%: %2%"), object.model_object()->name, reason), object.id().id);
-}
-
 void PrintObject::make_perimeters()
 {
     // prerequisites
@@ -401,15 +397,6 @@ void PrintObject::make_perimeters()
 
     if (! this->set_started(posPerimeters))
         return;
-
-    const int rim_layers = m_config.resin_rim_layers.value;
-    if (rim_layers > 0 && m_print->config().spiral_mode)
-        throw_resin_rim_error(*this, _u8L("Resin rim cannot be used in spiral vase mode. Turn off spiral vase or set Resin rim height to 0."));
-    if (rim_layers > 0 && size_t(rim_layers) >= m_layers.size())
-        // TRN %1% rim height in layers, %2% object height in layers.
-        throw_resin_rim_error(*this, Slic3r::format(_u8L("Resin rim height (%1% layers) is as tall as the object (%2% layers). "
-                                                         "Leave room for a solid floor below the rim."),
-                                                    rim_layers, m_layers.size()));
 
     // Curved tops: the walls are regenerated whole here (the fills follow in posInfill, which this
     // step invalidates), so nothing an earlier curved-tops run cut is left.
@@ -420,9 +407,7 @@ void PrintObject::make_perimeters()
 
     // Revert the typed slices into untyped slices, together with the anchors handed to bridges by a previous run
     // (Orca #17382).
-    for (size_t i = 0; i < m_layers.size(); ++i) {
-        Layer *layer     = m_layers[i];
-        layer->resin_rim = rim_layers > 0 && m_layers.size() - i <= size_t(rim_layers);
+    for (Layer *layer : m_layers) {
         layer->restore_untyped_slices();
         m_print->throw_if_canceled();
     }
@@ -524,6 +509,15 @@ void PrintObject::make_perimeters()
             Slic3r::format(_u8L("Object %1%: filament %2% starts just above the bed, inside the first slab of a larger nozzle. Its "
                                 "lowest layers there are printed by that slab. Start the part on the bed or above the slab."),
                            this->model_object()->name, filament));
+    for (const ThinSharedLayers &thin : m_thin_shared_layers)
+        // TRN %1% object name, %2% filament number, %3% layer height, %4% nozzle size, %5% filament number, %6% nozzle size (mm).
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+            Slic3r::format(_u8L("Object %1%: the walls of filament %2% print in %3% mm layers, too thin for its %4% mm nozzle. "
+                                "Filament %5% prints other lines of the same part with a %6% mm nozzle, which cannot lay thicker "
+                                "layers. Print that part with one nozzle size, or raise the layer height."),
+                           this->model_object()->name, thin.filament, float_to_string_decimal_point(m_slicing_params.layer_height),
+                           float_to_string_decimal_point(thin.nozzle), thin.finer_filament,
+                           float_to_string_decimal_point(thin.finer_nozzle)));
     // Mixed color sublayer P3 (D9): Ratio rows split the band heights the merge just chose.
     const MixedRatioMergeStats merge_stats = this->adapt_local_z_ratio_plan_to_merge_bands();
     if (merge_stats.whole_bands > 0)
@@ -582,93 +576,26 @@ void PrintObject::make_perimeters()
     this->set_done(posPerimeters);
 }
 
-// A rim is a property of the whole object, not of each local upward-facing step. Check the
-// generated paths too: a thin neck can split a Classic inset or make Arachne emit an open line.
-// Repeat on prepare_infill() because changing e.g. top_surface_density can reuse the walls.
-void PrintObject::validate_resin_rim() const
+std::vector<double> PrintObject::sparse_infill_layout_widths() const
 {
-    const size_t floor_idx = this->shell_layer_count() - 1;
-    const Layer& floor     = *m_layers[floor_idx];
-    const auto&  regions   = floor.regions();
-    const auto   active    = std::find_if(regions.begin(), regions.end(), [](const LayerRegion* r) { return !r->slices.empty(); });
-    // A floor on the first layer would be the bottom surface too, which takes precedence over top.
-    if (active == regions.end() || floor_idx == 0 || (*active)->fill_expolygons.empty())
-        throw_resin_rim_error(*this, _u8L("Resin rim needs a printable floor above the first layer. Reduce the rim height or wall count."));
-
-    const PrintRegionConfig& rc    = (*active)->region().config();
-    const int                loops = m_config.resin_rim_wall_loops.value > 0 ? m_config.resin_rim_wall_loops.value : rc.wall_loops.value;
-    if (rc.wall_loops.value < 1 || rc.top_shell_layers.value < 1 || rc.top_surface_density.value != 100. ||
-        (rc.sparse_infill_pattern == ipLockedZag && rc.infill_instead_top_bottom_surfaces))
-        throw_resin_rim_error(*this,
-            _u8L("Resin rim requires wall loops, top shell layers and a 100% top surface. Do not replace the shell with infill."));
-    if (rc.offset_layers)
-        throw_resin_rim_error(*this, _u8L("Turn off offset layers to print a resin rim."));
-    if (image_row_wall_configured_virtual_id(*this, (*active)->region()) != 0)
-        throw_resin_rim_error(*this, _u8L("Resin rim walls cannot be split into image filament runs. Select a regular wall filament."));
-    // A one-layer shell can otherwise be both roof and overhang. Bottom/bridge takes
-    // precedence there, and zero bottom shells would expose sparse infill beside a valid skin.
-    if (!diff_ex(floor.lslices, m_layers[floor_idx - 1]->lslices, ApplySafetyOffset::Yes).empty())
-        throw_resin_rim_error(*this, _u8L("The resin rim floor must be supported across its whole outline. Reduce the rim height."));
-
-    // Use the same physical thickness rule as shell discovery, including variable-height layers: both the
-    // layer count and the minimum thickness must be met. The shell may reach the first layer (a thin tray
-    // whose floor is exactly one top shell thick). That layer is then also the bottom surface: it is solid
-    // whatever Bottom shell layers says (stBottom with bottom shells, else the top shell projects into it),
-    // and the shape check below includes it, so the floor is supported across its outline down to the bed.
-    const auto shell_complete = [&](size_t first) {
-        return floor_idx - first + 1 >= size_t(rc.top_shell_layers.value) &&
-               floor.print_z - m_layers[first]->bottom_z() >= rc.top_shell_thickness.value - EPSILON;
-    };
-    size_t first = floor_idx;
-    while (first > 0 && !shell_complete(first))
-        --first;
-    if (!shell_complete(first))
-        throw_resin_rim_error(*this, _u8L("The resin rim leaves too little height for the top shell. Reduce the rim height."));
-
-    const auto invalid_shape = [this] {
-        throw_resin_rim_error(*this,
-            _u8L("Resin rim needs one flat, continuous top without holes, steps or material changes across the rim and floor."));
-    };
-    const size_t region_idx = size_t(active - regions.begin());
-    for (size_t i = first; i < m_layers.size(); ++i) {
-        const Layer& layer = *m_layers[i];
-        m_print->throw_if_canceled();
-        if (layer.lslices.size() != 1 || !layer.lslices.front().holes.empty() ||
-            !diff_ex(layer.lslices, floor.lslices, ApplySafetyOffset::Yes).empty() ||
-            !diff_ex(floor.lslices, layer.lslices, ApplySafetyOffset::Yes).empty())
-            invalid_shape();
-        for (size_t j = 0; j < layer.region_count(); ++j) {
-            const LayerRegion& region   = *layer.regions()[j];
-            const bool         occupied = !region.slices.empty();
-            if (!region.adaptive_merge_patches.empty() || occupied != (j == region_idx))
-                invalid_shape();
-        }
-        if (!layer.resin_rim)
-            continue;
-
-        const LayerRegion& region = *layer.regions()[region_idx];
-        const auto         walls  = region.perimeters.flatten();
-        std::vector<bool>  seen(size_t(loops), false);
-        for (const ExtrusionEntity* wall : walls.entities) {
-            if (!wall->is_loop() || wall->inset_idx < 0 || wall->inset_idx >= loops || seen[wall->inset_idx])
-                invalid_shape();
-            // ExtrusionLoop::last_point() returns first_point() by contract; check the actual paths.
-            const auto& paths = static_cast<const ExtrusionLoop*>(wall)->paths;
-            if (paths.empty() || std::any_of(paths.begin(), paths.end(), [](const ExtrusionPath& path) { return path.empty(); }))
-                invalid_shape();
-            for (size_t p = 0; p < paths.size(); ++p)
-                if (!is_perimeter(paths[p].role()) || paths[p].last_point() != paths[(p + 1) % paths.size()].first_point())
-                    invalid_shape();
-            seen[wall->inset_idx] = true;
-        }
-        const double band = region.flow(frExternalPerimeter).scaled_width() + double(loops - 1) * region.flow(frPerimeter).scaled_spacing();
-        if (walls.entities.size() != size_t(loops) || offset_ex(layer.lslices, -band).size() != 1)
-            throw_resin_rim_error(*this, _u8L("The requested resin rim walls do not fit around a continuous opening. Reduce the rim wall loops."));
+    std::vector<double> widths(this->num_printing_regions(), 0.);
+    for (size_t region_id = 0; region_id < widths.size(); ++ region_id) {
+        const PrintRegion       &region = this->printing_region(region_id);
+        const PrintRegionConfig &config = region.config();
+        if (config.sparse_infill_density > 0 && (config.sparse_infill_pattern == ipLightning || is_octree_infill_pattern(config.sparse_infill_pattern)))
+            widths[region_id] = region.sparse_infill_width(*this);
     }
+    return widths;
 }
 
 void PrintObject::prepare_infill()
 {
+    // EdgeSlicer: the filament grouping of the last slice may have put a filament on a nozzle of another size since the octrees
+    // and the lightning trees were built (it rewrites filament_map, and Print::apply() keeps that map). The infill lines
+    // of a new pass take the new nozzle's width, so the trees have to be spaced for it as well.
+    if (this->is_step_done(posPrepareInfill) && ! this->is_step_done(posInfill) &&
+        m_sparse_infill_layout_widths != this->sparse_infill_layout_widths())
+        this->invalidate_step_from_worker(posPrepareInfill);
     if (! this->set_started(posPrepareInfill))
         return;
     m_print->set_status(25, L("Generating infill regions"));
@@ -681,12 +608,11 @@ void PrintObject::prepare_infill()
             layer->restore_untyped_slices_no_extra_perimeters();
             m_print->throw_if_canceled();
         }
+        // The walls were made with the bed slabs' footprints handed over; the raw slices know nothing of that.
+        this->apply_bed_slab_claims();
         // Orca #17382: the walls and the fill regions were generated with the anchors.
         anchor_bridges_in_neighbours(m_layers, [this]() { m_print->throw_if_canceled(); });
     }
-
-    if (m_config.resin_rim_layers.value > 0)
-        this->validate_resin_rim();
 
     // This will assign a type (top/bottom/internal) to $layerm->slices.
     // Then the classifcation of $layerm->slices is transfered onto
@@ -860,8 +786,21 @@ void PrintObject::prepare_infill()
         }
     }
 
+    // Edge (consistent layer time PR 10): the bridge anchors below read the sparse infill through group_fills(). Drop the
+    // choice of the slice before, so a re-slice anchors as a fresh one does; infill() chooses again.
+    for (Layer *layer : m_layers) {
+        layer->clt_infill_lines   = 0;
+        layer->clt_infill_density = 0.f;
+        layer->clt_infill_pred    = -1.f;
+    }
+
+    // Resin wells: a floor is solid whatever the shell and fill settings say.
+    this->solidify_resin_well_floors();
+
     // Bridge anchoring already generates sparse lines. Both passes must see the same density.
     this->prepare_under_top_infill();
+    // So does the band behind light walls, which is cut out of the sparse infill in group_fills().
+    this->prepare_light_wall_bands();
 
     // the following step needs to be done before combination because it may need
     // to remove only half of the combined infill
@@ -902,17 +841,8 @@ void PrintObject::prepare_infill()
                         surface.surface_type = stBottom;
 
     det_dump_surfaces(*this, "3_prepare_infill_surfaces");
+    m_sparse_infill_layout_widths = this->sparse_infill_layout_widths();
     this->set_done(posPrepareInfill);
-}
-
-// Top fill can be nested with gap fill in an erMixed collection. Avoid copying a full
-// layer's toolpaths just to find the first skin extrusion.
-static bool contains_top_skin(const ExtrusionEntity *entity)
-{
-    if (!entity->is_collection())
-        return entity->role() == erTopSolidInfill;
-    const auto &children = static_cast<const ExtrusionEntityCollection *>(entity)->entities;
-    return std::any_of(children.begin(), children.end(), contains_top_skin);
 }
 
 void PrintObject::infill()
@@ -923,6 +853,13 @@ void PrintObject::infill()
     if (this->set_started(posInfill)) {
         m_print->set_status(35, L("Generating infill toolpath"));
         BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - start";
+        // Edge (consistent layer time PR 10): every layer is filled with its region's own infill first; the plan below
+        // reads those fills.
+        for (Layer *layer : m_layers) {
+            layer->clt_infill_lines   = 0;
+            layer->clt_infill_density = 0.f;
+            layer->clt_infill_pred    = -1.f;
+        }
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, m_layers.size()),
             [this](const tbb::blocked_range<size_t>& range) {
@@ -933,19 +870,25 @@ void PrintObject::infill()
             }
         );
         m_print->throw_if_canceled();
-        BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - end";
-        if (m_config.resin_rim_layers.value > 0) {
-            // A very narrow top or a pattern that cannot fit may leave a typed surface but no skin.
-            // Check before ironing, which could otherwise disguise an empty floor.
-            const Layer &floor = *m_layers[this->shell_layer_count() - 1];
-            if (std::none_of(floor.regions().begin(), floor.regions().end(), [](const LayerRegion *region) {
-                    const auto &surfaces = region->fill_surfaces.surfaces;
-                    return !surfaces.empty() && std::all_of(surfaces.begin(), surfaces.end(), [](const Surface &s) {
-                        return s.surface_type == stTop;
-                    }) && contains_top_skin(&region->fills);
-                }))
-                throw_resin_rim_error(*this, _u8L("The resin rim floor needs a complete top surface. Reduce the wall count or change the top pattern."));
+        // Edge (consistent layer time PR 10, path 1): short layers get more sparse infill (lines, then density), predicted
+        // from the fills just made; those layers are filled again with their choice.
+        // The new fills are predicted again and a layer over the aim steps down (up to three more fills).
+        ConsistentLayerTimeInfillState clt_state;
+        std::vector<size_t>            refill = consistent_layer_time_infill_apply(*this, &clt_state);
+        for (int pass = 0; !refill.empty() && pass < 4; ++pass) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, refill.size()), [this, &refill](const tbb::blocked_range<size_t> &range) {
+                for (size_t i = range.begin(); i < range.end(); ++i) {
+                    m_print->throw_if_canceled();
+                    m_layers[refill[i]]->make_fills(&m_adaptive_fill_octrees, this->m_lightning_generator.get());
+                }
+            });
+            m_print->throw_if_canceled();
+            if (pass < 3)
+                refill = consistent_layer_time_infill_verify(*this, clt_state, refill);
+            else
+                refill.clear();
         }
+        BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - end";
         /*  we could free memory now, but this would make this step not idempotent
         ### $_->fill_surfaces->clear for map @{$_->regions}, @{$object->layers};
         */
@@ -960,7 +903,7 @@ std::optional<double> PrintObject::floating_gap() const
     if (m_layers.empty() || m_model_object == nullptr || m_model_object->instances.empty() || !m_layers.front()->lslices.empty())
         return std::nullopt;
     // A sliver of an object resting on the bed can leave the first layer empty too; that is not floating.
-    if (m_model_object->min_z() < AUTO_DROP_FLOATING_Z)
+    if (this->model_min_max_z().first < AUTO_DROP_FLOATING_Z)
         return std::nullopt;
     for (const Layer *layer : m_layers)
         if (!layer->lslices.empty())
@@ -1064,6 +1007,13 @@ void PrintObject::ironing()
 // docs/superpowers/specs/2026-09-07-z-contouring-port.md.
 bool PrintObject::need_z_contouring() const
 {
+    // Resin wells win: their walls and floors stay in the layer.
+    if (m_resin_wells.made > 0)
+        return false;
+    // So do painted insets: the pocket is not in the mesh the contour follows.
+    if (this->has_painted_insets())
+        return false;
+
     size_t num_regions = this->num_printing_regions();
     bool   any_enabled = false;
     for (size_t region_id = 0; region_id < num_regions; region_id++)
@@ -1119,9 +1069,10 @@ void PrintObject::contour_z()
     // EdgeSlicer: curved tops share this step and its mesh (CurvedTops.cpp). With
     // curved_tops_enabled off (the default) this is exactly the ZAA-only step it was.
     const bool zaa         = this->need_z_contouring();
-    const bool curved_tops = m_config.curved_tops_enabled.value && !m_instances.empty();
-    if (m_config.resin_rim_layers.value > 0 && (zaa || curved_tops))
-        throw_resin_rim_error(*this, _u8L("Turn off curved tops and Z contouring to print a resin rim."));
+    const bool curved_tops = m_config.curved_tops_enabled.value && !m_instances.empty() && m_resin_wells.made == 0 && !this->has_painted_insets();
+    if (!curved_tops && m_config.curved_tops_enabled.value)
+        // Resin wells or painted insets turned them off: no guard was read, so none re-plans them.
+        this->set_curved_tops_guard_inputs_used({});
     if (!zaa && !curved_tops) {
         this->set_done(posContouring);
         return;
@@ -1137,7 +1088,7 @@ void PrintObject::contour_z()
     Point                    center_offset = this->center_offset();
     Geometry::Transformation trans         = inst->get_transformation();
 
-    double z = this->m_model_object->min_z();
+    double z = this->model_min_max_z().first;
     trans.set_offset(Vec3d(-unscale<double>(center_offset.x()), -unscale<double>(center_offset.y()), 0));
     mesh.transform(trans.get_matrix());
 
@@ -1244,6 +1195,7 @@ void PrintObject::detect_overhangs_for_lift()
                 }
             });
 
+        this->warn_no_top_layers();
         this->set_done(posDetectOverhangsForLift);
     }
 }
@@ -1657,6 +1609,8 @@ void PrintObject::generate_support_material()
 void PrintObject::estimate_curled_extrusions()
 {
     if (this->set_started(posEstimateCurledExtrusions)) {
+        this->warn_painted_insets();
+        this->warn_resin_wells();
         const auto &regions = this->print()->m_print_regions;
         // The rule this step always had: curled lines exist only when some region has overhang speed on
         // (its first value). Kept as it was so the G-code does not move.
@@ -2057,7 +2011,42 @@ bool PrintObject::invalidate_state_by_config_options(
 
     std::vector<PrintObjectStep> steps;
     bool invalidated = false;
+    // Edge (consistent layer time PR 10): with the extra infill of short layers set, the speeds and accelerations it
+    // predicts the layer times from re-make the infill (consistent_layer_time_infill_apply()).
+    if (consistent_layer_time_infill_requested(m_print->config(), nullptr) &&
+        std::any_of(opt_keys.begin(), opt_keys.end(), [](const t_config_option_key &key) {
+            return key.find("speed") != std::string::npos || key.find("acceleration") != std::string::npos ||
+                   key == "small_perimeter_threshold";
+        }))
+        steps.emplace_back(posInfill);
+    // Resin wells are cut into the slices, as wide as the walls around them.
+    const bool resin_wells = [this]() {
+        for (size_t i = 0; i < this->num_printing_regions(); ++i)
+            if (this->printing_region(i).config().resin_well_mode.value != ResinWellMode::Off)
+                return true;
+        return false;
+    }();
+    // Painted insets are cut into the slices too, and keep a wall of two lines.
+    const bool painted_insets = m_model_object->is_inset_painted();
     for (const t_config_option_key &opt_key : opt_keys) {
+        if (opt_key == "inset_depth" || opt_key == "inset_depth_2" || opt_key == "inset_depth_3" || opt_key == "inset_depth_4" ||
+            opt_key == "inset_edge_wall") {
+            // Without paint they do nothing.
+            if (painted_insets)
+                steps.emplace_back(posSlice);
+            continue;
+        }
+        if (painted_insets && (opt_key == "line_width" || opt_key == "outer_wall_line_width" || opt_key == "inner_wall_line_width" ||
+                               opt_key == "nozzle_outer_wall_line_width" || opt_key == "nozzle_inner_wall_line_width" ||
+                               opt_key == "wall_filament" || opt_key == "outer_wall_filament" || opt_key == "zaa_enabled" || opt_key == "offset_layers" ||
+                               opt_key == "curved_tops_enabled"))
+            steps.emplace_back(posSlice);
+        if (opt_key == "resin_well_mode" ||
+            (resin_wells && (opt_key == "resin_rim_layers" || opt_key == "resin_rim_wall_loops" || opt_key == "wall_loops" ||
+                             opt_key == "wall_generator" || opt_key == "wall_filament" || opt_key == "outer_wall_filament" ||
+                             opt_key == "line_width" || opt_key == "outer_wall_line_width" || opt_key == "inner_wall_line_width" ||
+                             opt_key == "nozzle_outer_wall_line_width" || opt_key == "nozzle_inner_wall_line_width")))
+            steps.emplace_back(posSlice);
         if (   opt_key == "brim_width"
             || opt_key == "brim_object_gap"
             || opt_key == "brim_use_efc_outline"
@@ -2089,6 +2078,7 @@ bool PrintObject::invalidate_state_by_config_options(
             }
         } else if (
                opt_key == "wall_loops"
+            || opt_key == "resin_well_mode"
             || opt_key == "resin_rim_layers"
             || opt_key == "resin_rim_wall_loops"
             || opt_key == "alternate_extra_wall"
@@ -2221,6 +2211,12 @@ bool PrintObject::invalidate_state_by_config_options(
             // an edit that cannot change a single extrusion.
         } else if (opt_key == "enable_support") {
             steps.emplace_back(posSupportMaterial);
+            // Orca: with supports, Auto picks no waves for the bridges.
+            for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+                const PrintRegionConfig &config = this->printing_region(region_id).config();
+                if (config.bridge_pattern == ipAuto || config.cantilever_bridge_pattern == ipAuto)
+                    steps.emplace_back(posInfill);
+            }
             // Ultra (over-support surfaces / walls): the classifier reads has_support(), so turning
             // supports on or off changes bottom surface types AND wall roles. Re-slice for it, the
             // same way the soluble-interface case below already does.
@@ -2396,6 +2392,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "under_top_infill_density"
             || opt_key == "under_top_infill_scope"
             || opt_key == "under_top_infill_min_width"
+            || opt_key == "flush_light_wall_protection"
+            || opt_key == "flush_light_wall_depth"
+            || opt_key == "flush_light_wall_brightness"
             || opt_key == "infill_multiline"
             || opt_key == "infill_combination"
             || opt_key == "infill_combination_max_layer_height"
@@ -2444,8 +2443,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_surface_global_fill"
             || opt_key == "internal_solid_infill_pattern"
             || opt_key == "bridge_pattern"
+            || opt_key == "cantilever_bridge_pattern"
             || opt_key == "bridge_fill_order"
             || opt_key == "bridge_global_fill"
+            || opt_key == "thick_wave_bridges"
             || opt_key == "external_fill_link_max_length"
             || opt_key == "infill_anchor"
             || opt_key == "infill_anchor_max"
@@ -2600,8 +2601,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "overhang_2_4_speed"
             || opt_key == "overhang_3_4_speed"
             || opt_key == "overhang_4_4_speed"
+            || opt_key == "overhang_totally_speed"
             || opt_key == "bridge_speed"
             || opt_key == "internal_bridge_speed"
+            || opt_key == "wave_bridge_speed"
             || opt_key == "outer_wall_speed"
             || opt_key == "small_perimeter_speed"
             || opt_key == "small_perimeter_threshold"
@@ -2636,8 +2639,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "brim_flow_ratio"
             || opt_key == "spiral_starting_flow_ratio"
             || opt_key == "spiral_finishing_flow_ratio"
-            // Edge: read by GCode::process_layer only.
-            || opt_key == "min_layer_time_pause"
             // Edge: nothing sliced depends on it. Print::apply invalidates psWipeTower when the resolved
             // interface temperatures (Print::support_interface_temperatures) change.
             || opt_key == "support_interface_nozzle_temperature"
@@ -2651,7 +2652,9 @@ bool PrintObject::invalidate_state_by_config_options(
             // EdgeSlicer, curved tops P4: the same for the nozzle contact tolerance and the pattern (both in the
             // guard record; the head check reads the tolerance at export).
             || opt_key == "curved_tops_nozzle_tolerance"
-            || opt_key == "curved_tops_pattern") {
+            || opt_key == "curved_tops_pattern"
+            // Object filament overrides (design note 4.1): read by GCode (ObjectFilamentOverrides) only.
+            || opt_key.rfind("obj_", 0) == 0) {
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (opt_key == "brim_filament_id") {
             // Orca #17655: the brim filament affects only the brim, the tool ordering and the export, so the
@@ -2718,6 +2721,9 @@ bool PrintObject::invalidate_step(PrintObjectStep step)
         if (m_config.curved_tops_enabled.value)
             invalidated |= this->invalidate_step(m_curved_tops_clipped ? posPerimeters : posContouring);
     }
+    // The line about the "No top layers" paint is counted from the infill and the supports.
+    if ((step == posSlice || step == posPerimeters || step == posPrepareInfill || step == posSupportMaterial) && m_model_object->is_open_top_painted())
+        invalidated |= Inherited::invalidate_step(posDetectOverhangsForLift);
 
     // Wipe tower depends on the ordering of extruders, which in turn depends on everything.
     // It also decides about what the flush_into_infill / wipe_into_object / flush_into_support features will do,
@@ -3028,16 +3034,11 @@ size_t PrintObject::spiral_vase_bottom_layers(const PrintRegionConfig &region_co
     return num_layers;
 }
 
-size_t PrintObject::shell_layer_count() const
-{
-    if (this->print()->config().spiral_mode)
-        return this->spiral_vase_bottom_layers(this->printing_region(0).config());
-    // make_perimeters() has already rejected a rim that consumes the entire object.
-    return m_layers.size() - size_t(std::max(0, m_config.resin_rim_layers.value));
-}
-
 void PrintObject::detect_surfaces_type()
 {
+    // Filled again below, by all the regions.
+    for (Layer *layer : m_layers)
+        layer->open_tops_made.clear();
     BOOST_LOG_TRIVIAL(info) << "Detecting solid surfaces..." << log_memory_info();
 
     // Interface shells: the intersecting parts are treated as self standing objects supporting each other.
@@ -3055,9 +3056,7 @@ void PrintObject::detect_surfaces_type()
     // for less solid material/time when the forced solid shells cost more than they're worth.
     bool interface_shells = ! spiral_mode && (m_config.interface_shells.value ||
         (this->has_bounded_paint_depth() && m_config.paint_depth_solid_interfaces.value));
-    // Leave the walls-only slices untyped (stInternal). No stTop on the physical last layer
-    // may seed another shell; both shell algorithms should project only from the recessed floor.
-    const size_t num_layers = this->shell_layer_count();
+    const size_t num_layers = spiral_mode ? this->spiral_vase_bottom_layers(this->printing_region(0).config()) : m_layers.size();
 
     // Ultra (over-support surfaces): the slice-time reconstruction of "where will support land",
     // shared with the wall classifier - see PrintObject::over_support_settings().
@@ -3077,6 +3076,90 @@ void PrintObject::detect_surfaces_type()
     // Modifier support groups, PR 5: where a 0 mm modifier group's interface reaches the part, its
     // bottom is printed as at an object-wide 0 mm gap - a plain bottom, not a bridge. Empty otherwise.
     const std::vector<Polygons>  zero_gap_bottoms         = this->support_group_zero_gap_bottom_areas();
+
+    // ORCA: Narrow-feature filtering belongs to the physical top, before modifier
+    // ownership splits it. Opening each region separately also rounds its
+    // artificial borders, leaving cracks when the regions are joined again.
+    // Filter each physical component once per relevant wall-width radius,
+    // then distribute it to its owning regions.
+    // Edge: not with interface shells, the user's or those of a bounded paint depth, where each region has tops of its own.
+    std::vector<std::vector<ExPolygons>> region_tops;
+    if (! interface_shells && ! spiral_mode && PrintObject::clip_multipart_objects &&
+        this->num_printing_regions() > 1 && m_layers.size() > 1) {
+        region_tops.resize(m_layers.size());
+        tbb::parallel_for(size_t(0), m_layers.size() - 1, [this, &region_tops](size_t layer_id) {
+            m_print->throw_if_canceled();
+            const Layer     &layer   = *m_layers[layer_id];
+            const Layer     &upper   = *m_layers[layer_id + 1];
+            const ExPolygons exposed = diff_ex(layer.lslices, upper.lslices, ApplySafetyOffset::Yes);
+            if (exposed.empty())
+                return;
+            std::vector<ExPolygons> &top_by_region = region_tops[layer_id];
+            top_by_region.resize(layer.regions().size());
+
+            struct Owner {
+                size_t      region_id;
+                float       radius;
+                BoundingBox box;
+            };
+            std::vector<Owner>                                owners;
+            std::vector<AABBTreeIndirect::BoundingBoxWrapper> boxes;
+            for (size_t region_id = 0; region_id < layer.regions().size(); ++ region_id) {
+                const LayerRegion *region = layer.regions()[region_id];
+                if (region->slices.empty() || region->region().config().counterbore_hole_bridging.value == chbFilled)
+                    continue;
+                const float radius = region->flow(frExternalPerimeter).scaled_width() / 10.f;
+                for (const Surface &surface : region->slices.surfaces) {
+                    const BoundingBox box = get_extents(surface.expolygon);
+                    boxes.emplace_back(owners.size(), box);
+                    owners.push_back({ region_id, radius, box });
+                }
+            }
+            using OwnerTree = AABBTreeIndirect::Tree<2, coord_t>;
+            OwnerTree tree;
+            tree.build_modify_input(boxes);
+            // Narrow the mask down the tree so each owner receives only local geometry.
+            // Final ownership is resolved once per region, even if it has many exposed components.
+            auto distribute = [&owners, &top_by_region](auto &&self, const OwnerTree &targets, size_t node_id, const Polygons &mask) -> void {
+                const OwnerTree::Node &node = targets.node(node_id);
+                const BoundingBox      box(node.bbox.min(), node.bbox.max());
+                const Polygons         local = ClipperUtils::clip_clipper_polygons_with_subject_bbox_keep_orientation(mask, box);
+                if (local.empty())
+                    return;
+                if (node.is_leaf())
+                    append(top_by_region[owners[node.idx].region_id], intersection_ex(local, Polygons{ box.polygon() }));
+                else {
+                    self(self, targets, OwnerTree::left_child_idx(node_id), local);
+                    self(self, targets, OwnerTree::right_child_idx(node_id), local);
+                }
+            };
+            for (const ExPolygon &component : exposed) {
+                const BoundingBox            box = get_extents(component);
+                const OwnerTree::BoundingBox query(box.min, box.max);
+                std::map<float, std::vector<AABBTreeIndirect::BoundingBoxWrapper>> by_radius;
+                AABBTreeIndirect::traverse(tree, AABBTreeIndirect::intersecting(query), [&owners, &by_radius](const OwnerTree::Node &node) {
+                    const Owner &owner = owners[node.idx];
+                    by_radius[owner.radius].emplace_back(node.idx, owner.box);
+                    return true;
+                });
+                for (auto &[radius, candidates] : by_radius) {
+                    const ExPolygons physical{ component };
+                    ExPolygons       mask = intersection_ex(opening_ex(physical, radius), physical);
+                    if (candidates.size() == 1) {
+                        append(top_by_region[owners[candidates.front().idx()].region_id], std::move(mask));
+                    } else {
+                        OwnerTree targets;
+                        targets.build_modify_input(candidates);
+                        distribute(distribute, targets, 0, to_polygons(mask));
+                    }
+                }
+            }
+            for (size_t region_id = 0; region_id < top_by_region.size(); ++ region_id)
+                if (! top_by_region[region_id].empty())
+                    top_by_region[region_id] = intersection_ex(top_by_region[region_id], to_expolygons(layer.regions()[region_id]->slices.surfaces));
+        });
+        m_print->throw_if_canceled();
+    }
 
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         // Ultra (over-support surfaces, Stage 5): per PART, i.e. per region. A part whose config
@@ -3102,7 +3185,7 @@ void PrintObject::detect_surfaces_type()
         tbb::parallel_for(
             // Reserve the last vase bottom layer for the top surface if there is more than one.
             tbb::blocked_range<size_t>(0, spiral_mode && num_layers > 1 ? num_layers - 1 : num_layers),
-            [this, region_id, interface_shells, &surfaces_new, over_support_active, over_support_auto, over_support_bridgeable,
+            [this, region_id, interface_shells, &surfaces_new, &region_tops, over_support_active, over_support_auto, over_support_bridgeable,
              &over_support_enforcers, &over_support_blockers, &zero_gap_bottoms](const tbb::blocked_range<size_t>& range) {
                 // If we have soluble support material, don't bridge. The overhang will be squished against a soluble layer separating
                 // the support from the print.
@@ -3124,7 +3207,7 @@ void PrintObject::detect_surfaces_type()
                     LayerRegion *layerm = layer->m_regions[region_id];
                     // comparison happens against the *full* slices (considering all regions)
                     // unless internal shells are requested
-                    Layer       *upper_layer = layer->is_top_fill_layer() ? nullptr : layer->upper_layer;
+                    Layer       *upper_layer = layer->upper_layer;
                     Layer       *lower_layer = (idx_layer > 0) ? m_layers[idx_layer - 1] : nullptr;
                     // collapse very narrow parts (using the safety offset in the diff is not enough)
                     const float offset = layerm->flow(frExternalPerimeter).scaled_width() / 10.f;
@@ -3139,10 +3222,15 @@ void PrintObject::detect_surfaces_type()
                     // of current layer and upper one)
                     Surfaces top;
                     if (upper_layer) {
-                        ExPolygons upper_slices = interface_shells ?
-                            diff_ex(layerm_slices_surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
-                            diff_ex(layerm_slices_surfaces, upper_layer->lslices, ApplySafetyOffset::Yes);
-                        surfaces_append(top, opening_ex(upper_slices, offset), stTop);
+                        if (! region_tops.empty() && layerm->region().config().counterbore_hole_bridging.value != chbFilled) {
+                            if (! region_tops[idx_layer].empty())
+                                surfaces_append(top, std::move(region_tops[idx_layer][region_id]), stTop);
+                        } else {
+                            ExPolygons upper_slices = interface_shells ?
+                                diff_ex(layerm_slices_surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
+                                diff_ex(layerm_slices_surfaces, upper_layer->lslices, ApplySafetyOffset::Yes);
+                            surfaces_append(top, opening_ex(upper_slices, offset), stTop);
+                        }
                     } else {
                         // if no upper layer, all surfaces of this one are solid
                         // we clone surfaces because we're going to clear the slices collection
@@ -3369,6 +3457,13 @@ void PrintObject::detect_surfaces_type()
                         ExPolygons new_top = diff_ex(union_ex(T, grown), to_expolygons(bottom));
                         top.clear();
                         surfaces_append(top, std::move(new_top), stTop);
+                    }
+
+                    // "No top layers" paint: no top surface there, so nothing that is made for one.
+                    if (! layer->open_tops.empty() && ! top.empty()) {
+                        ExPolygons kept = layer->without_open_tops(union_ex(to_expolygons(top)), float(layerm->flow(frTopSolidInfill).scaled_width()), offset);
+                        top.clear();
+                        surfaces_append(top, std::move(kept), stTop);
                     }
 
         #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
@@ -3671,11 +3766,36 @@ void PrintObject::process_external_surfaces()
 	    BOOST_LOG_TRIVIAL(debug) << "Collecting surfaces covered with extrusions in parallel - end";
 	}
 
+    // Edge: in an object of several regions, the area of each layer that is in no region's fill area and under no wall.
+    // Taken once per layer before any region is processed. It is built from the walls and the fill areas, which
+    // make_perimeters() finished and nothing below writes, so the result does not depend on the order of the regions.
+    // Gap fill does not count: a top cut along a strip of it falls into blocks whose lines miss their corners.
+    std::vector<ExPolygons> unowned_areas(m_layers.size());
+    if (this->num_printing_regions() > 1) {
+        tbb::parallel_for(size_t(0), m_layers.size(), [this, &unowned_areas](size_t layer_idx) {
+            m_print->throw_if_canceled();
+            const Layer &layer = *m_layers[layer_idx];
+            // Only external surfaces are expanded and closed.
+            if (std::none_of(layer.regions().begin(), layer.regions().end(), [](const LayerRegion *layerm) {
+                    return std::any_of(layerm->fill_surfaces.surfaces.begin(), layerm->fill_surfaces.surfaces.end(),
+                                       [](const Surface &surface) { return surface.is_external(); });
+                }))
+                return;
+            Polygons occupied;
+            for (const LayerRegion *layerm : layer.regions()) {
+                polygons_append(occupied, to_polygons(layerm->fill_expolygons));
+                layerm->perimeters.polygons_covered_by_width(occupied, 0.f);
+            }
+            unowned_areas[layer_idx] = diff_ex(layer.lslices, union_(occupied));
+        });
+        m_print->throw_if_canceled();
+    }
+
 	for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id) {
         BOOST_LOG_TRIVIAL(debug) << "Processing external surfaces for region " << region_id << " in parallel - start";
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, m_layers.size()),
-            [this, &surfaces_covered, region_id](const tbb::blocked_range<size_t>& range) {
+            [this, &surfaces_covered, &unowned_areas, region_id](const tbb::blocked_range<size_t>& range) {
                 for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
                     m_print->throw_if_canceled();
                     // BOOST_LOG_TRIVIAL(trace) << "Processing external surface, layer" << m_layers[layer_idx]->print_z;
@@ -3683,7 +3803,8 @@ void PrintObject::process_external_surfaces()
                         // lower layer
                     	(layer_idx == 0) ? nullptr : m_layers[layer_idx - 1],
                         // lower layer polygons with density > 0%
-                    	(layer_idx == 0 || surfaces_covered.empty() || surfaces_covered[layer_idx - 1].empty()) ? nullptr : &surfaces_covered[layer_idx - 1]);
+                    	(layer_idx == 0 || surfaces_covered.empty() || surfaces_covered[layer_idx - 1].empty()) ? nullptr : &surfaces_covered[layer_idx - 1],
+                        unowned_areas[layer_idx]);
                 }
             }
         );
@@ -3702,10 +3823,12 @@ void PrintObject::discover_vertical_shells()
     {
         // Collected polygons, offsetted
         Polygons    top_surfaces;
+        // Tops of regions without top shell layers, only collected when the shells of all regions are planned as one.
+        Polygons    open_tops;
         Polygons    bottom_surfaces;
         Polygons    holes;
     };
-    const size_t num_layers = this->shell_layer_count();
+    const size_t num_layers = this->print()->config().spiral_mode.value ? this->spiral_vase_bottom_layers(this->printing_region(0).config()) : m_layers.size();
     std::vector<DiscoverVerticalShellsCacheEntry> cache_top_botom_regions(num_layers, DiscoverVerticalShellsCacheEntry());
     // Paint Depth Stage 2 (Task 3 item 1): mirror detect_surfaces_type()'s effective
     // interface_shells value (see PrintObject::has_bounded_paint_depth()) so vertical shell
@@ -3754,8 +3877,9 @@ void PrintObject::discover_vertical_shells()
                     for (size_t region_id = 0; region_id < num_regions; ++ region_id) {
                         LayerRegion &layerm               = *layer.m_regions[region_id];
                         float        top_bottom_expansion = float(layerm.flow(frSolidInfill).scaled_spacing()) * top_bottom_expansion_coeff;
-                        // Top surfaces.
-                        append(cache.top_surfaces, offset(layerm.slices.filter_by_type(stTop), top_bottom_expansion));
+                        // Top surfaces. A region without top shell layers has an open top: the regions below it build no shell for it.
+                        append(layerm.region().config().top_shell_layers.value > 0 ? cache.top_surfaces : cache.open_tops,
+                               offset(layerm.slices.filter_by_type(stTop), top_bottom_expansion));
 //                        append(cache.top_surfaces, offset(layerm.fill_surfaces.filter_by_type(stTop), top_bottom_expansion));
                         // Bottom surfaces.
                         append(cache.bottom_surfaces, offset(layerm.slices.filter_by_types(surfaces_bottom), top_bottom_expansion));
@@ -3918,12 +4042,16 @@ void PrintObject::discover_vertical_shells()
                         int i = int(idx_layer) + 1;
                         int itop = int(idx_layer) + n_top_layers;
                         bool at_least_one_top_projected = false;
+                        Polygons open_tops;
 	                    for (; i < int(cache_top_botom_regions.size()) &&
 	                         (i < itop || m_layers[i]->print_z - print_z < region_config.top_shell_thickness - EPSILON);
 	                        ++ i) {
                             at_least_one_top_projected = true;
 	                        const DiscoverVerticalShellsCacheEntry &cache = cache_top_botom_regions[i];
-                            combine_holes(cache.holes);
+                            // What ends below this layer in an open top is not missing here: it needs no shell.
+                            polygons_append(open_tops, to_polygons(m_layers[i - 1]->open_tops_made));
+                            polygons_append(open_tops, cache_top_botom_regions[i - 1].open_tops);
+                            combine_holes(open_tops.empty() ? cache.holes : union_(cache.holes, open_tops));
                             combine_shells(cache.top_surfaces);
 	                    }
                         if (!at_least_one_top_projected && i < int(cache_top_botom_regions.size())) {
@@ -6140,11 +6268,25 @@ double PrintObject::print_z_max() const
     return scale_(m_slicing_params.object_print_z_max);
 }
 
+std::pair<double, double> PrintObject::model_min_max_z() const
+{
+    const ModelObject   &object = *this->model_object();
+    const ModelInstance *own    = m_instances.empty() ? nullptr : m_instances.front().model_instance;
+    // The object's cached value is the first instance's, or all of them together (ModelObject::bounding_box_exact()).
+    if (own != nullptr && object.instances.size() > 1) {
+        const Eigen::RowVector4d row = own->get_transformation().get_matrix().matrix().row(2);
+        for (const ModelInstance *other : object.instances)
+            if ((other->get_transformation().get_matrix().matrix().row(2) - row).cwiseAbs().maxCoeff() > 1e-5)
+                return object.instance_min_max_z(*own);
+    }
+    return { object.min_z(), object.max_z() };
+}
+
 void PrintObject::update_slicing_parameters()
 {
     // Orca: updated function call for XYZ shrinkage compensation
     if (!m_slicing_params.valid) {
-          m_slicing_params = SlicingParameters::create_from_config(this->print()->config(), m_config, this->model_object()->max_z(),
+          m_slicing_params = SlicingParameters::create_from_config(this->print()->config(), m_config, this->model_min_max_z().second,
                                                                    this->object_extruders(), this->print()->shrinkage_compensation());
       }
 }
@@ -6264,7 +6406,7 @@ std::vector<std::set<int>> PrintObject::detect_extruder_geometric_unprintables()
             if (coll == nullptr || coll->entities.empty())
                 continue;
             const ExtrusionRole role = coll->entities.front()->role();
-            if (is_top_surface_filament_role(role) || is_bottom_surface_filament_role(role) || role == erIroning)
+            if (coll->light_wall_band || is_top_surface_filament_role(role) || is_bottom_surface_filament_role(role) || role == erIroning)
                 out.surfaces.push_back(fill_filament_source_1based(c, fill_filament_source(c, *coll)));
         }
         return out;
@@ -7116,7 +7258,7 @@ void PrintObject::prepare_under_top_infill()
                 mask = diff_ex(mask, already_dense);
         }
         layer.under_top_infill_mask = std::move(mask);
-        // A walls-only rim retains its original slice outline but does not cover the floor below.
+        // A layer of walls only does not count as a cover.
         upper_slices = has_fill ? &layer.lslices : nullptr;
     }
 }
@@ -7384,8 +7526,9 @@ void PrintObject::combine_infill()
                 // would exceed max layer height or max combined layer count.
                 // BBS: automatically calculate how many layers should be combined
                 if (current_height + layer->height >= nozzle_diameter + EPSILON) {
-                    // Append combination to lower layer.
-                    combine[layer_idx - 1] = num_layers;
+                    // Append combination to lower layer (none for the first object layer above a raft).
+                    if (layer_idx > 0)
+                        combine[layer_idx - 1] = num_layers;
                     current_height = 0.;
                     num_layers = 0;
                 }
@@ -7448,6 +7591,12 @@ void PrintObject::combine_infill()
                 if (!reinforced.empty())
                     intersection = diff_ex(intersection, offset(union_ex(reinforced), clearance_offset));
             }
+            // The band behind light walls is printed at every layer, up to its edge: it needs no clearance.
+            const bool light_wall_band = ! use_solid_infill && std::any_of(layerms.begin(), layerms.end(),
+                [](const LayerRegion *layerm) { return ! layerm->light_wall_band.empty(); });
+            if (light_wall_band)
+                for (const LayerRegion *layerm : layerms)
+                    intersection = diff_ex(intersection, layerm->light_wall_band);
             const double area_threshold = layerms.front()->infill_area_threshold();
             if (area_threshold > 0.)
                 intersection.erase(std::remove_if(intersection.begin(), intersection.end(),
@@ -7460,7 +7609,12 @@ void PrintObject::combine_infill()
             for (LayerRegion *layerm : layerms) {
                 Polygons internal = to_polygons(std::move(layerm->fill_surfaces.filter_by_type(surface_type)));
                 layerm->fill_surfaces.remove_type(surface_type);
-                layerm->fill_surfaces.append(diff_ex(internal, intersection_with_clearance), surface_type);
+                // The clearance of the combined infill would reach into the band.
+                ExPolygons cleared;
+                if (light_wall_band)
+                    cleared = diff_ex(intersection_with_clearance, layerm->light_wall_band);
+                const Polygons clearance = light_wall_band ? to_polygons(cleared) : intersection_with_clearance;
+                layerm->fill_surfaces.append(diff_ex(internal, clearance), surface_type);
                 if (layerm == layerms.back()) {
                     // Apply surfaces back with adjusted depth to the uppermost layer.
                     Surface templ(surface_type, ExPolygon());
@@ -7472,7 +7626,7 @@ void PrintObject::combine_infill()
                 } else {
                     // Save void surfaces.
                     layerm->fill_surfaces.append(
-                        intersection_ex(internal, intersection_with_clearance),
+                        intersection_ex(internal, clearance),
                         stInternalVoid);
                 }
             }
@@ -7498,7 +7652,8 @@ void PrintObject::combine_infill()
 //
 // Edge deviations from Bambu, deliberate:
 //   * Fill printed by a different nozzle than the walls (sparse_infill_filament / solid_infill_filament on another
-//     diameter) is not planned on its own ladder; it follows the wall patches. Bambu plans it separately.
+//     diameter) is not planned on its own ladder; it follows the wall patches. Bambu plans it separately. A finer nozzle
+//     printing it holds the region's slabs to its own height limit (finer_feature_limit()).
 //   * Swallowed fill is removed rather than turned into stInternalVoid: Fill.cpp turns the corners between printing
 //     surfaces and void surfaces into base-height solid "extensions", which would put thin coarse-nozzle solid
 //     back into the swallowed footprint.
@@ -7644,7 +7799,8 @@ void PrintObject::combine_adaptive_infill()
 //     nozzle_diameter_override and rack slots and never falls back to extruder 0 for a slot past the nozzle
 //     count (Bambu's get_at() pitfall).
 //   * Each region's window is the per-nozzle clamp adaptive_layer_height_range_for_nozzle(): the
-//     nozzle that prints the band, the tightest limits where used filaments share it, never values.front().
+//     nozzle that prints the band, the tightest limits where used filaments share it, never values.front(). A finer
+//     nozzle that prints other lines of the region at the band's height caps it (finer_feature_limit()).
 //   * The first object layer is never merged. Every merged ladder starts on layer 1, and layer 0 prints as
 //     sliced. Bambu anchors the first band on the bed and then needs per-filament first-layer temperatures,
 //     bed temperature, brim, skirt and the empty-first-layer check to follow a bed contact printed one or more
@@ -7729,6 +7885,38 @@ static unsigned int adaptive_merge_region_filament(const Print &print, unsigned 
     return components.front().extruder;
 }
 
+// A slab prints every line of its region at the slab's height: the outer wall, the infills and the top skin too, whatever
+// nozzle prints them. The lowest layer height limit among the nozzles finer than the walls' that print such a line (1-based
+// `filament` tells whose it is), or 0 when none is finer. Bottom skins print on the fine grid (combine_adaptive_infill())
+// and ironing has a height of its own, so neither counts.
+struct FinerFeatureLimit
+{
+    double       max_height { 0. };
+    double       nozzle { 0. };
+    unsigned int filament { 0 };
+};
+static FinerFeatureLimit finer_feature_limit(const Print &print, const PrintRegion &region, double wall_nozzle,
+                                             const std::vector<unsigned int> &used_filaments)
+{
+    PrintRegionConfig config = region.config();
+    config.ironing_type.value            = IroningType::NoIroning;
+    config.bottom_surface_filament.value = config.solid_infill_filament.value;
+    std::vector<unsigned int> filaments; // 0-based
+    PrintRegion::collect_object_printing_extruders(print.config(), config, false, filaments,
+        print.mixed_filament_manager().total_filaments(print.config().filament_diameter.size()));
+    FinerFeatureLimit out;
+    for (const unsigned int id : filaments) {
+        const unsigned int filament = adaptive_merge_region_filament(print, id + 1);
+        const double       nozzle   = nozzle_diameter_for_filament(print.config(), filament);
+        if (nozzle <= EPSILON || nozzle >= wall_nozzle - EPSILON)
+            continue;
+        const double max_height = adaptive_layer_height_range_for_nozzle(print.config(), filament, used_filaments).max_height;
+        if (max_height > EPSILON && (out.filament == 0 || max_height < out.max_height))
+            out = { max_height, nozzle, id + 1 };
+    }
+    return out;
+}
+
 void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_nozzles)
 {
     // Re-review R2: the probe (bed_slab_nozzles set) only reads the sliced layers.
@@ -7738,6 +7926,8 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
                 layerm->adaptive_merge_patches.clear();
         m_bed_slab_thin_first_layers.clear();
         m_bed_slab_covered_filaments.clear();
+        m_thin_shared_layers.clear();
+        m_bed_slab_claims.clear();
         m_plate_bed_slab_nozzles_used = this->print()->plate_bed_slab_nozzles();
     }
 
@@ -7800,16 +7990,41 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
     // odd run comes back empty and the region loses every layer above the first.
     std::vector<unsigned int> used_filaments;
     this->print()->used_printing_filaments(used_filaments);
+    // Every nozzle is held to its own limit: a finer nozzle that prints other lines of the region at the slab's height (the
+    // outer wall in front of 0.8 inner walls) caps the slab at the height it can lay (region_ceilings, 0 = no such nozzle).
     std::vector<AdaptiveLayerHeightRange> region_ranges(region_count);
-    for (size_t region_id = 0; region_id < region_count; ++ region_id)
+    std::vector<double>                   region_ceilings(region_count, 0.);
+    for (size_t region_id = 0; region_id < region_count; ++ region_id) {
+        const PrintRegion      &region = this->printing_region(region_id);
+        const FinerFeatureLimit finer  = finer_feature_limit(*this->print(), region, region_nozzles[region_id], used_filaments);
+        if (finer.filament > 0)
+            // The sliced layer itself always prints.
+            region_ceilings[region_id] = std::max(finer.max_height, m_slicing_params.layer_height);
         region_ranges[region_id] = adaptive_ladder_height_range(
             adaptive_layer_height_range_for_nozzle(
-                print_config, adaptive_merge_region_filament(*this->print(), (unsigned int) this->printing_region(region_id).config().wall_filament.value),
+                print_config, adaptive_merge_region_filament(*this->print(), (unsigned int) region.config().wall_filament.value),
                 used_filaments),
-            region_nozzles[region_id], min_nozzle, m_slicing_params.layer_height);
+            region_nozzles[region_id], min_nozzle, m_slicing_params.layer_height, region_ceilings[region_id]);
+        // Under that limit the wall nozzle may have to print layers thinner than it can: make_perimeters() says so.
+        const unsigned int wall = (unsigned int) std::max(0, region.config().wall_filament.value);
+        if (bed_slab_nozzles == nullptr && finer.filament > 0 && region.config().wall_loops.value > 0 &&
+            m_slicing_params.layer_height < adaptive_layer_height_range(region_nozzles[region_id]).min_height - EPSILON &&
+            adaptive_layer_band_size(region_nozzles[region_id], min_nozzle, m_slicing_params.layer_height, region_ranges[region_id]) < 2 &&
+            std::none_of(m_thin_shared_layers.begin(), m_thin_shared_layers.end(), [&](const ThinSharedLayers &v) {
+                return v.filament == wall && v.finer_filament == finer.filament; }) &&
+            std::any_of(m_layers.begin(), m_layers.end(), [region_id](const Layer *layer) {
+                return ! layer->get_region(int(region_id))->raw_slices.empty(); }))
+            m_thin_shared_layers.push_back({ wall, region_nozzles[region_id], finer.filament, finer.nozzle });
+    }
+    // The tallest slab a run too thin for its nozzle may be folded into: the nozzle's diameter, unless a finer nozzle caps it.
+    auto relaxed_ceiling = [&region_nozzles, &region_ceilings](size_t region_id) {
+        const double nozzle = region_nozzles[region_id];
+        return region_ceilings[region_id] > EPSILON ? std::min(nozzle, region_ceilings[region_id]) : nozzle;
+    };
 
-    // A colour transition changes ownership inside a band, not the nozzle's Z ladder. The normalization
-    // pass has already aligned painted ownership to each band's anchor contour.
+    // A colour transition changes ownership inside a band, not the nozzle's Z ladder. Bambu Studio aligns painted ownership
+    // to each band's anchor contour before planning; Edge does not. What changes owner inside a bed slab is dealt with where
+    // the first band is planned (`beside_bed`) and where it takes its footprint (apply_bed_slab_claims()).
     const std::vector<uint8_t> band_tops;
 
     BOOST_LOG_TRIVIAL(debug) << "[adaptive_merge] layers=" << layer_count << " min_nozzle=" << min_nozzle
@@ -7824,6 +8039,8 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         AdaptiveLayerBand        band;
         size_t                    source_bottom_idx;
         bool                      merged;
+        // A band that holds only what joins the region beside its bed slab, above the first layer.
+        bool                      beside_bed { false };
     };
     std::vector<MergeEvent> events;
     auto span_height = [&layer_heights](size_t bottom_idx, size_t top_idx) {
@@ -7861,7 +8078,8 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
     struct PendingOrphan {
         size_t                   region_id;
         AdaptiveLayerHeightRange range;
-        // The relaxed ceiling, 1.0D. Passing the preferred 0.7D is the last resort before giving the run away.
+        // The relaxed ceiling, 1.0D or the limit of a finer nozzle printing in the region. Passing the preferred 0.7D is
+        // the last resort before giving the run away.
         double                   max_height;
         size_t                   bottom_idx;
         size_t                   top_idx;
@@ -7897,13 +8115,21 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
     // nozzle prints every layer as sliced (band size 1) has no slab.
     auto region_first_slab_top = [&](size_t region_id, size_t band_size) -> size_t {
         const double nozzle = region_nozzles[region_id];
-        if (nozzle <= EPSILON || band_size < 2 || ! this->bed_slab_allowed())
+        // A region that prints with another nozzle size as well gets none, as Print::validate() says (thin_shared_region).
+        if (nozzle <= EPSILON || band_size < 2 || ! this->bed_slab_allowed() || region_ceilings[region_id] > EPSILON)
             return 0;
         size_t bed_run = 0;
         while (bed_run < layer_count && ! m_layers[bed_run]->get_region(region_id)->raw_slices.empty())
             ++ bed_run;
         return bed_run > 1 ? adaptive_first_slab_top(std::vector<double>(layer_heights.begin(), layer_heights.begin() + bed_run),
                                                      nozzle, adaptive_layer_height_range(nozzle)) : 0;
+    };
+    // Named by make_perimeters(): this region prints ground on the bed thinner than its nozzle lays well.
+    auto note_thin_first_layer = [&](size_t region_id) {
+        const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
+        if (std::none_of(m_bed_slab_thin_first_layers.begin(), m_bed_slab_thin_first_layers.end(),
+                         [filament](const std::pair<unsigned int, double> &v) { return v.first == filament; }))
+            m_bed_slab_thin_first_layers.emplace_back(filament, region_nozzles[region_id]);
     };
     // Review S4: one nozzle keeps one ladder. Once any region of a nozzle prints a bed slab, every region of that nozzle
     // (a shorter part on the bed, a part that starts above the bed) and its support (SupportMergePlan.cpp, which takes
@@ -7961,10 +8187,7 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         if (has_material[0] && this->bed_slab_allowed() &&
             layer_heights[0] < adaptive_layer_height_range(nozzle).min_height - EPSILON &&
             region_first_slab_top(region_id, band_size) == 0) {
-            const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
-            if (std::none_of(m_bed_slab_thin_first_layers.begin(), m_bed_slab_thin_first_layers.end(),
-                             [filament](const std::pair<unsigned int, double> &v) { return v.first == filament; }))
-                m_bed_slab_thin_first_layers.emplace_back(filament, nozzle);
+            note_thin_first_layer(region_id);
         }
 
         if (band_size < 2) {
@@ -8077,17 +8300,38 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
             // Heights inside the preferred window come first, and a whole slab before a cut one: both neighbours
             // are offered the preferred ceiling, then the run may be re-cut with the band below, and only then
             // may a neighbour grow to the relaxed ceiling. Same order as the orphan resolution below.
-            if (absorb(range.max_height) || split() || absorb(nozzle))
+            if (absorb(range.max_height) || split() || absorb(relaxed_ceiling(region_id)))
                 for (size_t idx = layer_idx; idx <= run_top; ++ idx)
                     covered[idx] = 1;
             else {
                 Polygons run_area;
                 for (size_t idx = layer_idx; idx <= run_top; ++ idx)
                     polygons_append(run_area, to_polygons(m_layers[idx]->get_region(region_id)->raw_slices));
-                pending_orphans.push_back({ region_id, range, nozzle, layer_idx, run_top, "no-band",
+                pending_orphans.push_back({ region_id, range, relaxed_ceiling(region_id), layer_idx, run_top, "no-band",
                                             union_ex(run_area) });
             }
             layer_idx = run_top + 1;
+        }
+
+        // The bed slab keeps the layer-0 contour, but it takes the ladder's steps up to its top. What joins the region
+        // beside that contour within those steps (paint that begins just above the bed) stands on the layers another
+        // nozzle prints there, so it gets bands of its own; no other band reaches down to it.
+        if (first_slab_top > 0) {
+            Polygons above;
+            for (size_t layer_idx = 1; layer_idx <= first_slab_top; ++ layer_idx)
+                polygons_append(above, to_polygons(m_layers[layer_idx]->get_region(region_id)->raw_slices));
+            ExPolygons beside = adaptive_printable_core(
+                diff_ex(union_ex(above), m_layers.front()->get_region(region_id)->raw_slices), nozzle);
+            if (! beside.empty()) {
+                std::vector<std::pair<size_t, size_t>> beside_bands;
+                if (split_adaptive_layer_span(layer_heights, 1, first_slab_top, band_size, range, beside_bands))
+                    for (const std::pair<size_t, size_t> &own : beside_bands)
+                        events.push_back({ region_id, nozzle, range, { own.first, own.second, span_height(own.first, own.second) },
+                                           own.first, true, true });
+                else
+                    pending_orphans.push_back({ region_id, range, relaxed_ceiling(region_id), 1, first_slab_top, "no-band",
+                                                std::move(beside) });
+            }
         }
 
         std::string span;
@@ -8125,12 +8369,6 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         polygons_append(combined, to_polygons(area));
         occupied[layer_idx] = union_ex(combined);
     };
-    struct FirstBandClaim {
-        size_t     region_id;
-        size_t     top_idx;
-        ExPolygons area;
-    };
-    std::vector<FirstBandClaim> first_band_claims;
     // Resolved slabs, kept in planning order until the orphan resolution below can no longer change them.
     struct PlannedPatch {
         size_t             region_id;
@@ -8205,7 +8443,9 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         // what this nozzle could really lay a bead into is worth a ceiling of its own.
         //
         // The first band is excluded. Its anchor is the object base by design, and pulling side-wall
-        // material up into it is exactly what that choice exists to prevent.
+        // material up into it is exactly what that choice exists to prevent. Only a part of that base whose
+        // top face lies inside the band (the thin end of a wedge) gets a lower top. Lower than this nozzle lays well it
+        // still prints, and is named: the same as a part one layer high on the bed (review S5).
         struct Slab {
             size_t     top_idx;
             ExPolygons area;
@@ -8227,6 +8467,18 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
                 ends_inside = diff_ex(ends_inside, here);
                 slabs.push_back({ layer_idx, std::move(here) });
             }
+        } else {
+            ExPolygons ends_inside = adaptive_printable_core(diff_ex(anchor, m_layers[live.top_idx]->lslices), event.nozzle);
+            for (size_t layer_idx = live.top_idx; layer_idx-- > 0 && ! ends_inside.empty();) {
+                ExPolygons here = adaptive_printable_core(intersection_ex(ends_inside, m_layers[layer_idx]->lslices), event.nozzle);
+                if (here.empty())
+                    continue;
+                ends_inside        = diff_ex(ends_inside, here);
+                slabs.front().area = diff_ex(slabs.front().area, here);
+                slabs.push_back({ layer_idx, std::move(here) });
+                if (span_height(0, layer_idx) < adaptive_layer_height_range(event.nozzle).min_height - EPSILON)
+                    note_thin_first_layer(region_id);
+            }
         }
 
         std::vector<AdaptiveMergePatch> patches;
@@ -8240,6 +8492,9 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         for (const Slab &slab : slabs) {
             ExPolygons area = occupied[slab.top_idx].empty() ?
                 slab.area : diff_ex(slab.area, occupied[slab.top_idx]);
+            // Beside a bed slab a sloped wall leaves a rim too narrow for a bead: underfill, as inside the ladder.
+            if (event.beside_bed)
+                area = adaptive_printable_core(std::move(area), event.nozzle);
 
             // Partition the XY footprint by the highest occupied step underneath it. Every piece keeps this
             // slab's group top, but starts immediately above its own local obstruction. This avoids both
@@ -8275,10 +8530,12 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
                 const double height = span_height(bottom_idx, slab.top_idx);
                 // A band that absorbed an orphan may exceed the preferred 0.7D ceiling. Keep the same 1.0D
                 // ceiling used when it was accepted; otherwise it is turned into an empty patch here.
-                if (height > event.nozzle + EPSILON)
+                if (height > relaxed_ceiling(region_id) + EPSILON)
                     continue;
                 // Review N6: the bed slab was sized against what the nozzle can extrude, not the ladder window.
-                if (height < (first_band ? adaptive_layer_height_range(event.nozzle).min_height : event.range.min_height) - EPSILON) {
+                // A face of the bed slab that ends lower has nothing to join: it prints as thin as it is.
+                const bool low_bed_face = first_band && bottom_idx == 0 && slab.top_idx < live.top_idx;
+                if (! low_bed_face && height < (first_band ? adaptive_layer_height_range(event.nozzle).min_height : event.range.min_height) - EPSILON) {
                     thin_bottom_idx = bottom_idx;
                     break;
                 }
@@ -8313,7 +8570,7 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
             if (thin_bottom_idx <= slab.top_idx && ! unassigned.empty()) {
                 const bool floating = thin_bottom_idx > 0 && ! adaptive_printable_pieces(
                     diff_ex(unassigned, m_layers[thin_bottom_idx - 1]->lslices), event.nozzle).empty();
-                pending_orphans.push_back({ region_id, event.range, event.nozzle,
+                pending_orphans.push_back({ region_id, event.range, relaxed_ceiling(region_id),
                                             thin_bottom_idx, slab.top_idx, "too-thin", unassigned, floating });
                 band_orphans.push_back({ thin_bottom_idx, slab.top_idx, unassigned });
             }
@@ -8351,7 +8608,10 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
             orphans_own_band = ! owned.empty() &&
                 opening_ex(diff_ex(raw, union_ex(owned)), float(scale_(0.01))).empty();
         }
-        if (patches.empty() && ! orphans_own_band) {
+        // A bed band whose every face ended lower holds no patch on its upper steps either.
+        const bool only_lower_tops = first_band && ! patches.empty() &&
+            std::none_of(patches.begin(), patches.end(), [&live](const AdaptiveMergePatch &patch) { return patch.top_idx == live.top_idx; });
+        if ((patches.empty() && ! orphans_own_band) || only_lower_tops) {
             AdaptiveMergePatch patch;
             patch.bottom_idx    = live.bottom_idx;
             patch.top_idx       = live.top_idx;
@@ -8521,7 +8781,7 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         // but only for patches whose source band and resolved floor are both truly anchored at layer 0.
         if (planned_patch.store_bottom_idx == 0 && planned_patch.patch.bottom_idx == 0 &&
             ! planned_patch.patch.area().empty())
-            first_band_claims.push_back(
+            m_bed_slab_claims.push_back(
                 { planned_patch.region_id, planned_patch.patch.top_idx, planned_patch.patch.area() });
 
         // Marker copies reach down to the band's planned floor as well as to the absorbed one: every step
@@ -8535,15 +8795,26 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
         }
     }
 
+    this->apply_bed_slab_claims();
+}
+
+void PrintObject::apply_bed_slab_claims()
+{
     // The layer-0 snapshot owns its XY footprint through its group top against fixed-grid regions. Merged
     // regions were already partitioned through patch.area(); trimming their source slices here would corrupt
     // the layer-0 contour from which their own first-band walls are generated.
-    for (const FirstBandClaim &claim : first_band_claims)
-        for (size_t layer_idx = 0; layer_idx <= claim.top_idx; ++ layer_idx)
+    // What the slab takes from another region becomes the slab's own on that layer: its walls and fill are made from its
+    // region's slices on the group top, so ground another colour owns by then would be printed by neither.
+    const size_t region_count = this->num_printing_regions();
+    for (const BedSlabClaim &claim : m_bed_slab_claims)
+        for (size_t layer_idx = 0; layer_idx <= claim.top_idx; ++ layer_idx) {
+            Polygons taken;
             for (size_t region_id = 0; region_id < region_count; ++ region_id) {
                 if (region_id == claim.region_id)
                     continue;
                 LayerRegion *region = m_layers[layer_idx]->get_region(region_id);
+                if (layer_idx > 0 && ! region->slices.empty())
+                    polygons_append(taken, intersection(to_expolygons(region->slices.surfaces), claim.area));
                 if (! region->adaptive_merge_patches.empty())
                     continue;
                 Surfaces kept;
@@ -8565,6 +8836,12 @@ void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_no
                         m_bed_slab_covered_filaments.emplace_back(filament);
                 }
             }
+            if (std::abs(::Slic3r::area(taken)) > sqr(scaled<double>(0.1))) {
+                LayerRegion *owner = m_layers[layer_idx]->get_region(claim.region_id);
+                polygons_append(taken, to_polygons(owner->slices.surfaces));
+                owner->slices.set(union_safety_offset_ex(taken), stInternal);
+            }
+        }
 }
 
 void AdaptiveMergePlanAccess::compute(PrintObject &object)

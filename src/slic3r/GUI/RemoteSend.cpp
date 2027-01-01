@@ -6,6 +6,7 @@
 #include "BambuSendDiagnosis.hpp"
 #include "BitmapCache.hpp"
 #include "DeviceManager.hpp"
+#include "DualNozzleState.hpp"
 #include "GUI_App.hpp"
 #include "HMS.hpp"
 #include "I18N.hpp"
@@ -126,9 +127,9 @@ static bool same_printer_model(MachineObject* obj, std::string* profile_model)
 static std::string print_name_for(Plater* plater, PartPlate* plate)
 {
     wxString filename = plater->get_export_gcode_filename("", true);
-    if (filename.empty()) filename = "Untitled";
+    if (filename.empty()) filename = _L("Untitled");
     std::string name = fs::path(filename.ToUTF8().data()).filename().string();
-    if (name.find("Untitled") != std::string::npos) {
+    if (name.find(_u8L("Untitled")) != std::string::npos) {
         const ModelObjectPtrs objects = plate->get_objects_on_this_plate();
         if (!objects.empty()) {
             name = objects[0]->name;
@@ -206,15 +207,20 @@ static std::vector<int> preset_physical_extruder_map()
 // SelectMachineDialog::do_ams_mapping + get_ams_mapping_result, through the code they share
 // (BambuSendMapping): the three JSON strings PrintJob forwards (v0 tray list, v1 ams/slot list,
 // per-filament info). A two-nozzle plate maps each side against its own AMS units (or, on a side
-// without one, its external spool). Empty when nothing maps. Returns the mapping.
+// without one, its external spool). Empty when nothing maps. Returns the mapping. `spool_holders`:
+// the job goes without the AMS, so only the printer's spool holders count.
 static std::vector<FilamentInfo> ams_mapping(MachineObject* obj, const std::vector<FilamentInfo>& filaments, std::string& v0, std::string& v1,
-                                             std::string& info)
+                                             std::string& info, bool spool_holders = false)
 {
     const std::vector<int>    fil_map = plate_filament_map();
     std::vector<FilamentInfo> result;
-    const int                 rc = BambuSendMapping::auto_map(obj, filaments, fil_map, preset_physical_extruder_map(), result);
-    if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(result))
-        for (FilamentInfo& r : result) { r.tray_id = -1; r.distance = 99999; }
+    if (spool_holders) {
+        BambuSendMapping::map_to_spool_holders(obj, filaments, fil_map, preset_physical_extruder_map(), result);
+    } else {
+        const int rc = BambuSendMapping::auto_map(obj, filaments, fil_map, preset_physical_extruder_map(), result);
+        if (rc != 0 && rc != 1 && !obj->is_valid_mapping_result(result))
+            for (FilamentInfo& r : result) { r.tray_id = -1; r.distance = 99999; }
+    }
 
     PresetBundle*                  bundle = wxGetApp().preset_bundle;
     BambuSendMapping::ComposeInput in;
@@ -403,10 +409,18 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
     if (!obj->is_online()) return { 409, obj->dev_name + " is offline" };
     if (obj->is_lan_mode_printer() && !obj->has_access_right()) return { 409, obj->dev_name + " needs its access code entered on the PC first" };
     if (obj->is_in_printing()) return { 409, obj->dev_name + " is busy printing" };
-    std::string profile_model;
-    if (!same_printer_model(obj, &profile_model) && !req.force)
-        return { 409, "the plate was sliced for printer model " + profile_model + " but " + obj->dev_name + " reports " + obj->printer_type +
-                          "; send with force=1 to ignore" };
+    // What the send dialog asks before it lets the plate go: the nozzle sizes and rack slots of the slice against those the
+    // printer reports. A print is refused where the dialog refuses; what it only warns about (and anything on an upload, which
+    // starts nothing) is said in one message with the model, so force=1 never goes past something the person was not told.
+    const SendNozzleCheck nozzles     = DualNozzle::check_send_nozzles(obj, plate);
+    const std::string     nozzle_note = send_nozzle_sentence(nozzles, obj->dev_name, obj->is_multi_extruders());
+    if (nozzles.level == SendNozzleCheck::Level::Refuse && req.mode != "upload")
+        return { 409, nozzle_note + "; change the nozzles, then slice and send again" };
+    std::string profile_model, notes;
+    if (!same_printer_model(obj, &profile_model))
+        notes = "the plate was sliced for printer model " + profile_model + " but " + obj->dev_name + " reports " + obj->printer_type;
+    if (!nozzle_note.empty()) notes += (notes.empty() ? "" : "; ") + nozzle_note;
+    if (!notes.empty() && !req.force) return { 409, notes + BambuReprint::FORCE_HINT };
 
     // preselect() made this the selected (connected) printer; a late caller still gets that here.
     if (!dm->get_selected_machine() || dm->get_selected_machine()->dev_id != obj->dev_id)
@@ -472,7 +486,7 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
             br.mode    = "print";
             br.mapping = req.ams_mapping;
             br.use_ams = 1;
-            br.force   = req.force;
+            br.force   = true; // the nozzle sizes are asked about above; this passes nothing else
             const BambuReprint::Evaluation ev = BambuReprint::evaluate(obj, job, br);
             if (ev.status != 200) return { ev.status, ev.error };
             if (!ev.can_send) {
@@ -492,7 +506,14 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
                 ps.task_use_ams = BambuSendMapping::use_ams(mapped, ps.task_use_ams);
         } else if (!ps.task_use_ams) {
             const std::vector<FilamentInfo> fils = plate_filaments(plate);
-            if (!fils.empty()) {
+            if (BambuSendMapping::spool_holders_feed_nozzles(obj, fils, plate_filament_map())) {
+                // No AMS in the job, and every nozzle has its own spool holder: name the holder of each filament.
+                std::vector<FilamentInfo> mapped = ams_mapping(obj, fils, ps.ams_mapping, ps.ams_mapping2, ps.ams_mapping_info, true);
+                if (!obj->is_valid_mapping_result(mapped))
+                    return { 409, "a filament of this plate has no spool holder: none that feeds a nozzle is set to its material. Set the spool on the "
+                                  "printer or on the Device page, or pick the holder in the send dialog on the PC" };
+                ps.task_use_ams = BambuSendMapping::spool_holders_use_ams(obj->has_ams(), mapped);
+            } else if (!fils.empty()) {
                 json a = json::array(), it;
                 it["sourceColor"]  = fils[0].color.size() >= 9 ? fils[0].color.substr(1, 8) : fils[0].color;
                 it["filamentType"] = fils[0].type;
@@ -724,6 +745,36 @@ static SnapmakerLan::Status status_for_send(const SnapmakerLan::Device& d)
     return st;
 }
 
+// Work List PR 12: the printer `serial` through the Device tab's Snapmaker cloud session, when that session
+// is this printer's now. Fills the name, what it says and its toolheads; `d` / `st` stand in for the LAN card's.
+static std::pair<int, std::string> prepare_cloud(const std::string& serial, Prepared& p, SnapmakerLan::Device& d, SnapmakerLan::Status& st)
+{
+    if (d.name.empty()) d.name = SnapmakerCloudRoute::name_of(serial);
+    const std::string name = d.name;
+    std::shared_ptr<SnapmakerCloudRoute::Session> session = SnapmakerCloudRoute::live_session();
+    if (!session || session->serial() != serial)
+        return { PREPARE_ROUTE_GONE, name + " cannot be reached: it does not answer on your network, and the Device tab is not connected to it "
+                                            "through the Snapmaker cloud. Select it there, or enter its address." };
+    const SnapmakerCloudRoute::State state = SnapmakerCloudRoute::read_state(*session, serial, 10000);
+    if (!state.answered)
+        return { 409, name + " did not answer through the Snapmaker cloud, so what it is doing is not known" };
+    // Without its toolheads there is nothing to map to, and an unmapped start would print from whatever the
+    // last job set.
+    if (state.heads.empty())
+        return { 409, name + " did not report its toolheads through the Snapmaker cloud, so no filament can be put on one" };
+    if (state.heads.size() > (size_t) SnapmakerLan::TOOLHEAD_COUNT)
+        return { 409, name + " reports more than its own four toolheads; through the Snapmaker cloud the Work List cannot use those" };
+    if (state.st.state.empty())
+        p.cloud_note = name + " did not say what it is doing, so the Work List cannot start it now.";
+    d.id            = serial;
+    st              = state.st;
+    p.cloud         = true;
+    p.cloud_serial  = serial;
+    p.cloud_session = session;
+    p.toolheads     = state.heads;
+    return { 200, "" };
+}
+
 // The first used filament whose toolhead has a nozzle it was not sliced for, as the refusal of a print; ""
 // when they all fit. force does not cover it: the print would come out wrong.
 static std::string nozzle_refusal(const Prepared& p)
@@ -948,6 +999,23 @@ bool printer_ready(const std::string& printer)
     return obj->is_connected() && obj->get_sdcard_state() != MachineObject::SdcardState::NO_SDCARD;
 }
 
+// Whether the plate's slice can be sent as it is (GUI thread). The project is applied to the plate first, since a phone can
+// ask for a plate nobody looked at after a setting or a model was changed; the plate the PC shows does not change.
+static std::pair<int, std::string> plate_sendable(const Request& req)
+{
+    Plater* plater = wxGetApp().plater();
+    if (!plater) return { 503, "no plater" };
+    PartPlateList& plates = plater->get_partplate_list();
+    if (req.plate < 0 || req.plate >= plates.get_plate_count()) return { 404, "no such plate" };
+    if (plater->is_background_process_slicing()) return { 409, "the slicer is slicing" };
+    const SlicedPlate::Check check = plater->recheck_sliced_plates(req.plate);
+    if (!check.ready()) return { 409, SlicedPlate::remote_refusal(check) };
+    PartPlate* plate = plates.get_plate(req.plate);
+    if (plate->get_slice_result() == nullptr || !plate->is_slice_result_ready_for_print())
+        return { 409, "the slice of this plate cannot be printed; slice it again first" };
+    return { 200, "" };
+}
+
 std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared>& out)
 {
     Plater* plater = wxGetApp().plater();
@@ -955,16 +1023,18 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
     if (req.mode != "upload" && req.mode != "print") return { 400, "mode must be upload or print" };
     if (req.mode == "print" && !req.confirm) return { 400, "starting a print needs confirm=1" };
     if (req.printer.empty()) return { 400, "printer is required" };
+    std::pair<int, std::string> sendable = plate_sendable(req);
+    if (sendable.first != 200) return sendable;
     PartPlateList& plates = plater->get_partplate_list();
-    if (req.plate < 0 || req.plate >= plates.get_plate_count()) return { 404, "no such plate" };
-    if (plater->is_background_process_slicing()) return { 409, "the slicer is slicing" };
-    PartPlate* plate = plates.get_plate(req.plate);
-    if (!plate->is_slice_result_valid() || plate->get_slice_result() == nullptr || !plate->is_slice_result_ready_for_print())
-        return { 409, "this plate is not sliced, or its result is not printable" };
+    PartPlate*     plate  = plates.get_plate(req.plate);
     // The export helpers and the file name work on the current plate, exactly as the dialogs do.
     // A preview leaves the PC's shown plate alone: it reads the plate's own slice result and
     // G-code, and names the file with export_name_for(); nothing is uploaded from it.
-    if (!req.preview && plates.get_curr_plate_index() != req.plate) plater->select_plate(req.plate, false);
+    if (!req.preview && plates.get_curr_plate_index() != req.plate) {
+        plater->select_plate(req.plate, false);
+        sendable = plate_sendable(req);
+        if (sendable.first != 200) return sendable;
+    }
 
     auto p        = std::make_shared<Prepared>();
     p->mode       = req.mode;
@@ -1134,8 +1204,27 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
     sel.printer = printer;
     auto rc   = std::make_shared<std::pair<int, std::string>>(500, "not run");
     auto wait = std::make_shared<bool>(false);
-    if (!on_main([rc, wait, sel]() { *rc = preselect(sel, *wait); }, 30000)) return { 503, "the slicer is busy" };
-    if (rc->first != 200) return *rc;
+    if (req.worklist_auto) {
+        // Work List PR 8b: an automatic start never selects a printer (D2: that would connect it and
+        // switch a window's Device tab under a person). This window must already have it selected,
+        // connected, in LAN-only mode.
+        if (preview) return { 400, "an automatic start has no preview" };
+        if (!on_main([rc, printer]() {
+                DeviceManager* dm  = wxGetApp().getDeviceManager();
+                MachineObject* obj = dm ? find_machine(dm, printer) : nullptr;
+                MachineObject* cur = dm ? dm->get_selected_machine() : nullptr;
+                if (!obj) *rc = { 404, "no such printer: " + printer };
+                else if (!cur || cur->dev_id != obj->dev_id) *rc = { 409, "it is not the selected printer of this window" };
+                else if (!obj->is_connected()) *rc = { 409, "this window is not connected to it" };
+                else if (!obj->is_lan_mode_printer()) *rc = { 409, "it is not in LAN-only mode" };
+                else *rc = { 200, "" };
+            }, 10000))
+            return { 503, "the slicer is busy" };
+        if (rc->first != 200) return *rc;
+    } else {
+        if (!on_main([rc, wait, sel]() { *rc = preselect(sel, *wait); }, 30000)) return { 503, "the slicer is busy" };
+        if (rc->first != 200) return *rc;
+    }
     if (*wait) {
         auto ready = std::make_shared<bool>(false);
         for (int i = 0; i < 30 && !*ready; ++i) { // up to 15 s
@@ -1153,20 +1242,41 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
     br.use_ams            = req.use_ams;
     br.nozzle_offset_cali = req.nozzle_offset_cali;
     br.force              = req.force;
+    br.preview            = preview != nullptr;
+    br.worklist           = !req.worklist_job.empty();
+    if (!req.worklist_auto) br.accepted_warnings = req.accepted_warnings;
 
     auto       ev         = std::make_shared<BambuReprint::Evaluation>();
     auto       p          = std::make_shared<Prepared>();
     auto       tmodel     = std::make_shared<std::string>();
     auto       lan_only   = std::make_shared<bool>(false);
     auto       cloud_only = std::make_shared<bool>(false);
-    const bool ran        = on_main([ev, p, job, br, printer, tmodel, lan_only, cloud_only]() {
+    BambuReprint::AutoStartCheck auto_check;
+    const bool                   automatic = req.worklist_auto;
+    if (automatic) {
+        auto_check.expected_mapping = req.ams_mapping;
+        auto_check.verified         = req.worklist_verified;
+        auto_check.colour_ignore    = req.worklist_colour_ignore;
+    }
+    const bool ran        = on_main([ev, p, job, br, printer, tmodel, lan_only, cloud_only, automatic, auto_check]() {
         DeviceManager* dm = wxGetApp().getDeviceManager();
         if (!dm) { ev->status = 503; ev->error = "no device manager"; return; }
         if (!wxGetApp().getAgent()) { ev->status = 503; ev->error = "the network plugin is not loaded"; return; }
         MachineObject* obj = find_machine(dm, printer);
         if (!obj) { ev->status = 404; ev->error = "no such printer: " + printer; return; }
         *tmodel = obj->printer_type;
-        *ev     = BambuReprint::evaluate(obj, *job, br);
+        BambuReprint::Printer snap;
+        *ev     = BambuReprint::evaluate(obj, *job, br, &snap);
+        // Work List PR 8b: what a person would have seen on the sheet, checked without one.
+        if (automatic) {
+            const std::string why = BambuReprint::auto_start_refusal(snap, *job, *ev, auto_check);
+            if (!why.empty()) {
+                BOOST_LOG_TRIVIAL(warning) << "RemoteSend: Work List automatic start refused: " << why;
+                ev->status = 409;
+                ev->error  = "Not sent by itself: " + why + ".";
+                return;
+            }
+        }
         if (ev->status != 200) return;
         // What PrintJob reads off the printer (SelectMachineDialog::on_send_print).
         p->printer_name       = obj->dev_name;
@@ -1192,6 +1302,8 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
         ev->use_ams = ev->use_ams && obj->has_ams();
     }, 20000);
     if (!ran) return { 503, "the slicer is busy" };
+    if (ev->status != 200 && ev->needs_person && !automatic)
+        return { PREPARE_NEEDS_PERSON, "Not started: " + ev->error + ". Press Start on the PC to see this warning and decide." };
     if (ev->status != 200) return { ev->status, ev->error };
     // The record's model against the target's, by name (#159): the same rule the Reprint list applies.
     if (!same_printer) {
@@ -1247,6 +1359,8 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
         // A two-extruder job printing from an external spool: BambuStudio's use_ams rule.
         if (job->dual() && ps.task_use_ams)
             ps.task_use_ams = BambuSendMapping::use_ams(ev->result, true);
+        else if (ev->spool_holders)
+            ps.task_use_ams = ev->holders_use_ams;
         ps.nozzles_info              = ev->nozzles_info;
         ps.auto_offset_cali          = ev->auto_offset_cali;
         ps.ams_mapping               = ev->ams_mapping;
@@ -1258,6 +1372,10 @@ static std::pair<int, std::string> prepare_bambu_record(const Request& req, cons
             if (!has_sdcard) return { 409, "An SD card needs to be inserted before printing via LAN." };
             p->call               = "start_local_print";
             p->verify_access_code = true;
+        } else if (automatic) {
+            // Work List PR 8b: never the cloud-bound route (its LAN send records the task with the
+            // cloud, and it may fall back to a cloud print) for an automatic start.
+            return { 409, "Not sent by itself: the printer is bound to a Bambu account, not in LAN-only mode." };
         } else {
             const std::string refusal = choose_cloud_bound_print_call(*p, *lan_only, *cloud_only, has_sdcard);
             if (!refusal.empty()) return { 409, refusal };
@@ -1325,20 +1443,6 @@ static const char* slot_policy_name(PrintHostDevices::SlotSendPolicy p)
     case P::UploadOnlyInconsistent: return "upload_only_inconsistent";
     }
     return "";
-}
-
-// The checks prepare() makes on the plate before anything else (GUI thread).
-static std::pair<int, std::string> plate_sendable(const Request& req)
-{
-    Plater* plater = wxGetApp().plater();
-    if (!plater) return { 503, "no plater" };
-    PartPlateList& plates = plater->get_partplate_list();
-    if (req.plate < 0 || req.plate >= plates.get_plate_count()) return { 404, "no such plate" };
-    if (plater->is_background_process_slicing()) return { 409, "the slicer is slicing" };
-    PartPlate* plate = plates.get_plate(req.plate);
-    if (!plate->is_slice_result_valid() || plate->get_slice_result() == nullptr || !plate->is_slice_result_ready_for_print())
-        return { 409, "this plate is not sliced, or its result is not printable" };
-    return { 200, "" };
 }
 
 static std::vector<SliceV1::SheetFilament> sheet_filaments(const std::vector<SnapmakerLan::FileFilament>& fils)
@@ -1441,7 +1545,11 @@ static std::pair<int, std::string> preview_plate_bambu(const Request& req, const
             Plater*        plater = wxGetApp().plater();
             PartPlateList& plates = plater->get_partplate_list();
             if (req.live) {
-                if (plates.get_curr_plate_index() != req.plate) plater->select_plate(req.plate, false);
+                if (plates.get_curr_plate_index() != req.plate) {
+                    plater->select_plate(req.plate, false);
+                    *rc = plate_sendable(req);
+                    if (rc->first != 200) return;
+                }
                 if (plater->send_gcode(req.plate, nullptr) < 0) { *rc = { 500, "Abnormal print file data. Please slice again" }; return; }
                 PrintPrepareData jd;
                 plater->get_print_job_data(&jd);
@@ -1475,14 +1583,28 @@ static std::pair<int, std::string> preview_plate_bambu(const Request& req, const
     br.use_ams            = req.use_ams;
     br.nozzle_offset_cali = req.nozzle_offset_cali;
     br.force              = req.force;
+    br.preview            = true;
     auto              ev       = std::make_shared<BambuReprint::Evaluation>();
     auto              editable = std::make_shared<bool>(false);
     const std::string printer  = req.printer;
-    if (!on_main([ev, job, br, printer, editable]() {
+    if (!on_main([ev, job, br, printer, plate = req.plate, editable]() {
             DeviceManager* dm  = wxGetApp().getDeviceManager();
             MachineObject* obj = dm ? find_machine(dm, printer) : nullptr;
             if (!obj) { ev->status = 404; ev->error = "no such printer: " + printer; return; }
             *ev       = BambuReprint::evaluate(obj, *job, br);
+            // The file says the sizes, only the project says the rack slots: a send of the plate asks both.
+            if (ev->status == 200) {
+                const SendNozzleCheck nozzles =
+                    DualNozzle::check_send_nozzles(obj, wxGetApp().plater()->get_partplate_list().get_plate(plate));
+                const std::string note = send_nozzle_sentence(nozzles, obj->dev_name, obj->is_multi_extruders());
+                if (nozzles.level == SendNozzleCheck::Level::Refuse && br.mode != "upload") {
+                    ev->status = 409;
+                    ev->error  = note + "; change the nozzles, then slice and send again";
+                } else if (nozzles.level != SendNozzleCheck::Level::Ok) {
+                    json& warnings = ev->preview["warnings"];
+                    if (std::find(warnings.begin(), warnings.end(), json(note + ".")) == warnings.end()) warnings.push_back(note + ".");
+                }
+            }
             *editable = obj->is_support_ams_mapping() && obj->has_ams();
         }, 20000))
         return { 503, "the slicer is busy" };
@@ -1501,47 +1623,14 @@ static std::pair<int, std::string> preview_plate_bambu(const Request& req, const
     return { 200, "" };
 }
 
-std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
+// The send sheet for what prepare() (or the payload's prepare) worked out, for every printer but a
+// Bambu one: a Snapmaker's toolheads, an Elegoo CANVAS or a QIDI Box read from the printer, or
+// "none". Shared by the plate send preview and the Work List's confirm sheet. Never sends.
+static json send_sheet_of(const Request& req_in, const std::string& mode, const std::shared_ptr<Prepared>& p,
+                          const std::vector<SnapmakerLan::FileFilament>& used)
 {
-    const std::string mode = req_in.mode.empty() ? std::string("print") : req_in.mode;
-    if (mode != "upload" && mode != "print") return { 400, "mode must be upload or print" };
-    if (req_in.printer.empty()) return { 400, "printer is required" };
-    const std::string kind = printer_kind_of(req_in.printer);
-
-    if (kind == "bambu") {
-        const auto rc = preview_plate_bambu(req_in, mode, out);
-        if (rc.first == 200) {
-            out["plate"] = req_in.plate;
-            out["mode"]  = mode;
-        }
-        return rc;
-    }
-
-    // Everything else: prepare() itself works out what the send would do (the file, the U1's
-    // toolheads and mapping, the CANVAS / QIDI Box guards), with nothing recorded and nothing sent.
-    Request req = req_in;
-    req.mode    = mode;
-    req.confirm = true; // a preview is not a print; prepare() only wants it for mode=print
-    req.dry_run = true;
-    req.preview = true;
-    req.force   = true; // an empty U1 toolhead is a problem on the sheet, not a refusal
-    auto prepared = std::make_shared<std::shared_ptr<Prepared>>();
-    auto rc       = std::make_shared<std::pair<int, std::string>>(500, "not run");
-    auto used     = std::make_shared<std::vector<SnapmakerLan::FileFilament>>();
-    if (!on_main([rc, prepared, used, req]() {
-            *rc = prepare(req, *prepared);
-            if (rc->first == 200) {
-                PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_plate(req.plate);
-                *used            = file_filaments_of(plate);
-            }
-        }, 5 * 60 * 1000))
-        return { 503, "the slicer is busy" };
-    if (rc->first != 200) return *rc;
-    std::shared_ptr<Prepared> p = *prepared;
-    if (!p) return { 500, "preparing the preview failed" };
-
     SliceV1::Sheet sheet;
-    sheet.filaments = sheet_filaments(*used);
+    sheet.filaments = sheet_filaments(used);
     json unload     = nullptr;
     if (p->kind == "snapmaker" && mode == "print") {
         // A Snapmaker U1: the file's filaments to toolheads, auto-matched the way its own app does.
@@ -1571,8 +1660,18 @@ std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
             s.nozzle = f.nozzle;
             if (h >= 0 && h < (int) p->toolheads.size()) s.misfit = SnapmakerLan::nozzle_misfit(f, p->toolheads[h]);
         }
-        SliceV1::check_toolheads(sheet, req_in.force);
+        // The Work List never sends past an empty toolhead, so its sheet says so (the preview runs with force on).
+        const bool worklist = !req_in.worklist_job.empty();
+        SliceV1::check_toolheads(sheet, req_in.force && !worklist, !worklist);
         unload = { { "supported", p->unload_supported }, { "value", p->unload_at_end } };
+        if (p->cloud) {
+            sheet.warnings.push_back(p->printer_name + " is reached through the Snapmaker cloud. The file is stored on Snapmaker's servers "
+                                                       "under the account signed in on the Device tab.");
+            if (!p->cloud_note.empty()) {
+                sheet.problems[-1] = { p->cloud_note };
+                sheet.can_send     = false;
+            }
+        }
     } else if (p->canvas_guard && mode == "print") {
         // An Elegoo Centauri Carbon with a CANVAS: what canvas_guard_start() would read and decide.
         const PrintHostDevices::Status st =
@@ -1651,8 +1750,7 @@ std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
         }
     }
 
-    out                  = SliceV1::sheet_json(sheet);
-    out["plate"]         = req_in.plate;
+    json out             = SliceV1::sheet_json(sheet);
     out["mode"]          = mode;
     out["printer"]       = { { "id", req_in.printer }, { "name", p->printer_name }, { "kind", p->kind }, { "has_ams", false } };
     out["options"]       = json::object();
@@ -1660,6 +1758,51 @@ std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
     out["source"]        = "live"; // read from the printer (or its own status cache) for this preview
     out["needs_live"]    = false;
     out["ams_age_s"]     = nullptr;
+    if (p->cloud) out["route"] = "cloud";
+    return out;
+}
+
+std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
+{
+    const std::string mode = req_in.mode.empty() ? std::string("print") : req_in.mode;
+    if (mode != "upload" && mode != "print") return { 400, "mode must be upload or print" };
+    if (req_in.printer.empty()) return { 400, "printer is required" };
+    const std::string kind = printer_kind_of(req_in.printer);
+
+    if (kind == "bambu") {
+        const auto rc = preview_plate_bambu(req_in, mode, out);
+        if (rc.first == 200) {
+            out["plate"] = req_in.plate;
+            out["mode"]  = mode;
+        }
+        return rc;
+    }
+
+    // Everything else: prepare() itself works out what the send would do (the file, the U1's
+    // toolheads and mapping, the CANVAS / QIDI Box guards), with nothing recorded and nothing sent.
+    Request req = req_in;
+    req.mode    = mode;
+    req.confirm = true; // a preview is not a print; prepare() only wants it for mode=print
+    req.dry_run = true;
+    req.preview = true;
+    req.force   = true; // an empty U1 toolhead is a problem on the sheet, not a refusal
+    auto prepared = std::make_shared<std::shared_ptr<Prepared>>();
+    auto rc       = std::make_shared<std::pair<int, std::string>>(500, "not run");
+    auto used     = std::make_shared<std::vector<SnapmakerLan::FileFilament>>();
+    if (!on_main([rc, prepared, used, req]() {
+            *rc = prepare(req, *prepared);
+            if (rc->first == 200) {
+                PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_plate(req.plate);
+                *used            = file_filaments_of(plate);
+            }
+        }, 5 * 60 * 1000))
+        return { 503, "the slicer is busy" };
+    if (rc->first != 200) return *rc;
+    std::shared_ptr<Prepared> p = *prepared;
+    if (!p) return { 500, "preparing the preview failed" };
+
+    out          = send_sheet_of(req_in, mode, p, *used);
+    out["plate"] = req_in.plate;
     // prepare() named the file after the current plate (a preview does not switch to the requested
     // one); the sheet names the requested plate's own file, as a send of it would.
     if (req_in.name.empty()) {
@@ -1675,6 +1818,8 @@ std::pair<int, std::string> preview_plate(const Request& req_in, json& out)
     return { 200, "" };
 }
 
+static std::pair<int, std::string> prepare_archived(const Request& req, const GcodeArchive::Record& rec, std::shared_ptr<Prepared>& out);
+
 std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_ptr<Prepared>& out)
 {
     if (req.record.empty())
@@ -1688,7 +1833,13 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
     boost::system::error_code ec;
     if (rec.path.empty() || !fs::is_regular_file(fs::path(rec.path), ec))
         return { 409, "the file of record " + rec.id + " is gone (evicted, or the archive folder moved); it cannot be sent again" };
+    return prepare_archived(req, rec, out);
+}
 
+// prepare_from_record() once the record is found and its file is there; prepare_from_payload()
+// for a Work List job's frozen file (rec.id empty, req.worklist_job set).
+static std::pair<int, std::string> prepare_archived(const Request& req, const GcodeArchive::Record& rec, std::shared_ptr<Prepared>& out)
+{
     const json& j  = rec.json;
     const json  jp = (j.contains("printer") && j["printer"].is_object()) ? j["printer"] : json::object();
     const std::string recorded    = jp.value("id", std::string());
@@ -1743,14 +1894,22 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
 
     if (kind == "snapmaker") {
         SnapmakerLan::Device d;
-        if (!SnapmakerLan::find(printer.substr(3), d))
+        const bool           card = SnapmakerLan::find(printer.substr(3), d);
+        if (!card && !req.allow_cloud)
             return { 404, "no such printer: " + printer };
         if (!same_printer) {
             const std::string why = GcodeArchive::reprint_target_refusal(recorded, recorded_kd, record_model, printer, kind,
                                                                          d.model, GcodeArchive::model_names());
             if (!why.empty()) return { 409, why };
         }
-        const SnapmakerLan::Status st = status_for_send(d);
+        SnapmakerLan::Status st;
+        if (card) st = status_for_send(d);
+        // Work List PR 12: the LAN card wins while it answers; else the Device tab's cloud session, when it is
+        // this printer's.
+        if (req.allow_cloud && (!st.online || st.login_required)) {
+            const auto rc = prepare_cloud(printer.substr(3), *p, d, st);
+            if (rc.first != 200) return rc;
+        }
         if (!st.online)
             return { 409, d.name + " is not answering on the network" };
         if (st.login_required)
@@ -1760,7 +1919,7 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
         p->kind         = "snapmaker";
         p->printer_name = d.name.empty() ? d.ip : d.name;
         p->lan          = d;
-        p->toolheads    = SnapmakerLan::toolheads(d);
+        if (!p->cloud) p->toolheads = SnapmakerLan::toolheads(d);
         if (!boost::iends_with(name, ".gcode")) name += ".gcode";
         // Where the printer keeps it, when the send said (the PC's pre-print page names the path
         // it started): the file a reprint looks for first.
@@ -1774,12 +1933,29 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
         // Still on the printer, the same size as the archived bytes: start it in place. An upload
         // made "to start later" is exactly this - the phone starts the file the printer already
         // has. Anything else (gone, a different size, the printer cannot say) uploads again.
-        p->reuse_remote       = same_printer && SnapmakerLan::file_on_printer(d, name, rec.size);
+        p->reuse_remote       = !p->cloud && same_printer && SnapmakerLan::file_on_printer(d, name, rec.size);
         p->file_filaments     = file_filaments_of_record(j);
         const WorkListPage::FileMeta meta = WorkListPage::read_file_meta(rec.path);
         // A record made before it named the tools of moved filaments: the archived G-code still tells them.
         if (std::none_of(p->file_filaments.begin(), p->file_filaments.end(), [](const auto& f) { return f.tool >= 0; }))
             SnapmakerLan::restore_gcode_tools(p->file_filaments, meta, WorkListPage::used_tools(rec.path));
+        // Work List: a tool the G-code prints with that no filament of the job stands for would be left out
+        // of the printer's toolhead map (and print from whatever the last job set). Never sent.
+        if (!req.worklist_job.empty()) {
+            std::set<int> mapped;
+            for (const SnapmakerLan::FileFilament& f : p->file_filaments)
+                if (f.used) mapped.insert(f.gcode_tool());
+            for (int t : WorkListPage::used_tools(rec.path))
+                if (!mapped.count(t))
+                    return { 409, "the job does not say which filament prints on the file's tool " + std::to_string(t + 1) +
+                                      "; add the plate or file to the Work List again" };
+        }
+        // multiACE plates (T4 and up) are the LAN's: nothing over the cloud says what feeds those tools.
+        if (p->cloud)
+            for (const SnapmakerLan::FileFilament& f : p->file_filaments)
+                if (f.used && f.gcode_tool() >= SnapmakerLan::TOOLHEAD_COUNT)
+                    return { 409, "this file prints with tool T" + std::to_string(f.gcode_tool()) +
+                                      "; through the Snapmaker cloud the Work List sends only files for the U1's own four toolheads (T0 to T3)" };
         SnapmakerLan::apply_sliced_nozzles(p->file_filaments, p->toolheads, meta);
         // A reprint unloads if the print it replays did. A record written before this existed has
         // no such key and reprints the way it always has.
@@ -1801,6 +1977,8 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
                 p->mapping = SnapmakerLan::auto_match(p->file_filaments, p->toolheads);
             else if (!parse_mapping(wanted, p->file_filaments.size(), p->mapping, error))
                 return { 400, error };
+            else if (req.complete_mapping)
+                SnapmakerLan::complete_mapping(p->file_filaments, p->toolheads, p->mapping);
             for (const SnapmakerLan::FileFilament& f : p->file_filaments) {
                 if (!f.used || (size_t) f.index >= p->mapping.size()) continue;
                 if (p->mapping[f.index] < 0)
@@ -1816,7 +1994,8 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
                     if (!f.used || (size_t) f.index >= p->mapping.size()) continue;
                     const int h = p->mapping[f.index];
                     if (h >= 0 && h < (int) p->toolheads.size() && !p->toolheads[h].loaded)
-                        return { 409, "toolhead " + std::to_string(h + 1) + " is empty; load it, pick another, or send force=1" };
+                        return { 409, "toolhead " + std::to_string(h + 1) + " is empty; load it" +
+                                          (req.worklist_job.empty() ? ", pick another, or send force=1" : " or pick another toolhead") };
                 }
         }
         out = p;
@@ -1904,12 +2083,168 @@ std::pair<int, std::string> prepare_from_record(const Request& req, std::shared_
     return { 200, "" };
 }
 
+// ------------------------------------------------- Work List PR 5: a queued job's payload ----
+
+// The archive meta a Work List send records, from the payload's sidecar (the job as queued).
+static GcodeArchive::Meta worklist_meta(const GcodeArchive::Record& payload, const Prepared& p)
+{
+    GcodeArchive::Meta m;
+    const json& j      = payload.json;
+    const json  jp     = j.contains("printer") && j["printer"].is_object() ? j["printer"] : json::object();
+    m.printer_id       = p.printer_id;
+    m.printer_kind     = p.kind;
+    m.printer_name     = p.printer_name;
+    m.printer_model    = jp.value("model", std::string());
+    m.source           = "worklist";
+    m.mode             = "print";
+    m.file_name        = p.kind == "snapmaker" ? p.lan_filename : payload.file;
+    m.project_title    = j.value("title", std::string());
+    if (p.kind == "snapmaker")
+        for (size_t i = 0; i < p.mapping.size(); ++i) {
+            if (p.mapping[i] < 0) continue;
+            if (!m.mapping.empty()) m.mapping += ",";
+            m.mapping += std::to_string((int) i) + ":" + std::to_string(p.mapping[i]);
+        }
+    m.unload_at_end    = p.unload_at_end;
+    m.nozzle_diameters = GcodeArchive::nozzle_diameters_of(j);
+    if (j.contains("filaments") && j["filaments"].is_array())
+        for (const json& f : j["filaments"])
+            if (f.is_object()) {
+                GcodeArchive::Filament a;
+                a.index  = f.value("index", 0);
+                a.type   = f.value("type", std::string());
+                a.colour = f.value("colour", std::string());
+                a.grams  = f.value("grams", 0.0);
+                a.tool   = f.value("tool", -1);
+                // A job queued without the tools: what the send read back from the G-code.
+                if (p.kind == "snapmaker" && a.index >= 0 && (size_t) a.index < p.file_filaments.size()) a.tool = p.file_filaments[a.index].tool;
+                m.filaments.push_back(a);
+            }
+    return m;
+}
+
+// The open project's plate this job was queued from: the one plate whose input fingerprint is the
+// job's, or -1 (none, several, or another project). GUI thread.
+static int worklist_plate_of(const std::string& input_hash)
+{
+    if (input_hash.empty()) return -1;
+    Plater* plater = wxGetApp().plater();
+    if (!plater) return -1;
+    PartPlateList& plates = plater->get_partplate_list();
+    int            found  = -1;
+    for (int i = 0; i < plates.get_plate_count(); ++i) {
+        PartPlate* plate = plates.get_plate(i);
+        if (plate && plate->input_fingerprint() == input_hash) {
+            if (found >= 0) return -1;
+            found = i;
+        }
+    }
+    return found;
+}
+
+std::pair<int, std::string> prepare_from_payload(const Request& req_in, const GcodeArchive::Record& payload, std::shared_ptr<Prepared>& out)
+{
+    if (req_in.worklist_job.empty()) return { 400, "the Work List job is not named" };
+    if (!payload.id.empty()) return { 400, "a Work List payload is not an archive record" };
+    boost::system::error_code ec;
+    if (payload.path.empty() || !fs::is_regular_file(fs::path(payload.path), ec))
+        return { 409, "the Work List file of this job is missing" };
+    Request req = req_in;
+    req.confirm = true;   // the hub's ticket is the person's Start
+    req.force   = false;  // design 4.3: never forced past a check
+    req.mode    = "print";
+    // The sidecar names the target printer, so this is always the "same printer" path: the model was
+    // checked by the hub when the job was queued and again when it was started.
+    std::shared_ptr<Prepared> p;
+    const auto                rc = prepare_archived(req, payload, p);
+    if (rc.first != 200) return rc;
+    if (!p) return { 500, "preparing the Work List send failed" };
+    p->worklist_job = req.worklist_job;
+    p->record_id.clear();
+    p->reuse_remote = false; // a Work List send always uploads its own frozen file
+    p->archive_meta = worklist_meta(payload, *p);
+    auto plate      = std::make_shared<int>(-1);
+    const std::string hash = req.worklist_input_hash;
+    on_main([plate, hash]() { *plate = worklist_plate_of(hash); }, 5000);
+    p->plate = *plate;
+    out      = p;
+    return { 200, "" };
+}
+
+std::pair<int, std::string> preview_payload(const Request& req_in, const GcodeArchive::Record& payload, json& out)
+{
+    boost::system::error_code ec;
+    if (payload.path.empty() || !fs::is_regular_file(fs::path(payload.path), ec))
+        return { 409, "the Work List file of this job is missing" };
+    const json        jp      = payload.json.contains("printer") && payload.json["printer"].is_object() ? payload.json["printer"] : json::object();
+    const std::string printer = req_in.printer.empty() ? jp.value("id", std::string()) : req_in.printer;
+    if (printer.empty()) return { 400, "printer is required" };
+    const std::string kind = printer_kind_of(printer);
+    if (kind == "connect") return { 409, "the PC's Snapmaker connection cannot take Work List jobs" };
+    Request req = req_in;
+    req.printer = printer;
+    req.mode    = "print";
+    if (kind == "bambu") {
+        std::shared_ptr<Prepared> unused;
+        const auto rc = prepare_bambu_record(req, payload, printer, printer, "bambu", jp.value("model", std::string()), true, "print",
+                                             unused, &out);
+        if (rc.first == 200) out["printer"]["kind"] = "bambu";
+        return rc;
+    }
+    req.confirm = true;
+    req.dry_run = true;
+    req.preview = true;
+    req.force   = true; // an empty toolhead is a problem on the sheet, not a refusal
+    req.allow_cloud = true; // the sheet says so, and the start repeats it (PR 12)
+    std::shared_ptr<Prepared> p;
+    const auto                rc = prepare_archived(req, payload, p);
+    if (rc.first != 200) return rc;
+    if (!p) return { 500, "preparing the preview failed" };
+    out                = send_sheet_of(req, "print", p, file_filaments_of_record(payload.json));
+    out["upload_name"] = p->kind == "snapmaker" ? p->lan_filename : payload.file;
+    return { 200, "" };
+}
+
 // -------------------------------------------------------------------- run ----
+
+// Where a reprint's or a Work List job's bytes come from, without a path (no paths on the wire).
+static std::string source_tag(const Prepared& p)
+{
+    return p.worklist_job.empty() ? "archive:" + p.record_id : "worklist:" + p.worklist_job;
+}
 
 // Ultra: the file has reached the printer - keep a copy if the user asked for one. Archiving is a
 // side note to a send: it reports into the result and can never turn a good send into a failure.
 static void archive_sent(std::shared_ptr<Prepared> p, const std::string& path, json& result)
 {
+    // Work List PR 5: a queued job's file. Archived like a fresh send (source "worklist"); plate
+    // print history only for the open plate it was queued from; never a reprint note.
+    if (!p->worklist_job.empty()) {
+        result["worklist_job"] = p->worklist_job;
+        if (p->dry_run) return;
+        if (p->plate >= 0) {
+            try {
+                PlateHistoryRecorder::Send h;
+                h.plates        = { p->plate };
+                h.printer_name  = p->printer_name;
+                h.printer_model = p->archive_meta.printer_model;
+                h.connection    = "worklist";
+                h.file_name     = p->archive_meta.file_name;
+                const bool started = p->kind == "bambu" || (p->kind == "printhost" && !p->two_step);
+                h.action           = started ? PlateHistory::Action::SentAndStarted : PlateHistory::Action::UploadedOnly;
+                h.uid              = PlateHistory::make_uid();
+                p->history_uid     = h.uid;
+                PlateHistoryRecorder::record(h);
+                result["history_uid"] = h.uid;
+            } catch (...) {
+                BOOST_LOG_TRIVIAL(warning) << "RemoteSend: recording the plate history failed";
+            }
+        }
+        if (!GcodeArchive::enabled()) return;
+        const GcodeArchive::Record r = GcodeArchive::archive(path, p->archive_meta);
+        if (!r.id.empty()) result["archived"] = r.id;
+        return;
+    }
     // A reprint replays bytes the archive already holds: recording them a second time would burn
     // one of the user's kept records on a file that is already there (stage 3 appends to sent[]).
     if (p->from_record) {
@@ -1992,9 +2327,9 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
     result["params"]  = params_json(p->params);
     if (p->from_record) {
         // A reprint's source is inside the archive folder, and the phone never learns where that
-        // is (no paths on the wire): its id says everything.
+        // is (no paths on the wire): its id says everything. A Work List job's the same way.
         result["record"]             = p->record_id;
-        result["params"]["filename"] = "archive:" + p->record_id;
+        result["params"]["filename"] = source_tag(*p);
     }
     if (!agent) { sink.done(false, "the network plugin is not loaded", result); return; }
     if (p->dry_run) {
@@ -2327,7 +2662,7 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
     result["url"]         = p->host->get_host();
     // A reprint's source is inside the archive folder, and the phone must never learn where that
     // is (the design's privacy line: no paths on the wire). Its id says everything it needs.
-    result["source"]      = p->from_record ? ("archive:" + p->record_id) : p->upload.source_path.string();
+    result["source"]      = p->from_record ? source_tag(*p) : p->upload.source_path.string();
     result["upload_path"] = p->upload.upload_path.string();
     result["post_action"] = p->upload.post_action == PrintHostPostUploadAction::StartPrint ? "start_print" : "none";
     result["two_step"]    = p->two_step;
@@ -2362,10 +2697,17 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
     }
     std::string error;
     sink.progress(1, "uploading " + p->upload.upload_path.string());
+    // Work List PR 8: a host that uploads and starts in one call (Elegoo Link on a CC1 sends Cmd 128
+    // once the file is in) may have started the print although the call failed - a start timeout
+    // is no proof it did not. Once bytes went out, such a failure is in doubt (WorkListDispatch::
+    // send_in_doubt), never a plain "failed" that a person could queue and send again.
+    const bool one_step_start = p->upload.post_action == PrintHostPostUploadAction::StartPrint && !p->two_step;
+    std::atomic<bool> bytes_out { false };
     const bool ok = p->host->upload(
         p->upload,
         [&](Http::Progress prog, bool& cancel) {
             cancel = false;
+            if (prog.ulnow > 0) bytes_out.store(true);
             if (prog.ultotal > 0) {
                 const size_t pct = prog.ulnow * 100 / prog.ultotal;
                 sink.progress((int) std::min<size_t>(95, pct * 95 / 100), "uploading " + std::to_string(pct) + "%");
@@ -2373,7 +2715,11 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
         },
         [&](wxString e) { error = e.ToUTF8().data(); },
         [&](wxString tag, wxString status) { if (tag == "resolve") result["resolved"] = std::string(status.ToUTF8().data()); });
-    if (!ok) { sink.done(false, error.empty() ? "upload failed" : error, result); return; }
+    if (!ok) {
+        if (one_step_start && bytes_out.load()) result["start_in_doubt"] = true;
+        sink.done(false, error.empty() ? "upload failed" : error, result);
+        return;
+    }
     result["uploaded"] = true;
     archive_sent(p, p->upload.source_path.string(), result);
     deduct_spoolman(p, result);
@@ -2401,6 +2747,43 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
     sink.done(true, "", result);
 }
 
+// The same printer through the Device tab's Snapmaker cloud session (Work List PR 12): a person's Start only.
+static void run_snapmaker_cloud(std::shared_ptr<Prepared> p, Sink& sink, json& result)
+{
+    std::shared_ptr<SnapmakerCloudRoute::Storage> storage;
+    auto stored = std::make_shared<std::shared_ptr<SnapmakerCloudRoute::Storage>>();
+    if (on_main([stored]() { *stored = SnapmakerCloudRoute::live_storage(); })) storage = *stored;
+    if (!storage || !p->cloud_session || p->mode != "print") {
+        sink.done(false, !storage ? "nobody is signed in to the Snapmaker account on the Device tab, so nothing was sent" : "the Snapmaker cloud route only starts prints",
+                  result);
+        return;
+    }
+    SnapmakerCloudRoute::Job job;
+    job.serial         = p->cloud_serial;
+    job.printer_name   = p->printer_name;
+    job.path           = p->upload.source_path.string();
+    job.filename       = p->lan_filename;
+    job.mapping_script = result.value("mapping_script", std::string());
+    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: sending a Work List job through the Snapmaker cloud session";
+    const SnapmakerCloudRoute::Outcome out = SnapmakerCloudRoute::run_print(
+        job, *p->cloud_session, *storage, [&sink](int pct, const std::string& text) { sink.progress(pct, text); },
+        [&]() { archive_sent(p, job.path, result); });
+    // Only once the start went out: a job that comes back to Waiting is sent again.
+    if (out.ok || out.start_in_doubt) deduct_spoolman(p, result);
+    if (!out.filename.empty()) result["filename"] = out.filename; // the job is followed by the printer's own name for it
+    if (!out.printer_state.empty()) result["printer_state"] = out.printer_state;
+    result["file_on_printer"] = out.on_printer;
+    if (out.start_in_doubt) result["start_in_doubt"] = true;
+    if (out.returned) result["returned"] = true;
+    if (out.ok) {
+        result["uploaded"] = true;
+        if (!p->history_uid.empty())
+            PlateHistoryRecorder::upgrade(p->plate, p->history_uid, PlateHistory::Action::SentAndStarted);
+    }
+    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: Snapmaker cloud send " << (out.ok ? "started" : out.returned ? "went back to Waiting" : out.start_in_doubt ? "is in doubt" : "failed");
+    sink.done(out.ok, out.error, result);
+}
+
 // A Snapmaker on the LAN: upload with print=false, then - for a print - the toolhead mapping and
 // the start, each a plain HTTP call. Nothing here needs the PC to be connected to the printer.
 static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
@@ -2409,8 +2792,9 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
     result["kind"]     = "snapmaker";
     result["mode"]     = p->mode;
     result["printer"]  = { { "id", p->printer_id }, { "name", p->printer_name } };
-    result["url"]      = SnapmakerLan::base_url(p->lan);
-    result["source"]   = p->from_record ? ("archive:" + p->record_id) : p->upload.source_path.string();
+    if (p->cloud) result["route"] = "cloud";
+    else result["url"] = SnapmakerLan::base_url(p->lan);
+    result["source"]   = p->from_record ? source_tag(*p) : p->upload.source_path.string();
     result["filename"] = p->lan_filename;
     if (p->from_record) result["record"] = p->record_id;
     json filaments = json::array();
@@ -2438,6 +2822,10 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
         result["dry_run"] = true;
         sink.progress(99, "dry run: nothing was sent");
         sink.done(true, "", result);
+        return;
+    }
+    if (p->cloud) {
+        run_snapmaker_cloud(p, sink, result);
         return;
     }
     std::string error;
@@ -2542,7 +2930,7 @@ LifecyclePlan lifecycle_plan(const Prepared& p)
         plan.finished = static_cast<int>(LifecycleEvent::UploadFinished);
         if (p.kind == "snapmaker") {
             plan.name   = leaf(p.lan_filename);
-            plan.source = "phone_hub:snapmaker_lan";
+            plan.source = p.cloud ? "phone_hub:snapmaker_cloud" : "phone_hub:snapmaker_lan";
         } else {
             plan.name   = leaf(p.upload.upload_path.string());
             plan.source = "phone_hub:print_host";
