@@ -4483,7 +4483,8 @@ void Sidebar::DoFreeze()
 {
     wxPanel::DoFreeze();
     for (size_t i = 1; i < SidebarSections::COUNT; ++i)
-        if (wxWindow *column = p->column_refs[i].get(); column != nullptr) {
+        // wxWidgets calls this again when a hidden frozen window is shown: each column is frozen once.
+        if (wxWindow *column = p->column_refs[i].get(); column != nullptr && p->frozen_columns[i].get() != column) {
             column->Freeze();
             p->frozen_columns[i] = column;
         }
@@ -13898,7 +13899,7 @@ struct Plater::priv
     };
     static inline std::optional<ColumnsLayout> s_columns_layout;
     std::optional<ColumnsLayout>               m_columns_seen; // what was saved last
-    bool                                       m_fitting_columns{false};
+    bool                                       m_fit_columns{false}; // a column was laid out: fit_floating_columns() is due
     Bed3D bed;
     Camera camera;
     //BBS: partplate related structure
@@ -14853,7 +14854,11 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         }
         place_columns(columns);
         for (size_t i = 0; i < SidebarSections::COUNT; ++i)
-            this->sidebar->column(i)->on_layout = [this]() { fit_floating_columns(); };
+            this->sidebar->column(i)->on_layout = [this]() {
+                // Not at once: wxAUI lays a column out while it still makes its window, before the window has its size.
+                m_fit_columns = true;
+                wxWakeUpIdle();
+            };
 
         // Keep tracking the current sidebar size, by storing it using `best_size`, which will be stored
         // in the config and re-applied when the app is opened again.
@@ -15620,9 +15625,7 @@ void Plater::priv::change_columns(const ColumnsLayout &layout)
 // The window of a column without the Process section is as high as its sections; one with it has a smallest height.
 void Plater::priv::fit_floating_columns()
 {
-    if (m_fitting_columns)
-        return;
-    m_fitting_columns = true;
+    m_fit_columns = false;
     for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
         const wxAuiPaneInfo &pane  = m_aui_mgr.GetPane(sidebar->column_window(i));
         wxFrame *            frame = pane.IsOk() && pane.IsFloating() ? pane.frame : nullptr;
@@ -15642,7 +15645,6 @@ void Plater::priv::fit_floating_columns()
         if (wanted != size)
             frame->SetSize(wanted);
     }
-    m_fitting_columns = false;
 }
 
 // wxAUI has no event for a column that was dragged somewhere else or made wider.
@@ -15653,6 +15655,8 @@ void Plater::priv::watch_columns()
         if (pane.IsShown() && pane.IsDocked() && pane.rect.GetWidth() > 0)
             pane.BestSize(pane.rect.GetWidth(), pane.best_size.GetHeight());
     }
+    if (m_fit_columns)
+        fit_floating_columns();
     if (!sidebar_layout.is_enabled || !q->is_active_project() || wxGetMouseState().LeftIsDown())
         return;
     const ColumnsLayout now = columns_layout();
