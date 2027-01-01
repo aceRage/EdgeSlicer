@@ -4156,23 +4156,33 @@ void GLCanvas3D::render(bool only_init)
             right_margin = SLIDER_RIGHT_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
             bottom_margin = SLIDER_BOTTOM_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
         }
-        const float canvas_w = float(get_canvas_size().get_width());
-        if (m_canvas_type == ECanvasType::CanvasPreview) {
-            right_margin += canvas_w - get_panels_right(); // beside the layers slider, above the moves slider
-            bottom_margin += m_panels_below;
-        } else {
-            // From the bottom up: a column of the sidebar that ends in the upper half is not in the way, and one at the bottom is
-            // passed above when there is no room for a notice beside it.
-            const float canvas_h = float(get_canvas_size().get_height()), middle = 0.5f * canvas_h, step = 10.f * get_scale();
-            const auto  room     = [&](float low) { return canvas_w - get_covered_left(middle, low) - get_covered_right(middle, low); };
-            float       low      = canvas_h;
-            while (low > middle && room(low) < std::min(canvas_w, 26.f * ImGui::GetFontSize()))
-                low -= step;
+        // From the bottom up: a column of the sidebar that ends in the upper half is not in the way; one at the bottom, and the
+        // view cube beside it, are passed above when there is no room for a notice beside them.
+        const bool  preview  = m_canvas_type == ECanvasType::CanvasPreview;
+        const float canvas_w = float(get_canvas_size().get_width()), canvas_h = float(get_canvas_size().get_height());
+        const float bottom   = get_panels_bottom(), middle = 0.5f * bottom;
+        float       low      = bottom;
+        if (get_covered_left(middle, bottom) + get_covered_right(middle, bottom) > 0.f) {
+            float cube = wxGetApp().show_3d_navigator() ? 128.f * get_scale() : 0.f;
+#ifdef WIN32
+            cube *= float(get_dpi_for_window(wxGetApp().GetTopWindow())) / float(DPI_DEFAULT);
+#endif // WIN32
+            const float     button  = 2.5f * ImGui::GetFontSize(), gap = cube / 16.f;
+            const CubePlace place   = _cube_place(cube, button, gap);
+            const bool      beside  = place.buttons_x > place.left + cube;
+            const float     top     = beside ? place.bottom - cube : place.buttons_y;
+            const float     corner  = place.left + cube + (beside ? 3.f * (button + gap) : 0.f);
+            const float     slider  = canvas_w - get_panels_right() + right_margin;
+            const auto      room    = [&](float low) {
+                return canvas_w - std::max(get_covered_left(middle, low), low > top ? corner : 0.f) - (preview ? slider : get_covered_right(middle, low));
+            };
+            while (low > middle && room(low) < 26.f * ImGui::GetFontSize())
+                low -= 10.f * get_scale();
             if (low <= middle)
-                low = canvas_h;
-            bottom_margin += canvas_h - low;
-            right_margin += canvas_w - get_free_right() + get_covered_right(middle, low) - get_covered_right();
+                low = bottom;
         }
+        bottom_margin += canvas_h - low;
+        right_margin += canvas_w - (preview ? get_panels_right() : get_free_right() + get_covered_right() - get_covered_right(middle, low));
         wxGetApp().plater()->get_notification_manager()->render_notifications(*this, get_overlay_window_width(), bottom_margin, right_margin);
         wxGetApp().plater()->get_dailytips()->render();
     }
