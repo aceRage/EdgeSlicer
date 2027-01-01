@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:22-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -59198,6 +59198,14 @@ msgstr "プラグインパッケージは既に読み込まれています: %1%"
 #, boost-format
 msgid "Capability collision for type %1% and name '%2%'"
 msgstr "タイプ%1%と名前「%2%」で機能が衝突しています"
+
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
+msgstr ""
 
 #, boost-format
 msgid "Duplicate plugin key discovered: %1%"

@@ -10,7 +10,7 @@ namespace Slic3r {
 namespace GUI {
 
 // Controls that take their answer from the person at the computer only: the MCP endpoint
-// (GUI/Mcp: widget_click, widget_set, dialog_answer) refuses them with code `person_only` and `why`.
+// (GUI/Mcp: the widget_* commands, dialog_answer) refuses them with code `person_only` and `why`.
 // UI thread. The mark goes with the window.
 //
 // `applies` (optional) is asked at each attempt: a switch that may be turned off by anyone but on by the

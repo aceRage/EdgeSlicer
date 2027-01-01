@@ -53,7 +53,7 @@ public:
 
     const std::string& last_error() const { return m_last_error; }
 
-    // Shared user-writable package directory added to sys.path for plugins.
+    // Shared user-writable package directory: on sys.path in the sandboxed helpers only.
     static std::string shared_packages_dir();
 
     // Interpreter start-up hook files at the top level of `dir`: sitecustomize / usercustomize
@@ -61,9 +61,10 @@ public:
     // imports off (H1), so such files are inert here; a dependency that ships one is refused anyway.
     static std::vector<std::string> find_startup_hook_files(const std::string& dir);
 
-    // Appends shared_packages_dir() to the end of sys.path (once). The app does it at the end of
-    // initialize(), after the audit hook; the sandboxed helper only after its OS sandbox is in
-    // place, so nothing a dependency installed is importable before then (H1).
+    // Appends shared_packages_dir() to the end of sys.path (once). For the sandboxed helper, after its
+    // OS sandbox is in place, so nothing a dependency installed is importable before then (H1).
+    // Refused in EdgeSlicer's own process: every plugin's requirements are installed into that
+    // folder, and what one of them puts there must not run with the user's rights.
     bool add_shared_packages_to_sys_path(std::string& error);
     bool shared_packages_on_sys_path() const { return m_shared_packages_added.load(std::memory_order_acquire); }
     // The helper of a plugin without the sandbox: `dir` (PluginPrivatePackages.hpp; may be empty) goes on
@@ -105,8 +106,9 @@ public:
     static int join_non_daemon_threads(std::chrono::milliseconds timeout);
 
     // Add a path owned by one plugin load. The path is reference-counted across plugins and is
-    // removed when the final plugin using it is unloaded.
-    bool add_plugin_sys_path(const std::string& path, std::string& error);
+    // removed when the final plugin using it is unloaded. It goes in front of the standard library,
+    // or behind everything with `append` (a packages folder).
+    bool add_plugin_sys_path(const std::string& path, std::string& error, bool append = false);
 
     // Unlink importlib cache files (including sys.pycache_prefix) for every .py under plugin_root
     // so a planted .pyc cannot shadow the hashed source.
@@ -151,7 +153,7 @@ private:
     PythonInterpreter(const PythonInterpreter&) = delete;
     PythonInterpreter& operator=(const PythonInterpreter&) = delete;
 
-    bool add_plugin_sys_path_locked(const std::string& path, std::string& error);
+    bool add_plugin_sys_path_locked(const std::string& path, std::string& error, bool append = false);
     void remove_plugin_sys_paths_locked(const std::vector<std::string>& paths);
     void record_plugin_modules_locked(const std::string& module_name,
                                       const std::vector<std::string>& plugin_paths,

@@ -523,15 +523,19 @@ bool helper_exists()
 
 bool helper_signature_policy_allows(bool app_signed, bool helper_signed) { return !app_signed || helper_signed; }
 
-bool regrant_host_sandbox(const SandboxSpec& spec, std::string& error)
+bool regrant_host_sandbox(const SpawnedHost& host, const SandboxSpec& spec, std::string& error)
 {
     if (sandbox_env_disable_requested() || sandbox_env_force_unavailable())
         return true;
+#ifdef _WIN32
+    if (host.sandbox_profile.empty())
+        return true;
+#endif
     // The same grants spawn_host applied for this spec (helper folder, helper log folder).
     SpawnedHost scratch;
     SandboxSpec granted = spec;
     prepare_spawn_spec(scratch, granted);
-    return prepare_parent_sandbox(granted, error);
+    return prepare_parent_sandbox(granted, error, host.sandbox_profile);
 }
 
 #ifdef _WIN32
@@ -676,10 +680,17 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     if (sandbox_on && !prepare_parent_sandbox(granted, error))
         return false;
     // Every failure below revokes only a session this spawn opened.
-    const auto close_parent_sandbox = [sandbox_on]() {
-        if (sandbox_on)
-            ::Slic3r::plugin_ipc::close_parent_sandbox();
+    std::string profile;
+    const auto  close_parent_sandbox = [sandbox_on, &profile]() {
+        if (!sandbox_on)
+            return;
+        ::Slic3r::plugin_ipc::close_parent_sandbox();
+        release_parent_sandbox_profile(profile);
     };
+    if (sandbox_on && !hold_parent_sandbox_profile(profile, error)) {
+        close_parent_sandbox();
+        return false;
+    }
 
     wchar_t     pipe_name[128];
     static LONG counter = 0;
@@ -779,6 +790,8 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
         close_parent_sandbox();
         return false;
     }
+    if (sandbox_on)
+        share_parent_sandbox_profile_hold(profile, pi.hProcess);
     ::ResumeThread(pi.hThread);
     ::CloseHandle(pi.hThread);
     // Keep AppContainer ACL grants until close_host. Revoking here (r1) dropped
@@ -851,6 +864,7 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     out.last_wait_status = 0;
     out.wait_reaped      = false;
     out.holds_grants     = sandbox_on;
+    out.sandbox_profile  = profile;
     out.unconfined       = spec.unconfined;
     return true;
 }
@@ -947,7 +961,10 @@ void close_host_impl(SpawnedHost& host, bool release_grants)
     if (release_grants && host.holds_grants)
         close_parent_sandbox();
     host.holds_grants = false;
-    host.unconfined   = false;
+    // Last: from here on another EdgeSlicer may start the plugin under this profile.
+    release_parent_sandbox_profile(host.sandbox_profile);
+    host.sandbox_profile.clear();
+    host.unconfined = false;
 }
 } // namespace
 

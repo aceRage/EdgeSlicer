@@ -35,6 +35,7 @@
 #include <slic3r/plugin/PluginImportStaging.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
+#include <slic3r/plugin/PluginPrivatePackages.hpp>
 #include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
 #include <slic3r/plugin/ipc/PluginLocalhostRelay.hpp>
 #include <string>
@@ -753,6 +754,16 @@ bool ultranet_casefold_inside(const boost::filesystem::path& candidate, const bo
     return true;
 }
 
+// The folder above `path`, empty at the top. parent_path() alone does not stop there on Windows: above
+// "C:\" it gives "C:", which is not the drive but the current folder on it.
+boost::filesystem::path folder_above(const boost::filesystem::path& path)
+{
+    if (path.has_root_directory() && path.relative_path().empty())
+        return {};
+    boost::filesystem::path parent = path.parent_path();
+    return parent == path ? boost::filesystem::path() : parent;
+}
+
 boost::filesystem::path nearest_existing_ancestor(const boost::filesystem::path& path)
 {
     namespace fs = boost::filesystem;
@@ -764,10 +775,7 @@ boost::filesystem::path nearest_existing_ancestor(const boost::filesystem::path&
         const fs::file_status status = fs::symlink_status(cur, ec);
         if (!ec && status.type() != fs::file_not_found && status.type() != fs::status_error)
             return cur;
-        fs::path parent = cur.parent_path();
-        if (parent.empty() || parent == cur)
-            break;
-        cur = std::move(parent);
+        cur = folder_above(cur);
     }
     return {};
 }
@@ -777,20 +785,16 @@ boost::filesystem::path nearest_existing_ancestor(const boost::filesystem::path&
 // same-inode case alias on APFS/NTFS. Does not walk equivalent() against data_dir() itself.
 bool ultranet_equivalent_inside(const boost::filesystem::path& candidate, const boost::filesystem::path& ultranet)
 {
-    namespace fs            = boost::filesystem;
-    const fs::path existing = nearest_existing_ancestor(candidate);
-    if (existing.empty())
-        return false;
-
+    namespace fs = boost::filesystem;
     boost::system::error_code ec;
-    for (fs::path p = existing;;) {
+    // Spelled out from the root: "name", "\name" and "C:name" lie below folders their own text does not show.
+    fs::path full = fs::system_complete(candidate, ec);
+    if (ec)
+        full = candidate;
+    for (fs::path p = nearest_existing_ancestor(full); !p.empty(); p = folder_above(p)) {
         ec.clear();
         if (fs::equivalent(p, ultranet, ec) && !ec)
             return true;
-        fs::path parent = p.parent_path();
-        if (parent.empty() || parent == p)
-            break;
-        p = std::move(parent);
     }
     return false;
 }
@@ -2691,6 +2695,13 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
             return report_denied(mgr, event_name, decision, targets.empty() ? std::string() : targets.front());
         return 0;
     }
+
+    // A plugin imported in EdgeSlicer's own process has its packages in a secret store of the
+    // sandboxed ones (PluginPrivatePackages.hpp). Its imports read them; nothing here writes there.
+    if (event_type == AuditEventCategory::FsRead && !targets.empty() &&
+        std::all_of(targets.begin(), targets.end(),
+                    [](const std::string& target) { return plugin_private::in_app_folder(boost::filesystem::path(target)); }))
+        return 0;
 
     // A denied path (secrets, certificates, config files -- see is_denied_path) is an
     // unconditional block: checked before the running-operation check below, so no granted

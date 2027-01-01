@@ -103,13 +103,14 @@ struct FakeUv
     std::mutex               mutex;
     std::vector<std::string> targets; // "" = the shared folder
     bool                     fail{false};
+    bool                     fail_own{false}; // only an install into a folder of the plugin's own
 
     FakeUv()
     {
         plugin_deps::set_installer_for_testing([this](const std::vector<std::string>& lines, const std::string& target, std::string& error) {
             std::lock_guard<std::mutex> lock(mutex);
             targets.push_back(target);
-            if (fail) {
+            if (fail || (fail_own && !target.empty())) {
                 error = "no network";
                 return false;
             }
@@ -497,6 +498,188 @@ with zipfile.ZipFile(name, "w") as z:
     const std::string file = fs::path(run_json(manager, key)["file"].get<std::string>()).generic_string();
     INFO(file);
     CHECK(file.find(plugin_private::folder(key, plugin_ipc::unconfined_choice_hash(key)).generic_string()) == 0);
+    manager.unload_plugin(key);
+}
+
+// ---- plugins imported in EdgeSlicer's own process ------------------------------------------------
+
+// sys.path of this process, '/' as the separator.
+std::vector<std::string> app_sys_path()
+{
+    py::gil_scoped_acquire   gil;
+    std::vector<std::string> out;
+    for (const py::handle entry : py::list(py::module_::import("sys").attr("path")))
+        out.push_back(fs::path(py::str(entry).cast<std::string>()).generic_string());
+    return out;
+}
+
+// `expression` over a loaded module, as text; "none" when it is not in sys.modules.
+std::string app_module_value(const std::string& module, const std::string& attribute)
+{
+    py::gil_scoped_acquire gil;
+    py::object             m = py::module_::import("sys").attr("modules").attr("get")(module);
+    return m.is_none() ? "none" : py::str(m.attr(attribute.c_str())).cast<std::string>();
+}
+
+// Runs Python in this process as `plugin_key` would; the exception's text, or empty.
+std::string run_as_plugin(const std::string& plugin_key, const std::string& code)
+{
+    py::gil_scoped_acquire   gil;
+    ScopedPluginAuditContext context(plugin_key);
+    try {
+        py::dict scope;
+        scope["__builtins__"] = py::module_::import("builtins");
+        py::exec(code, scope);
+    } catch (py::error_already_set& e) {
+        const std::string what = e.what();
+        return what.empty() ? "error" : what;
+    }
+    return {};
+}
+
+std::string app_tree_hash(const ScopedDataDir& data, const std::string& key)
+{
+    std::string error;
+    return plugin_trust::sha256_plugin_tree(data.plugins_dir() / key, error);
+}
+
+TEST_CASE("App packages: a plugin imported in EdgeSlicer gets its packages from its own folder, never the shared one",
+          "[UnconfinedPackages][AppPackages][Python]")
+{
+    Plugins plugins;
+    if (!plugins.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    ScopedDataDir     data("upk-app");
+    FakeUv            uv;
+    PluginManager&    manager = PluginManager::instance();
+    const std::string key     = "Upk_App";
+    const std::string req     = "upk_app_dep==1.0 --hash=sha256:" + std::string(64, 'b');
+    // What another plugin's requirement left in the shared folder.
+    pk_write(fs::path(PythonInterpreter::shared_packages_dir()) / "upk_app_planted.py", "WHERE = 'planted'\n");
+    const std::string tail = "\nimport upk_app_dep\ntry:\n    import upk_app_planted\n    PLANTED = 'found'\nexcept ImportError:\n    PLANTED = 'missing'\n";
+
+    pk_write(data.plugins_dir() / key / (key + ".py"), source(key, "", req, tail));
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(approve_plugin_for_test(key, error));
+    const std::string hash     = app_tree_hash(data, key);
+    const fs::path    dir      = plugin_private::folder(key, hash, plugin_private::Use::App);
+    const fs::path    packages = plugin_private::packages_dir(key, hash, plugin_private::Use::App);
+    CHECK(dir != plugin_private::folder(key, hash));
+    CHECK(dir.parent_path() == plugin_private::root());
+
+    SECTION("the install into it fails: the plugin is not loaded")
+    {
+        uv.fail_own = true;
+        manager.load_plugin(key, /*skip_deps=*/false);
+        CHECK_FALSE(manager.wait_for_plugin_load(key, std::chrono::seconds(60), error));
+        INFO(error);
+        CHECK(error.find("no network") != std::string::npos);
+        CHECK_FALSE(manager.is_plugin_loaded(key));
+        CHECK_FALSE(fs::exists(dir));
+        for (const std::string& entry : app_sys_path())
+            CHECK(entry.find("packages_private") == std::string::npos);
+    }
+    SECTION("installed once, on the path while the plugin is loaded, readable and not writable")
+    {
+        const auto load = [&] {
+            manager.load_plugin(key, /*skip_deps=*/false);
+            const bool loaded = manager.wait_for_plugin_load(key, std::chrono::seconds(60), error);
+            INFO(error);
+            REQUIRE(loaded);
+        };
+        load();
+        // The shared folder for its scripts (the sandboxed helper runs them), its own for this process.
+        CHECK(uv.seen() == std::vector<std::string>{"", packages.string()});
+        CHECK(plugin_private::ready(key, hash, plugin_private::Use::App));
+        CHECK(app_module_value("upk_app_dep", "WHERE") == "own");
+        CHECK(app_module_value(key, "PLANTED") == "missing");
+        std::vector<std::string> path = app_sys_path();
+        CHECK(path.back() == packages.generic_string());
+        for (const std::string& entry : path)
+            CHECK(entry.find("python/packages/") == std::string::npos);
+
+        // Imports later on, from the plugin's own calls, read the folder through the audit hook.
+        pk_write(packages / "upk_app_late.py", "X = 1\n");
+        const std::string file = packages.generic_string() + "/upk_app_late.py";
+        CHECK(run_as_plugin(key, "import importlib\nimportlib.invalidate_caches()\nimport upk_app_late\n").empty());
+        CHECK_FALSE(run_as_plugin(key, "open(r'" + file + "', 'a').close()\n").empty());
+        pk_write(plugin_private::root() / "Other-0123456789abcdef" / "note.txt", "x");
+        CHECK_FALSE(
+            run_as_plugin(key, "open(r'" + (plugin_private::root() / "Other-0123456789abcdef" / "note.txt").generic_string() + "').close()\n")
+                .empty());
+
+        manager.unload_plugin(key);
+        for (const std::string& entry : app_sys_path())
+            CHECK(entry.find("packages_private") == std::string::npos);
+        plugin_private::sweep();
+        CHECK(fs::exists(dir)); // this process may still have its libraries open
+        load();
+        CHECK(uv.seen() == std::vector<std::string>{"", packages.string(), ""}); // its own: not again
+        manager.unload_plugin(key);
+    }
+}
+
+TEST_CASE("App packages: a folder is kept while its plugin has exactly those files", "[UnconfinedPackages][AppPackages]")
+{
+    ScopedDataDir  data("upk-app-sweep");
+    const fs::path plugin = data.plugins_dir() / "Upk_Swept";
+    pk_write(plugin / "Upk_Swept.py", "x = 1\n");
+    const std::string hash = app_tree_hash(data, "Upk_Swept");
+    REQUIRE(hash.size() == 64);
+    // Left by an earlier run: this process never prepared it.
+    const fs::path dir = plugin_private::folder("Upk_Swept", hash, plugin_private::Use::App);
+    pk_write(dir / "source", hash + "\n" + plugin.string());
+    pk_write(plugin_private::root() / "Upk_None-0123456789abcdef.app" / "cp312" / "x.py", "");
+    plugin_private::sweep();
+    CHECK(fs::exists(dir));
+    CHECK_FALSE(fs::exists(plugin_private::root() / "Upk_None-0123456789abcdef.app"));
+
+    SECTION("the files change") { pk_write(plugin / "Upk_Swept.py", "x = 2\n"); }
+    SECTION("the plugin is gone") { fs::remove_all(plugin); }
+    plugin_private::sweep();
+    CHECK_FALSE(fs::exists(dir));
+}
+
+TEST_CASE("App packages: a wheel plugin imported in EdgeSlicer is not unpacked where its sandboxed helper can write",
+          "[UnconfinedPackages][AppPackages][Python]")
+{
+    Plugins plugins;
+    if (!plugins.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    ScopedDataDir     data("upk-app-wheel");
+    PluginManager&    manager = PluginManager::instance();
+    const std::string key     = "Upk_App_Wheel";
+    const fs::path    wheel   = data.plugins_dir() / key / (key + ".whl");
+    fs::create_directories(wheel.parent_path());
+    {
+        py::gil_scoped_acquire gil;
+        py::dict               scope;
+        scope["__builtins__"] = py::module_::import("builtins");
+        scope["name"]         = wheel.generic_string();
+        scope["code"]         = source(key, "");
+        py::exec(R"PY(
+import zipfile
+with zipfile.ZipFile(name, "w") as z:
+    z.writestr("upk_app_wheel/__init__.py", code)
+    info = "upk_app_wheel-1.0.dist-info/"
+    z.writestr(info + "METADATA", "Metadata-Version: 2.1\nName: Upk App Wheel\nVersion: 1.0\nImport-Name: upk_app_wheel\n")
+    z.writestr(info + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+    z.writestr(info + "RECORD", "upk_app_wheel/__init__.py,,\n")
+)PY",
+                 scope);
+    }
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(approve_plugin_for_test(key, error));
+    manager.load_plugin(key, /*skip_deps=*/true);
+    const bool loaded = manager.wait_for_plugin_load(key, std::chrono::seconds(60), error);
+    INFO(error);
+    REQUIRE(loaded);
+    const std::string file = fs::path(app_module_value("upk_app_wheel", "__file__")).generic_string();
+    INFO(file);
+    CHECK(file.find(plugin_private::folder(key, app_tree_hash(data, key), plugin_private::Use::App).generic_string()) == 0);
+    CHECK_FALSE(fs::exists(data.plugins_dir() / "plugin_data" / key / "__whl_extracted__"));
     manager.unload_plugin(key);
 }
 

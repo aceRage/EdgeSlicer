@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:22-0600\n"
+"POT-Creation-Date: 2027-01-01 14:27-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -50312,6 +50312,14 @@ msgstr ""
 #. TRN %1% is the capability type (e.g. Script), %2% the capability name.
 #, possible-boost-format
 msgid "Capability collision for type %1% and name '%2%'"
+msgstr ""
+
+#. TRN %1% and %2% are plugin ids, such as "My_Plugin" and "my_plugin".
+#, possible-boost-format
+msgid ""
+"\"%1%\" and the installed plugin \"%2%\" would share one data folder, "
+"because their names are the same apart from upper and lower case. Remove "
+"\"%2%\" first."
 msgstr ""
 
 #, possible-boost-format

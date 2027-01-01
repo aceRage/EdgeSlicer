@@ -11,6 +11,7 @@
 #include "OrcaApiVersion.hpp"
 #include "PluginConfig.hpp"
 #include "PluginFsUtils.hpp"
+#include "PluginPrivatePackages.hpp"
 #include "PluginTrust.hpp"
 #include "PythonInterpreter.hpp"
 #include "PythonPluginBridge.hpp"
@@ -170,10 +171,14 @@ void teardown_capabilities(std::vector<std::shared_ptr<PluginCapabilityInterface
     capabilities.clear();
 }
 
-// Where the plugin's wheels are unpacked: its storage folder, or its private packages folder in a helper
-// without the sandbox, which nothing sandboxed can reach. Unpacked afresh for every import.
-std::string wheel_extract_root(const PluginDescriptor& descriptor)
+// Where the plugin's wheels are unpacked: its storage folder in the sandboxed helper. In a helper without
+// the sandbox and in EdgeSlicer itself (`app_folder`) its private packages folder: a sandboxed helper can
+// write to the storage folder, so what runs with the user's rights must not be imported from there.
+// Unpacked afresh for every import.
+std::string wheel_extract_root(const PluginDescriptor& descriptor, const std::string& app_folder)
 {
+    if (!app_folder.empty())
+        return app_folder;
     if (const std::string own = plugin_ipc::child_private_folder(); !own.empty())
         return own;
     try {
@@ -182,8 +187,26 @@ std::string wheel_extract_root(const PluginDescriptor& descriptor)
     return {};
 }
 
+// The plugin is a wheel, or has wheels next to its entry file.
+bool brings_wheels(const PluginDescriptor& descriptor)
+{
+    namespace fs = boost::filesystem;
+    const fs::path entry_path(descriptor.entry_path);
+    if (entry_path.extension() == ".whl")
+        return true;
+    const fs::path            plugin_dir = entry_path.has_extension() ? entry_path.parent_path() : entry_path;
+    boost::system::error_code ec;
+    for (fs::directory_iterator it(plugin_dir, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".whl")
+            return true;
+    return false;
+}
+
 // Add every .whl sitting next to the plugin entry file to sys.path, extracting it first.
-bool add_wheel_dependencies_to_sys_path(const PluginDescriptor& descriptor, std::vector<std::string>& plugin_paths, std::string& error)
+bool add_wheel_dependencies_to_sys_path(const PluginDescriptor&   descriptor,
+                                        const std::string&        app_folder,
+                                        std::vector<std::string>& plugin_paths,
+                                        std::string&              error)
 {
     namespace fs = boost::filesystem;
 
@@ -200,7 +223,7 @@ bool add_wheel_dependencies_to_sys_path(const PluginDescriptor& descriptor, std:
         if (it->path() == entry_path)
             continue;
 
-        const std::string         root         = wheel_extract_root(descriptor);
+        const std::string         root         = wheel_extract_root(descriptor, app_folder);
         const fs::path            extract_root = (root.empty() ? plugin_dir : fs::path(root)) / "__whl_extracted__";
         const fs::path            dep_dir      = extract_root / it->path().stem().string();
         boost::system::error_code ec;
@@ -228,6 +251,7 @@ bool add_wheel_dependencies_to_sys_path(const PluginDescriptor& descriptor, std:
 }
 
 PyObject* import_plugin_module(const PluginDescriptor&   descriptor,
+                               const std::string&        app_folder,
                                std::vector<std::string>& plugin_paths,
                                std::vector<std::string>& plugin_modules,
                                std::string&              error)
@@ -239,7 +263,7 @@ PyObject* import_plugin_module(const PluginDescriptor&   descriptor,
 
     if (boost::filesystem::path(descriptor.entry_path).extension() == ".whl") {
         return interpreter.load_module_from_whl(descriptor.entry_path, descriptor.entry_package, error, &plugin_paths, &plugin_modules,
-                                                wheel_extract_root(descriptor));
+                                                wheel_extract_root(descriptor, app_folder));
     }
 
     return interpreter.load_module_from_directory(descriptor.entry_path, descriptor.entry_package, error, &plugin_paths, &plugin_modules);
@@ -951,8 +975,7 @@ bool load(const PluginDescriptor&                          descriptor,
     }
 
     if (!skip_deps) {
-        // Into the shared folder: this import runs in EdgeSlicer itself, whose Python path has that one
-        // (a plugin without the sandbox is imported in its helper, HostedPluginImport.cpp).
+        // Into the shared folder, for its scripts and post-process steps: they run in the sandboxed helper.
         std::string pkg_install_error;
         if (!plugin_deps::install_plugin_dependencies(descriptor, pkg_install_error)) {
             error = GUI::format(_u8L("Failed to install plugin dependencies: %1%"), pkg_install_error);
@@ -960,11 +983,33 @@ bool load(const PluginDescriptor&                          descriptor,
         }
     }
 
+    // This import, when it runs in EdgeSlicer itself, has the user's rights: it never uses the shared
+    // folder, where any other plugin's requirement can put a module, but a folder of the plugin's own
+    // (PluginPrivatePackages.hpp). Without that folder the plugin is not loaded.
+    std::string app_folder;
+    std::string app_packages;
+    if (!plugin_ipc::in_child_process() && (!descriptor.dependencies.empty() || brings_wheels(descriptor))) {
+        std::string       own_error;
+        const std::string hash = plugin_trust::sha256_plugin_tree(import_root, own_error);
+        if (hash.empty() || !plugin_private::prepare_for_app(descriptor, import_root, hash,
+                                                             /*install=*/!skip_deps && !descriptor.dependencies.empty(), own_error)) {
+            error = GUI::format(_u8L("Failed to install plugin dependencies: %1%"), own_error);
+            return false;
+        }
+        app_folder = plugin_private::folder(descriptor.plugin_key, hash, plugin_private::Use::App).string();
+        if (!descriptor.dependencies.empty()) {
+            app_packages = plugin_private::packages_dir(descriptor.plugin_key, hash, plugin_private::Use::App).string();
+            if (!plugin_private::ready(descriptor.plugin_key, hash, plugin_private::Use::App))
+                BOOST_LOG_TRIVIAL(warning) << "[plugin_loader::load] plugin=" << descriptor.plugin_key
+                                           << " loads in EdgeSlicer without its Python packages: they are not installed for this version of it";
+        }
+    }
+
     PythonPluginBridge& bridge = PythonPluginBridge::instance();
     bridge.begin_plugin_capture(descriptor.entry_path);
 
     std::string wheel_error;
-    if (!add_wheel_dependencies_to_sys_path(descriptor, plugin.plugin_sys_paths, wheel_error)) {
+    if (!add_wheel_dependencies_to_sys_path(descriptor, app_folder, plugin.plugin_sys_paths, wheel_error)) {
         bridge.cancel_plugin_capture(descriptor.entry_path);
         error = std::move(wheel_error);
         return false;
@@ -972,8 +1017,19 @@ bool load(const PluginDescriptor&                          descriptor,
 
     interpreter.invalidate_plugin_bytecode_caches(import_root.string());
 
+    // Behind the standard library, as in the helpers.
+    if (std::string path_error; !app_packages.empty() && !interpreter.add_plugin_sys_path(app_packages, path_error, /*append=*/true)) {
+        bridge.cancel_plugin_capture(descriptor.entry_path);
+        error = GUI::format(_u8L("Failed to install plugin dependencies: %1%"), path_error);
+        return false;
+    }
+
     std::string load_error;
-    PyObject*   module = import_plugin_module(descriptor, plugin.plugin_sys_paths, plugin.plugin_modules, load_error);
+    PyObject*   module = import_plugin_module(descriptor, app_folder, plugin.plugin_sys_paths, plugin.plugin_modules, load_error);
+    // Taken off sys.path with the plugin. Named only now: the modules under the paths named before the
+    // import leave sys.modules at unload, and many compiled packages cannot be imported twice in one process.
+    if (!app_packages.empty())
+        plugin.plugin_sys_paths.push_back(app_packages);
     if (module == nullptr) {
         bridge.cancel_plugin_capture(descriptor.entry_path);
         error = GUI::format(_u8L("Failed to load plugin module: %1%"), load_error);

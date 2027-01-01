@@ -410,6 +410,9 @@ bool is_valid_plugin_id(const std::string& id)
         return false;
     if (is_reserved_plugin_directory_name(id))
         return false;
+    // Windows drops a trailing dot from a folder name: "foo." would get the data folder of "foo".
+    if (id.back() == '.')
+        return false;
     // `test.` is reserved for the sandbox test harness (EdgeSlicer.t.* monikers).
     if (id.size() >= 5 && id[4] == '.' && Slic3r::ascii_tolower(static_cast<unsigned char>(id[0])) == 't' &&
         Slic3r::ascii_tolower(static_cast<unsigned char>(id[1])) == 'e' && Slic3r::ascii_tolower(static_cast<unsigned char>(id[2])) == 's' &&
@@ -423,6 +426,21 @@ bool is_valid_plugin_id(const std::string& id)
     }
 
     return true;
+}
+
+bool plugin_ids_share_a_folder(const std::string& a, const std::string& b)
+{
+    auto folder_name = [](std::string id) {
+#if defined(_WIN32) || defined(__APPLE__)
+        std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
+#endif
+#ifdef _WIN32
+        while (!id.empty() && (id.back() == '.' || id.back() == ' '))
+            id.pop_back();
+#endif
+        return id;
+    };
+    return folder_name(a) == folder_name(b);
 }
 
 namespace {

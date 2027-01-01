@@ -31,6 +31,9 @@ struct SpawnedHost
     // then may close_host revoke it: closing a plain helper (unconfined, or the test-only
     // EDGE_PLUGIN_SANDBOX=0 spawn) or a never-started one leaves another helper's grants alone.
     bool holds_grants     = false;
+    // Windows: the AppContainer profile this helper runs under, held until it has ended
+    // (hold_parent_sandbox_profile). Its grants always go to this one, also after a parked time.
+    std::string sandbox_profile;
     // The spec was SandboxSpec::unconfined (the user's choice). Set by spawn_host.
     bool unconfined       = false;
     // Parent-chosen path passed as --host-log. Survives close_host so the caller can
@@ -133,9 +136,10 @@ void close_host(SpawnedHost& host);
 // a parked helper's grants were already handed to another helper, so its close must not revoke
 // the live session. Same as close_host elsewhere.
 void close_host_keep_grants(SpawnedHost& host);
-// Gives a running (parked) helper its folder grants back, as spawn_host applied them for `spec`;
-// whichever helper's grants were live loses them. Windows only; true elsewhere.
-bool regrant_host_sandbox(const SandboxSpec& spec, std::string& error);
+// Gives a running (parked) helper its folder grants back, as spawn_host applied them for `spec`, under
+// the profile it was started with; whichever helper's grants were live loses them. Windows only; true
+// elsewhere, and for a helper that was started without the sandbox.
+bool regrant_host_sandbox(const SpawnedHost& host, const SandboxSpec& spec, std::string& error);
 
 // Drain the child's captured stderr (POSIX spawn redirects fd 2 to a pipe). Empty on Windows.
 std::string drain_host_stderr(SpawnedHost& host);

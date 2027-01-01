@@ -1,5 +1,7 @@
 #include <catch2/catch.hpp>
 
+#include "plain_wx_app.hpp"
+
 // The sidebar's settings pages as icons beside the sidebar, in the 3D view (SettingsPageTabs): the layout at both edges,
 // the numbers, the icon of every page, and what a frame draws, records and clicks.
 
@@ -14,9 +16,7 @@
 #endif
 #include <imgui/imgui_internal.h>
 
-#include <wx/app.h>
 #include <wx/frame.h>
-#include <wx/init.h>
 
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -54,18 +54,6 @@ struct LocaleGuard
     ~LocaleGuard() { std::setlocale(LC_ALL, saved.c_str()); }
 };
 
-// A plain wxApp, not GUI_App.
-void ensure_wx_app()
-{
-    if (wxApp::GetInstance() == nullptr) {
-        wxApp::SetInstance(new wxApp());
-        static wxChar  arg0[] = wxT("slic3rutils_tests");
-        static wxChar* argv[] = {arg0, nullptr};
-        static int     argc   = 1;
-        REQUIRE(wxEntryStart(argc, argv));
-    }
-}
-
 Room room_of(float width, float height) { return {width, height, 60.f, height - 128.f}; }
 
 bool inside(const Box& in, const Box& out)
@@ -76,7 +64,8 @@ bool inside(const Box& in, const Box& out)
 // Frames of a 3D view without GL: the mouse, and what the icons drew.
 struct View
 {
-    LocaleGuard      locale_guard;
+    LocaleGuard      locale_guard; // first: starting wx may change the locale
+    PlainWxApp       wx_app;
     ImGuiWrapper     imgui;
     SettingsPageTabs tabs;
     Content          content;
@@ -88,7 +77,6 @@ struct View
 
     explicit View(Side side)
     {
-        ensure_wx_app();
         content = {side, 200.f, 1, {}};
         for (const std::string& name : kPages)
             content.pages.push_back({name, name == "Others" ? "" : name + "_icon", 0});
@@ -386,8 +374,8 @@ TEST_CASE("Page icons in the view: the MCP tools find them by name", "[TabRail][
 
 TEST_CASE("Page icons: a hidden strip still has the pages, the one shown and the numbers", "[TabRail]")
 {
-    LocaleGuard locale_guard;
-    ensure_wx_app();
+    LocaleGuard      locale_guard;
+    PlainWxApp       wx_app;
     auto*            frame = new wxFrame(nullptr, wxID_ANY, "pages"); // never shown
     auto*            strip = new TabWrap(frame, wxID_ANY);
     std::vector<int> changed;
