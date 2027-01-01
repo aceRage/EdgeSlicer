@@ -208,6 +208,9 @@ TEST_CASE("Priming parts are taken in order and by size", "[PrimeIntoModel]")
     CHECK(choose_priming_parts({ { Part::OwnBeforeWalls, 40. }, { Part::OtherInfill, 40. }, { Part::Support, 40. } }, 30.) == std::vector<size_t>{ 2 });
     CHECK(choose_priming_parts({ { Part::OwnBeforeWalls, 40. }, { Part::OtherInfill, 40. } }, 30.) == std::vector<size_t>{ 1 });
     CHECK(choose_priming_parts({ { Part::OwnBeforeWalls, 40. }, { Part::Support, 10. } }, 30.) == std::vector<size_t>{ 1, 0 });
+    // A small patch of another tool's infill that the own infill makes needless.
+    CHECK(choose_priming_parts({ { Part::OwnBeforeWalls, 40. }, { Part::OtherInfill, 4. } }, 30.) == std::vector<size_t>{ 0 });
+    CHECK(choose_priming_parts({ { Part::OwnBeforeWalls, 27. }, { Part::OtherInfill, 4. } }, 30.) == std::vector<size_t>{ 1, 0 });
     // Too little in all: no colour in another tool's infill for nothing.
     CHECK(choose_priming_parts({ { Part::OtherInfill, 10. }, { Part::OwnBeforeWalls, 10. }, { Part::Support, 5. } }, 30.) == std::vector<size_t>{ 2, 1 });
     CHECK(choose_priming_parts({}, 30.).empty());

@@ -132,6 +132,13 @@ std::vector<size_t> choose_priming_parts(const std::vector<PrimingPart> &parts, 
             open.erase(it);
         }
     }
+    // The last part may have brought enough on its own: no small patch in another tool's infill beside it.
+    for (auto it = out.begin(); it != out.end();)
+        if (parts[*it].kind == PrimingPart::OtherInfill && left + parts[*it].volume < EPSILON) {
+            left += parts[*it].volume;
+            it = out.erase(it);
+        } else
+            ++ it;
     return out;
 }
 
@@ -190,7 +197,7 @@ void WipingExtrusions::mark_priming(const Print &print, const SupportReach &reac
             // Not on the bed, not of the raft.
             support_layer->id() > 0 && support_layer->id() >= object->slicing_parameters().raft_layers() &&
             prints_support_body_only(support_layer->support_fills) && ! has_own_temperature(*object) &&
-            reach.reaches(incoming, *object, *support_layer, true, false)) {
+            (! reach.active() || reach.reaches(incoming, *object, *support_layer, true, false))) {
             // Any filament of the plate may print the layers of this support above and below.
             const std::vector<unsigned int> filaments = print.extruders(true);
             const bool pinned_interface = object->config().support_interface_not_for_body.value &&
