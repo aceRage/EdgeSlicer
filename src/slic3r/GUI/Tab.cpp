@@ -1946,6 +1946,7 @@ void Tab::update_flow_variant_view_visibility()
                     != m_flow_variant_view->modes.end();
             m_flow_variant_view->copy_btn->Show(show_copy);
         }
+        fit_page_header();
         host->Layout();
     }
 
@@ -12452,6 +12453,30 @@ void Page::fit_width()
             group->custom_ctrl->fit_width();
     if (m_view_footer && m_view_footer->IsShown())
         fit_view_footer();
+}
+
+// In a narrowed sidebar the parts of a row above the page that is too wide stand below each other.
+void Tab::fit_page_header()
+{
+    wxWindow* host = m_flow_variant_view ? m_flow_variant_view->host : nullptr;
+    if (host == nullptr || !in_sidebar())
+        return;
+    wxWindow* column = m_parent->get_page_header()->GetParent();
+    const int width = column->GetClientSize().x, room = width - 2 * FromDIP(10);
+    const bool narrow = width < (SidebarLayout::COLUMN_EM - 1) * em_unit(this);
+    bool changed = false;
+    for (wxSizerItem* item : host->GetSizer()->GetChildren())
+        if (auto* row = dynamic_cast<wxBoxSizer*>(item->GetSizer())) {
+            const int orientation = row->GetOrientation();
+            row->SetOrientation(wxHORIZONTAL);
+            if (narrow && row->CalcMin().x > room)
+                row->SetOrientation(wxVERTICAL);
+            changed |= row->GetOrientation() != orientation;
+        }
+    if (changed) {
+        host->InvalidateBestSize();
+        column->CallAfter([column]() { column->Layout(); });
+    }
 }
 
 int Tab::min_width()

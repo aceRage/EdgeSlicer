@@ -398,8 +398,9 @@ public:
     //BBS: GUI refactor: add canvas width and height
     // Edge: right_inset: of canvas_width, what the settings pages' icons take at the right (GLCanvas3D::get_free_right()).
     // top_inset: where the legend and the layers slider start (GLCanvas3D::get_toolbars_top()).
-    // bottom_insets: what is taken at the left and the right where the moves slider is.
-    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0, float top_inset = 0.f, const std::array<float, 2> &bottom_insets = {});
+    // bottom_inset: what the panels and sliders leave free below them; slider_insets: what is taken at the left and the right
+    // where the moves slider is.
+    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0, float top_inset = 0.f, int bottom_inset = 0, const std::array<float, 2> &slider_insets = {});
     bool has_data() const { return !m_viewer.get_extrusion_roles().empty(); }
     // EDGE (phone / remote preview, GLCanvas3D::render_gcode_preview_image): the toolpaths alone,
     // with whatever camera is current on the Plater; no legend, sliders or other ImGui.

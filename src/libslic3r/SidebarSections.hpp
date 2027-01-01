@@ -215,6 +215,9 @@ int covered_width(const std::vector<Covered> &side, int from, int to);
 // How far down in the view its toolbars, `height` high, start: at the top, beside the compact columns, or below some of them when
 // less than `enough` of the width is free there. Never in the lowest third of the view.
 int toolbars_top(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int height, int enough);
+// How far down the panels of Preview, from `top`, go: to the lower edge, or to the top of some of the columns at the bottom when
+// less than `enough` of the width is free beside them. Never in the upper third of the view.
+int panels_bottom(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int top, int enough);
 
 // What letting go at this place does. `may_dock` false: always a window (a key is held).
 Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene);

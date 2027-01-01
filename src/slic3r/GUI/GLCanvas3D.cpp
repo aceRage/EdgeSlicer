@@ -4157,9 +4157,10 @@ void GLCanvas3D::render(bool only_init)
             bottom_margin = SLIDER_BOTTOM_MARGIN * scale_factor * GCODE_VIEWER_SLIDER_SCALE;
         }
         const float canvas_w = float(get_canvas_size().get_width());
-        if (m_canvas_type == ECanvasType::CanvasPreview)
-            right_margin += canvas_w - get_panels_right(); // the layers slider stands beside the columns all the way down
-        else {
+        if (m_canvas_type == ECanvasType::CanvasPreview) {
+            right_margin += canvas_w - get_panels_right(); // beside the layers slider, above the moves slider
+            bottom_margin += m_panels_below;
+        } else {
             // From the bottom up: a column of the sidebar that ends in the upper half is not in the way, and one at the bottom is
             // passed above when there is no room for a notice beside it.
             const float canvas_h = float(get_canvas_size().get_height()), middle = 0.5f * canvas_h, step = 10.f * get_scale();
@@ -8849,6 +8850,21 @@ template<size_t N> static void copy_face_label(char (&label)[N], const std::stri
     label[len] = '\0';
 }
 
+GLCanvas3D::CubePlace GLCanvas3D::_cube_place(float size, float button_size, float gap) const
+{
+    const float   sc      = get_scale();
+    const ImVec2  display = ImGui::GetIO().DisplaySize;
+    const wxSize  view(int(display.x / sc), int(display.y / sc));
+    const Plater *plater  = wxGetApp().plater();
+    const int     below   = plater != nullptr ? view.y - plater->get_view_panels_bottom(view, view.y / 2, int(size / sc)) : 0;
+    const float   bottom  = display.y - std::max(m_panels_below, float(below) * sc);
+    const float   left    = get_covered_left(bottom - size, bottom);
+    const float   right   = get_covered_right(bottom - size, bottom);
+    if (right > 0.f && left + size + gap + 3.f * (button_size + gap) > display.x - right)
+        return {left, bottom, left + gap, bottom - size - button_size};
+    return {left, bottom, left + size + gap, bottom - button_size - 20.0f / 128.0f * size};
+}
+
 void GLCanvas3D::_render_3d_navigator()
 {
     if (!wxGetApp().show_3d_navigator()) {
@@ -8888,8 +8904,10 @@ void GLCanvas3D::_render_3d_navigator()
     sc *= (float) dpi / (float) DPI_DEFAULT;
 #endif // WIN32
 
-    const float viewManipulateTop  = io.DisplaySize.y;
-    const float viewManipulateLeft = get_covered_left(viewManipulateTop - 128 * sc);
+    const float     fitButtonSize      = ImGui::GetFontSize() * 2.5f;
+    const CubePlace place              = _cube_place(128 * sc, fitButtonSize, 8.0f * sc);
+    const float     viewManipulateTop  = place.bottom;
+    const float     viewManipulateLeft = place.left;
     const float camDistance        = 8.f;
 
     Camera&     camera           = wxGetApp().plater()->get_camera();
@@ -8948,11 +8966,7 @@ void GLCanvas3D::_render_3d_navigator()
 
     m_navigator_dragging = result.dragging;
 
-    const float fitButtonSize = ImGui::GetFontSize() * 2.5f;
-    const float fitButtonGap = 8.0f * sc;
-    const float fitButtonLeft = viewManipulateLeft + size + fitButtonGap;
-    const float fitButtonTop = viewManipulateTop - fitButtonSize - 20.0f * sc;
-    RenderFitCameraButton(fitButtonLeft, fitButtonTop, fitButtonSize);
+    RenderFitCameraButton(place.buttons_x, place.buttons_y, fitButtonSize);
 }
 
 // Edge: quick view options --------------------------------------------------------------------------
@@ -9031,7 +9045,7 @@ void GLCanvas3D::_place_page_tabs()
     room.height = float(cnv_size.get_height());
     // Under the toolbars at the top, and over the view cube in the lower left corner.
     room.top    = m_toolbars_top + std::max(get_collapse_toolbar_height(), m_canvas_type == ECanvasType::CanvasPreview ? 0.f : get_top_toolbar_height()) + 8.f * sc;
-    room.bottom = room.height - (content.side == TabRailLayout::Side::Left && wxGetApp().show_3d_navigator() ? 128.f : 8.f) * sc;
+    room.bottom = get_panels_bottom() - (content.side == TabRailLayout::Side::Left && wxGetApp().show_3d_navigator() ? 128.f : 8.f) * sc;
     m_page_tabs.place(std::move(content), room, sc);
 }
 
@@ -9068,23 +9082,23 @@ void GLCanvas3D::_render_view_options()
 #ifdef WIN32
     sc *= float(get_dpi_for_window(wxGetApp().GetTopWindow())) / float(DPI_DEFAULT);
 #endif // WIN32
-    const ImVec2 display     = ImGui::GetIO().DisplaySize;
     const float  button_size = ImGui::GetFontSize() * 2.5f;
     const float  gap         = 8.0f * sc;
     const float  cube_size   = 128.0f * sc;
+    const CubePlace place = _cube_place(cube_size, button_size, gap);
     // Right of the fit button; where the fit button would be when the view cube is hidden (the cube's
     // column is kept free either way: Preview's plate list runs down the left edge when it is hidden).
-    const float  cube_right  = get_covered_left(display.y - cube_size) + cube_size;
-    float left = cube_right + gap + (wxGetApp().show_3d_navigator() ? button_size + gap : 0.0f);
-    float top  = display.y - button_size - 20.0f * sc;
+    const float  cube_right  = place.left + cube_size;
+    float left = place.buttons_x + (wxGetApp().show_3d_navigator() ? button_size + gap : 0.0f);
+    float top  = place.buttons_y;
     const float bottom_row_top = top;
     // Edge: the streamer mode button sits right of the eye.
     float streamer_left = left + button_size + gap;
     float streamer_top  = top;
     // Preview: if the moves slider along the bottom would reach it, stack it above the fit button.
-    if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.has_data()) {
+    if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.has_data() && place.buttons_x > cube_right) {
         const IMSlider* moves = m_gcode_viewer.get_moves_slider();
-        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(get_panels_right()) : display.x;
+        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(get_panels_right()) : get_panels_right();
         if (moves != nullptr && left + button_size + gap > slider_left) {
             left = cube_right + gap;
             if (wxGetApp().show_3d_navigator())
@@ -12032,9 +12046,9 @@ void GLCanvas3D::_render_xray_volumes()
 void GLCanvas3D::_render_gcode(int canvas_width, int canvas_height)
 {
     // What the columns at the bottom take of the moves slider's place.
-    const float slider_top = float(canvas_height) - m_gcode_viewer.get_moves_slider()->horizontal_slider_height();
+    const float slider_bottom = get_panels_bottom(), slider_top = slider_bottom - m_gcode_viewer.get_moves_slider()->horizontal_slider_height();
     m_gcode_viewer.render(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE, canvas_width - int(get_panels_right()), m_toolbars_top,
-                          {get_covered_left(slider_top), get_covered_right(slider_top)});
+                          int(m_panels_below), {get_covered_left(slider_top, slider_bottom), get_covered_right(slider_top, slider_bottom)});
     IMSlider *layers_slider = m_gcode_viewer.get_layers_slider();
     IMSlider *moves_slider  = m_gcode_viewer.get_moves_slider();
 
@@ -12199,7 +12213,10 @@ void GLCanvas3D::_place_toolbars(float enough, float height)
     const Plater* plater = wxGetApp().plater();
     const float   sc     = get_scale();
     const Size    size   = get_canvas_size();
-    m_toolbars_top = float(plater->get_view_toolbars_top({int(size.get_width() / sc), int(size.get_height() / sc)}, int(height / sc), int(enough * display))) * sc;
+    const wxSize  view(int(size.get_width() / sc), int(size.get_height() / sc));
+    m_toolbars_top = float(plater->get_view_toolbars_top(view, int(height / sc), int(enough * display))) * sc;
+    if (m_canvas_type == ECanvasType::CanvasPreview)
+        m_panels_below = float(view.y - plater->get_view_panels_bottom(view, int(m_toolbars_top / sc + 0.01f), int(enough * display))) * sc;
 }
 
 void GLCanvas3D::_check_and_update_toolbar_icon_scale()
@@ -12210,7 +12227,8 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
 
     // Don't update a toolbar scale, when we are on a Preview
     if (wxGetApp().plater()->is_preview_shown()) {
-        // Edge: the legend with the vertical slider, and the list of the plates. They go down to the lower edge.
+        // Edge: the legend with the vertical slider, and the list of the plates. They go down to the lower edge, or to the
+        // columns at the bottom when it is too narrow beside them.
         _place_toolbars(560.f, float(get_canvas_size().get_height()));
         IMSlider   *m_layers_slider = get_gcode_viewer().get_layers_slider();
         IMSlider   *m_moves_slider  = get_gcode_viewer().get_moves_slider();
@@ -12657,7 +12675,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
 
     const float y_offset = is_collapse_toolbar_on_left() ? (m_toolbars_top + get_collapse_toolbar_height() + 5) : 0;
     // Make sure the window does not overlap the 3d navigator
-    auto window_height_max = canvas_h - y_offset;
+    auto window_height_max = get_panels_bottom() - y_offset;
     if (wxGetApp().show_3d_navigator()) {
         window_height_max -= (128 * f_scale + 5);
     }
@@ -13335,9 +13353,10 @@ void GLCanvas3D::_render_assemble_control()
 #ifdef WIN32
         cube *= float(get_dpi_for_window(wxGetApp().GetTopWindow())) / float(DPI_DEFAULT);
 #endif // WIN32
+        const float cube_bottom = _cube_place(cube, 2.5f * ImGui::GetFontSize(), 0.f).bottom;
         cube += 3.5f * ImGui::GetFontSize(); // its "Fit in all view" button
         const auto room_at = [&](float low) {
-            const float left = get_covered_left(low - (last[3] - last[1]), low) + (low > canvas_h - cube ? cube : 0.f);
+            const float left = get_covered_left(low - (last[3] - last[1]), low) + (low > cube_bottom - cube ? cube : 0.f);
             return std::pair<float, float>(left, canvas_w - get_covered_right(low - (last[3] - last[1]), low));
         };
         float low = bottom;

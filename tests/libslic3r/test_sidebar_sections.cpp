@@ -992,3 +992,18 @@ TEST_CASE("The toolbars of the 3D view go below the compact columns when it is t
     CHECK(toolbars_top(bottom, 1000, 600, 40, 900) == 200);
     CHECK(toolbars_top(bottom, 1000, 600, 40, 600) == 0);
 }
+
+TEST_CASE("The panels of Preview end above the compact columns at the bottom when it is too narrow beside them", "[SidebarSections]")
+{
+    using Sides = std::array<std::vector<Covered>, 2>;
+    const Sides none, bottom{{{{300, 400, 600}}, {{300, 450, 600}}}}, mixed{{{{300, 0, 200}, {300, 400, 600}}, {}}}, high{{{}, {{300, 150, 600}}}};
+    CHECK(panels_bottom(none, 700, 600, 0, 560) == 600);
+    CHECK(panels_bottom(bottom, 1200, 600, 0, 560) == 600);
+    CHECK(panels_bottom(bottom, 900, 600, 0, 560) == 450);
+    CHECK(panels_bottom(bottom, 700, 600, 0, 560) == 400);
+    // No gain: a column at the top is in the way all the same, but for panels that start below it.
+    CHECK(panels_bottom(mixed, 700, 600, 0, 560) == 600);
+    CHECK(panels_bottom(mixed, 700, 600, 200, 560) == 400);
+    // Not near the upper edge.
+    CHECK(panels_bottom(high, 700, 600, 0, 560) == 600);
+}

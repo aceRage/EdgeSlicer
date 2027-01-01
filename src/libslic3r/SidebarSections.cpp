@@ -397,6 +397,16 @@ int toolbars_top(const std::array<std::vector<Covered>, 2> &covered, int view_wi
     return tops.back();
 }
 
+int panels_bottom(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int top, int enough)
+{
+    std::array<std::vector<Covered>, 2> upside_down;
+    for (size_t side = 0; side < covered.size(); ++side)
+        for (const Covered &column : covered[side])
+            if (column.bottom > top)
+                upside_down[side].push_back({column.width, view_height - column.bottom, view_height - column.top});
+    return view_height - toolbars_top(upside_down, view_width, view_height, view_height - top, enough);
+}
+
 Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene)
 {
     const bool whole = whole_column(arrangement, what);

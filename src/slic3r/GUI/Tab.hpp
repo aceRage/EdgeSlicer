@@ -184,7 +184,8 @@ protected:
 	bool		in_sidebar() const { return m_type != Preset::TYPE_FILAMENT && m_type != Preset::TYPE_SLA_MATERIAL && m_type != Preset::TYPE_PRINTER; }
 public:
 	// In the sidebar: the page shown follows the width of the page view; what the preset row and the settings need at least.
-	void		fit_page() { if (m_active_page != nullptr && in_sidebar()) m_active_page->fit_width(); }
+	void		fit_page() { if (m_active_page != nullptr && in_sidebar()) { m_active_page->fit_width(); fit_page_header(); } }
+	void		fit_page_header();
 	int			min_width();
 protected:
 	void		size_top_row();

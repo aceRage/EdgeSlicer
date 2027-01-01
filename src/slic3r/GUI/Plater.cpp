@@ -28391,6 +28391,11 @@ int Plater::get_view_toolbars_top(const wxSize &view, int height, int enough) co
     return SidebarSections::toolbars_top(p->m_view_covered, view.x, view.y, height, enough);
 }
 
+int Plater::get_view_panels_bottom(const wxSize &view, int top, int enough) const
+{
+    return SidebarSections::panels_bottom(p->m_view_covered, view.x, view.y, top, enough);
+}
+
 void Plater::end_sidebar_drag() { p->m_aui_mgr.HideHint(); }
 
 void Plater::raise_sidebar_section(SidebarSections::Section section)
