@@ -287,6 +287,7 @@ src/slic3r/GUI/DualNozzleSliceDialog.cpp
 src/slic3r/GUI/DualNozzleState.cpp
 src/slic3r/GUI/ExternalEditorBridge.cpp
 src/slic3r/GUI/ExtruderSettingsDialog.cpp
+src/slic3r/GUI/ExtruderSyncDialog.cpp
 src/slic3r/GUI/FFUtils.cpp
 src/slic3r/GUI/Field.hpp
 src/slic3r/GUI/FilamentColorDialog.cpp

@@ -102,6 +102,7 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "ExtruderSettingsDialog.hpp"
 #include "libslic3r/NozzleStripModel.hpp"
 #include "FlowVariantEdit.hpp"
+#include "ExtruderSyncDialog.hpp"
 #include "FlowTableField.hpp"
 #include "MaxFlowResultDialog.hpp"
 #include "libslic3r/MaxFlowTest.hpp"
@@ -362,6 +363,12 @@ void Tab::create_preset_tab()
     //add_scaled_button(panel, &m_btn_compare_preset, "compare");
     add_scaled_button(m_top_panel, &m_btn_save_preset, "save");
     add_scaled_button(m_top_panel, &m_btn_delete_preset, "cross");
+    if (auto *printer_tab = dynamic_cast<TabPrinter *>(this)) {
+        add_scaled_button(m_top_panel, &m_btn_extruder_sync, "copy_menu");
+        m_btn_extruder_sync->SetToolTip(_L("Copy this extruder's settings to the other extruders"));
+        m_btn_extruder_sync->Hide();
+        m_btn_extruder_sync->Bind(wxEVT_BUTTON, [printer_tab](wxCommandEvent &) { printer_tab->sync_extruder_settings(); });
+    }
     if (FavoritePresets::Kind favorite_kind; FavoriteFilamentsUI::kind_of(m_type, favorite_kind)) {
         // Favourite filaments / process presets: the star toggles the selected preset; the combo's
         // context menu (right-click, context-menu key, Shift+F10) and the stars in its list do the same.
@@ -453,6 +460,8 @@ void Tab::create_preset_tab()
         // Orca #18357: show the delete button only when the preset can be deleted (not for system presets)
         m_searching = false;
         update_btns_enabling();
+        if (auto *printer_tab = dynamic_cast<TabPrinter *>(this))
+            printer_tab->update_extruder_sync_button();
 
         m_search_item->Refresh();
         m_search_item->Update();
@@ -482,6 +491,8 @@ void Tab::create_preset_tab()
          m_btn_delete_preset->Hide(); // ORCA: fixes delete preset button visible while search box focused
          if (m_btn_favorite)
              m_btn_favorite->Hide();
+         if (m_btn_extruder_sync)
+             m_btn_extruder_sync->Hide();
          m_undo_btn->Hide();          // ORCA: fixes revert preset button visible while search box focused
          m_btn_search->Hide();
          m_search_item->Show();
@@ -527,6 +538,8 @@ void Tab::create_preset_tab()
     if (m_btn_favorite)
         m_top_sizer->Add(m_btn_favorite, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_btn_save_preset, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
+    if (m_btn_extruder_sync)
+        m_top_sizer->Add(m_btn_extruder_sync, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_btn_delete_preset, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_btn_search, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
     m_top_sizer->Add(m_search_item, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ContentMargin()));
@@ -9471,6 +9484,75 @@ void TabPrinter::activate_selected_page(std::function<void()> throw_if_canceled)
     // so update it implicitly
     if (m_active_page && m_active_page->title() == "Multimaterial")
         m_active_page->set_value("extruders_count", int(m_extruders_count));
+    update_extruder_sync_button();
+}
+
+int TabPrinter::active_extruder_page() const
+{
+    if (m_active_page == nullptr || m_active_page->view_key != extruder_page_view_key || m_extruders_count < 2)
+        return -1;
+    int extruder = 0;
+    for (const PageShp& page : m_pages) {
+        if (page.get() == m_active_page)
+            return extruder;
+        if (page->view_key == extruder_page_view_key)
+            ++extruder;
+    }
+    return -1;
+}
+
+void TabPrinter::update_extruder_sync_button()
+{
+    if (m_btn_extruder_sync->Show(!m_searching && active_extruder_page() >= 0))
+        m_top_panel->Layout();
+}
+
+// The Extruder page part of Orca #18427. Process and filament settings have their own tools: "Edit nozzles separately",
+// "Copy Standard to High flow".
+void TabPrinter::sync_extruder_settings()
+{
+    const int source = active_extruder_page();
+    if (source < 0)
+        return;
+
+    // The page's settings in its own order, with the names it shows.
+    std::vector<std::string>                             keys;
+    std::map<std::string, std::pair<wxString, wxString>> names;
+    for (const ConfigOptionsGroupShp& group : m_active_page->m_optgroups)
+        for (const Line& line : group->get_lines())
+            for (const Option& option : line.get_options()) {
+                const std::string key = option.opt_id.substr(0, option.opt_id.find('#'));
+                if (names.emplace(key, std::make_pair(_(group->title), line.label)).second)
+                    keys.push_back(key);
+            }
+
+    std::vector<int> flow_types;
+    if (const auto* types = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type"))
+        flow_types = types->values;
+    const ExtruderSyncPlan plan = plan_extruder_sync(*m_config, m_presets->get_selected_preset().config, m_variant_sources, flow_types,
+                                                     size_t(source), keys);
+    if (plan.rows.empty()) {
+        MessageDialog(wxGetApp().plater(), plan.withheld ? ExtruderSyncDialog::withheld_note() : _L("No parameters need to be copied."),
+                      _L("Copy parameters"), wxICON_INFORMATION | wxOK)
+            .ShowModal();
+        return;
+    }
+
+    const NozzleStripInput                     strip = current_nozzle_strip_input();
+    std::vector<wxString>                      extruders;
+    std::vector<std::pair<wxString, wxString>> labels;
+    for (size_t e = 0; e < m_extruders_count; ++e)
+        extruders.push_back(nozzle_strip_extruder_name(strip, e));
+    for (const ExtruderSyncRow& row : plan.rows)
+        labels.push_back(names[row.key]);
+    ExtruderSyncDialog dialog(wxGetApp().plater(), *m_config, plan, size_t(source), extruders, labels);
+    if (dialog.ShowModal() != wxID_YES)
+        return;
+
+    // As "Apply to all extruders" of the nozzle diameter: marks the preset changed, refreshes the page and the slice.
+    DynamicPrintConfig new_conf = *m_config;
+    apply_extruder_sync(new_conf, dialog.copies());
+    load_config(new_conf);
 }
 
 void TabPrinter::clear_pages()
