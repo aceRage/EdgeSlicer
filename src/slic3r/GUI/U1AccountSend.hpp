@@ -19,8 +19,9 @@ namespace U1AccountSend {
 U1LanSend::Look look_at(SnapmakerAccount::Account& account, const std::string& serial, const std::string& name,
                         std::vector<SnapmakerLan::FileFilament> filaments, const std::string& gcode_path);
 
-// Why this plate cannot go through the account at all, "" = it can: a tool past the four the printer's own commands map.
-std::string plate_refusal(const std::vector<SnapmakerLan::FileFilament>& filaments);
+// Why this plate cannot go through the account at all, "" = it can: a multiACE plate that prints with the changers' tools
+// (WorkListPage::tool_can_be_mapped). Any other plate's filaments are put on the four toolheads, however they are numbered.
+std::string plate_refusal(const std::vector<SnapmakerLan::FileFilament>& filaments, const WorkListPage::FileMeta& meta);
 
 // The whole send. `p` as prepare_by_ip() makes it, with the address the printer was added by (p->lan.ip "" = none).
 // `went_lan` is called when the LAN takes it over, not when the printer answers there but cannot take it. Worker thread; ends with sink.done, as U1LanSend::run.

@@ -648,6 +648,21 @@ TEST_CASE("work list compat: the store's list and Start", "[WorkList]")
     CHECK(st.body["compat"]["state"] == "ok");
 }
 
+TEST_CASE("work list compat: tools past the toolheads can be mapped, a multiACE plate's cannot", "[WorkList]")
+{
+    const std::string nozzles = "; nozzle_diameter = 0.4,0.4,0.4,0.4\n";
+    const auto        mapped  = [](const std::string& text, int tool) {
+        return WorkListPage::tool_can_be_mapped(WorkListPage::read_gcode_meta(text), tool, 4);
+    };
+    CHECK(mapped(nozzles + "; physical_extruder_map = 0\n", 5));
+    CHECK(mapped(nozzles + "; physical_extruder_map = 0,1,2,3\n", 31));
+    CHECK_FALSE(mapped(nozzles + "; physical_extruder_map = 0,1,2,3,0\n", 4));
+    CHECK(mapped(nozzles + "; physical_extruder_map = 0,1,2,3,0\n", 3));
+    CHECK_FALSE(mapped(nozzles, 4)); // the file does not say
+    CHECK_FALSE(mapped("; physical_extruder_map = 0\n", 4));
+    CHECK(mapped("", 0));
+}
+
 TEST_CASE("work list compat: the grams a file uses", "[WorkList]")
 {
     const WorkListPage::FileMeta g = WorkListPage::read_gcode_meta("; filament_type = PLA;PETG\n; filament used [g] = 3.21, 0.00\nG28\n");

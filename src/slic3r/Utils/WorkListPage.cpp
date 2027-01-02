@@ -375,6 +375,11 @@ std::set<int> used_tools(const std::string& path)
     return out;
 }
 
+bool tool_can_be_mapped(const FileMeta& meta, int tool, int toolheads)
+{
+    return tool < toolheads || (meta.mapped_tools > 0 && !meta.nozzles.empty() && meta.mapped_tools <= meta.nozzles.size());
+}
+
 FileMeta read_gcode_meta(const std::string& text)
 {
     FileMeta           m;
@@ -418,6 +423,8 @@ FileMeta read_gcode_meta(const std::string& text)
             m.nozzle_assignment = split_ints(val);
         } else if (key == "filament_map" && m.filament_map.empty()) {
             m.filament_map = split_ints(val);
+        } else if (key == "physical_extruder_map" && m.mapped_tools == 0) {
+            m.mapped_tools = split(val, ",;").size();
         } else if (key.compare(0, 23, "estimated printing time") == 0 && m.estimated_time_s == 0) {
             m.estimated_time_s = parse_duration(val);
         }
