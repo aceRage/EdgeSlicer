@@ -766,7 +766,7 @@ bool store(const Params &params, const PrivateValues &values, std::string &error
     const fs::path            target(path_from_utf8(params.path));
     const fs::path            work(path_from_utf8(params.work_folder));
     boost::system::error_code ec;
-    if (fs::exists(work, ec) || ec) {
+    if (fs::symlink_status(work, ec).type() != fs::file_not_found) {
         error = "the folder for intermediate files is in use";
         return false;
     }
