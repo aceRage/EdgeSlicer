@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:02-0600\n"
+"POT-Creation-Date: 2027-01-02 00:19-0600\n"
 "PO-Revision-Date: 2025-03-15 10:55+0100\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -17877,12 +17877,6 @@ msgstr "S'ha produït un error durant la recàrrega"
 msgid "The printer preset was not found, please reselect."
 msgstr ""
 "No s'ha trobat el valor predefinit de la impressora, torneu a seleccionar-lo."
-
-msgid "There are warnings after slicing models:"
-msgstr "Hi ha advertències després de laminar els models:"
-
-msgid "warnings"
-msgstr "advertències"
 
 #, boost-format
 msgid ""
@@ -64354,6 +64348,12 @@ msgstr ""
 "Sabíeu que quan s'imprimeixen materials propensos a deformar-se, com ara "
 "l'ABS, augmentar adequadament la temperatura del llit calefactat pot reduir "
 "la probabilitat de deformació."
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Hi ha advertències després de laminar els models:"
+
+#~ msgid "warnings"
+#~ msgstr "advertències"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

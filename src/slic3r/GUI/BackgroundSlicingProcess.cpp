@@ -310,13 +310,11 @@ void BackgroundSlicingProcess::process_fff()
 	}
 	if (this->set_step_started(bspsGCodeFinalize)) {
 	    if (! m_export_path.empty()) {
-			wxQueueEvent(this->owner(), new wxCommandEvent(m_event_export_began_id));
 			if(!m_fff_print->is_BBL_printer())
 				finalize_gcode();
 			else
 				export_gcode();
 	    } else if (! m_upload_job.empty()) {
-			wxQueueEvent(this->owner(), new wxCommandEvent(m_event_export_began_id));
 			prepare_upload();
 	    } else {
 			m_print->set_status(100, _utf8(L("Slicing complete")));
@@ -342,7 +340,6 @@ void BackgroundSlicingProcess::process_sla()
     m_print->process();
     if (this->set_step_started(bspsGCodeFinalize)) {
         if (! m_export_path.empty()) {
-			wxQueueEvent(this->owner(), new wxCommandEvent(m_event_export_began_id));
 
             const std::string export_path = m_sla_print->print_statistics().finalize_output_path(m_export_path);
 

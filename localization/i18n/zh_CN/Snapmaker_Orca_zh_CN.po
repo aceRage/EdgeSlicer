@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:02-0600\n"
+"POT-Creation-Date: 2027-01-02 00:19-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -16423,12 +16423,6 @@ msgstr "重新加载时发生错误"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "打印机预设未找到，请重新选择。"
-
-msgid "There are warnings after slicing models:"
-msgstr "模型切片警告："
-
-msgid "warnings"
-msgstr "警告"
 
 #, boost-format
 msgid ""
@@ -57590,6 +57584,12 @@ msgid ""
 msgstr ""
 "避免翘曲\n"
 "您知道吗？打印ABS等易翘曲材料时，适当提高热床温度可以降低翘曲的概率。"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "模型切片警告："
+
+#~ msgid "warnings"
+#~ msgstr "警告"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "
