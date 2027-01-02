@@ -6,6 +6,7 @@
 #include "I18N.hpp"
 #include "PartPlate.hpp"
 #include "Plater.hpp"
+#include "Widgets/Button.hpp"
 #include "../Utils/WorkListPage.hpp"
 #include "format.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -15,12 +16,16 @@
 
 #include <boost/log/trivial.hpp>
 
+#include <wx/checkbox.h>
+#include <wx/combobox.h>
+#include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 #include <wx/utils.h>
 
 #include <algorithm>
+#include <thread>
 
 namespace fs = boost::filesystem;
 using nlohmann::json;
@@ -86,6 +91,25 @@ std::string refusal_now(const SnapmakerLan::Device& printer, bool print)
     return st.printing() ? into_u8(busy_text(printer.name, st)) : std::string();
 }
 
+Look look_at(const SnapmakerLan::Device& printer, std::vector<SnapmakerLan::FileFilament> filaments, const std::string& gcode_path)
+{
+    Look look;
+    look.filaments = std::move(filaments);
+    look.refusal   = refusal_now(printer, false);
+    if (!look.refusal.empty())
+        return look;
+    look.status = SnapmakerLan::status(printer); // refusal_now() has just asked
+    look.heads  = SnapmakerLan::toolheads(printer);
+    SnapmakerLan::apply_sliced_nozzles(look.filaments, look.heads, WorkListPage::read_file_meta(gcode_path));
+    look.mapping = SnapmakerLan::auto_match(look.filaments, look.heads);
+    return look;
+}
+
+static std::string gate_text(const std::string& name)
+{
+    return into_u8(format_wxstr(_L("A print is already being sent to \"%1%\"."), from_u8(name)));
+}
+
 void run(std::shared_ptr<RemoteSend::Prepared> p, std::function<bool()> cancelled, RemoteSend::Sink sink)
 {
     const bool        print        = p->mode == "print";
@@ -93,6 +117,10 @@ void run(std::shared_ptr<RemoteSend::Prepared> p, std::function<bool()> cancelle
     auto              stopped      = [cancelled]() { return cancelled && cancelled(); };
     auto              refuse       = [&sink, &nothing_sent](const std::string& why) { sink.done(false, why + nothing_sent, json::object()); };
 
+    // RemoteSend takes the gate for the transfer; asked here as well, so that the reason is the send and not what the
+    // printer does because of it.
+    if (U1SendGate::held(p->lan.id))
+        return refuse(gate_text(p->printer_name));
     if (const std::string why = refusal_now(p->lan, print); !why.empty())
         return refuse(why);
     if (print) {
@@ -118,11 +146,17 @@ void run(std::shared_ptr<RemoteSend::Prepared> p, std::function<bool()> cancelle
     p->cancelled = stopped;
 
     auto done = sink.done;
-    sink.done = [done](bool ok, const std::string& error, const json& result) {
+    sink.done = [done, name = p->printer_name, nothing_sent](bool ok, const std::string& error, const json& result) {
         // The archive's record was made when the file had arrived: a print that did not start is an upload.
         if (!ok && result.contains("archived") && result["archived"].is_string())
             GcodeArchive::set_mode(result["archived"].get<std::string>(), "upload");
-        done(ok, error, result);
+        if (!ok && result.value("gate", false))
+            done(ok, gate_text(name) + nothing_sent, result);
+        else if (!ok && result.value("start_in_doubt", false))
+            done(ok, into_u8(format_wxstr(_L("\"%1%\" did not confirm the start of the print. Look at the printer before sending again: it may "
+                                             "have taken the file."), from_u8(name))), result);
+        else
+            done(ok, error, result);
     };
     RemoteSend::run_on_lan(p, sink);
 }
@@ -186,31 +220,45 @@ bool Host::upload(PrintHostUpload data, ProgressFn progress_fn, ErrorFn error_fn
 
 static const char* const PATH_KEY = "printhost_path"; // PrintHostSendDialog's folder on the host; a U1 has none here
 
-U1LanSendDialog::U1LanSendDialog(const fs::path& file_name, const SnapmakerLan::Device& printer, int plate, bool all_plates)
+U1LanSendDialog::U1LanSendDialog(const fs::path& file_name, std::vector<U1Printers::Row> rows, bool account_row, const std::string& select,
+                                 bool by_presence, int plate, bool all_plates)
     : PrintHostSendDialog(file_name, PrintHostPostUploadAction::StartPrint, {}, {}, {}, true)
-    , m_printer(printer)
+    , m_rows(std::move(rows))
+    , m_account_row(account_row)
+    , m_by_presence(by_presence)
     , m_plate(plate)
     , m_all_plates(all_plates)
-    , m_filaments(RemoteSend::plate_filaments(plate))
+    , m_plate_filaments_u1(RemoteSend::plate_filaments(plate))
 {
-    SetTitle(format_wxstr(_L("Send to \"%1%\" (%2%)"), from_u8(printer.name), from_u8(SnapmakerLan::address_of(printer))));
-    PrintHostDevices::Device row;
-    row.id        = "sm:" + printer.id;
-    row.alias     = printer.name;
-    row.address   = SnapmakerLan::address_of(printer);
-    row.host_type = "moonraker";
-    set_devices("", { row }, row.id);
-    std::vector<SendPlateFilament> rows;
+    m_filaments = m_plate_filaments_u1;
+    std::vector<PrintHostDevices::Device> devices;
+    for (const U1Printers::Row& r : m_rows) {
+        PrintHostDevices::Device d;
+        d.id        = r.id;
+        d.alias     = r.name;
+        d.address   = SnapmakerLan::address_of(r.lan);
+        d.host_type = "moonraker";
+        devices.push_back(std::move(d));
+    }
+    if (m_account_row) {
+        PrintHostDevices::Device d;
+        d.id = SnapmakerLan::ACCOUNT_ROW;
+        devices.push_back(std::move(d));
+    }
+    set_devices("", devices, select);
+    std::vector<SendPlateFilament> filaments;
     for (const SnapmakerLan::FileFilament& f : m_filaments) {
         SendPlateFilament r;
         r.index  = f.index;
         r.type   = f.type;
         r.colour = f.color;
         r.used   = f.used;
-        rows.push_back(std::move(r));
+        filaments.push_back(std::move(r));
     }
-    set_plate_filaments(std::move(rows));
+    set_plate_filaments(std::move(filaments));
 }
+
+U1LanSendDialog::~U1LanSendDialog() { m_reading.reset(); } // an answer still on its way finds nobody
 
 void U1LanSendDialog::init()
 {
@@ -220,10 +268,90 @@ void U1LanSendDialog::init()
     const wxString name = txt_filename->GetValue();
     if (name.Find('/', true) != wxNOT_FOUND)
         txt_filename->SetValue(name.AfterLast('/'));
+    update_buttons();
+    ask_who_is_online();
+}
+
+const U1Printers::Row* U1LanSendDialog::picked() const
+{
+    return m_device_sel >= 0 && m_device_sel < (int) m_rows.size() ? &m_rows[size_t(m_device_sel)] : nullptr;
+}
+
+SnapmakerLan::PrintPreferences U1LanSendDialog::preferences() const
+{
+    SnapmakerLan::PrintPreferences p;
+    if (picked() != nullptr && m_options_panel != nullptr && post_action() == PrintHostPostUploadAction::StartPrint) {
+        p.bed_level      = m_check_level->GetValue();
+        p.flow_calibrate = m_check_flow->GetValue();
+        p.time_lapse     = m_check_time_lapse->GetValue();
+    }
+    return p;
+}
+
+wxArrayString U1LanSendDialog::device_labels() const
+{
+    wxArrayString out;
+    for (const std::string& l : U1Printers::labels(m_rows))
+        out.Add(from_u8(l));
+    if (m_account_row)
+        out.Add(_L("Snapmaker account (Snapmaker's print dialog)"));
+    return out;
+}
+
+void U1LanSendDialog::add_below_devices()
+{
+    // One printer and nothing else to pick: the line below says where the plate goes.
+    const bool pick = m_devices.size() > 1;
+    m_label_devices->Show(pick);
+    m_combo_devices->Show(pick);
+    m_way_line = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    content_sizer->Add(m_way_line, 0, wxBOTTOM, VERT_SPACING);
+}
+
+void U1LanSendDialog::add_below_device_note()
+{
+    m_retry = new Button(this, _L("Try again"));
+    m_retry->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+    m_retry->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { refresh_device_status(); });
+    m_retry->Hide();
+    content_sizer->Add(m_retry, 0, wxBOTTOM, VERT_SPACING);
+}
+
+void U1LanSendDialog::add_print_options()
+{
+    // Never remembered: each of them costs time or plastic, and is meant for the print at hand.
+    m_options_panel = new wxPanel(this, wxID_ANY);
+    auto* sizer     = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(new wxStaticText(m_options_panel, wxID_ANY, _L("Print Preferences") + ":"), 0, wxBOTTOM, FromDIP(4));
+    auto add = [this, sizer](const wxString& label, const wxString& tip) {
+        auto* box = new wxCheckBox(m_options_panel, wxID_ANY, label);
+        box->SetToolTip(tip);
+        sizer->Add(box, 0, wxBOTTOM, FromDIP(4));
+        return box;
+    };
+    m_check_level      = add(_L("Auto Leveling"), _L("The printer measures the bed before this print."));
+    m_check_flow       = add(_L("Flow Calibration"), _L("The printer calibrates the flow of the toolheads this print uses before it starts."));
+    m_check_time_lapse = add(_L("Time-lapse"), _L("The printer records a time-lapse of this print with its camera."));
+    m_options_panel->SetSizer(sizer);
+    m_options_panel->Show(picked() != nullptr);
+    content_sizer->Add(m_options_panel, 0, wxEXPAND | wxBOTTOM, VERT_SPACING);
 }
 
 void U1LanSendDialog::EndModal(int ret)
 {
+    // The printer the list names is the one that was read, or nothing goes out.
+    if (ret != wxID_CANCEL && m_combo_devices->GetSelection() != m_device_sel) {
+        m_device_sel = m_combo_devices->GetSelection();
+        refresh_device_status();
+        return;
+    }
+    const U1Printers::Row* row = picked();
+    if (ret == wxID_OK && row != nullptr && U1SendGate::held(row->serial)) {
+        MessageDialog(this, from_u8(U1LanSend::gate_text(row->name)), _L("Nothing was sent."), wxOK | wxICON_WARNING).ShowModal();
+        return; // the dialog stays
+    }
+    if (ret != wxID_CANCEL)
+        set_send_enabled(false); // one click, one send
     AppConfig*        config = wxGetApp().app_config;
     const std::string folder = config->get("recent", PATH_KEY);
     PrintHostSendDialog::EndModal(ret);
@@ -240,28 +368,85 @@ std::vector<int> U1LanSendDialog::toolheads() const
     return out;
 }
 
+// The picked printer, asked on a worker that knows nothing of this window: what it finds comes back on the GUI thread, and
+// counts only while the dialog is open and no other printer was picked since.
 void U1LanSendDialog::refresh_device_status()
 {
-    wxBusyCursor wait;
-    m_device_status        = PrintHostDevices::Status();
-    m_device_status.probed = true;
+    if (m_started)
+        m_by_presence = false; // the person has picked, or asked again
+    m_started       = true;
+    m_device_status = PrintHostDevices::Status();
+    m_filaments     = m_plate_filaments_u1;
     m_heads.clear();
     m_auto.clear();
-    m_ready = false;
-    const std::string why = U1LanSend::refusal_now(m_printer, false);
-    if (!why.empty()) {
-        m_device_status.note = why;
+    m_answered = m_ready = false;
+    m_retry->Hide();
+
+    const U1Printers::Row* row = picked();
+    if (m_options_panel)
+        m_options_panel->Show(row != nullptr);
+    if (row == nullptr) {
+        m_reading->cancel();
+        SetTitle(_L("Send to a Snapmaker U1"));
+        m_way_line->SetLabel(_L("Snapmaker's print dialog opens next."));
+        m_way_line->Wrap(note_wrap_width());
+        m_probe_pending = false;
         apply_device_status();
+        update_buttons();
         return;
     }
-    const SnapmakerLan::Status st = SnapmakerLan::status(m_printer); // refusal_now() has just asked
-    m_heads                       = SnapmakerLan::toolheads(m_printer);
-    PartPlateList& plates         = wxGetApp().plater()->get_partplate_list();
-    if (PartPlate* plate = plates.get_plate(m_plate))
-        SnapmakerLan::apply_sliced_nozzles(m_filaments, m_heads, WorkListPage::read_file_meta(plate->get_tmp_gcode_path()));
-    m_auto                 = SnapmakerLan::auto_match(m_filaments, m_heads);
-    m_device_status.online = st.online;
-    m_device_status.state  = st.state;
+    const SnapmakerLan::Device printer = row->lan;
+    SetTitle(format_wxstr(_L("Send to \"%1%\" (%2%)"), from_u8(row->name), from_u8(SnapmakerLan::address_of(printer))));
+    m_way_line->SetLabel(format_wxstr(_L("To %1%, over your network."), from_u8(row->name)));
+    m_way_line->Wrap(note_wrap_width());
+    m_probe_pending = true;
+    m_device_note->SetLabel(_L("Checking printer..."));
+    m_device_note->Wrap(note_wrap_width());
+    m_device_note->Show(true);
+    rebuild_mapping_rows();
+    rebuild_vendor_options();
+    update_mapping_enabled();
+    content_sizer->Layout();
+    Layout();
+    Fit();
+
+    std::string gcode_path;
+    if (PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_plate(m_plate))
+        gcode_path = plate->get_tmp_gcode_path();
+    const int                          ticket = m_reading->begin();
+    std::weak_ptr<U1Printers::Reading> open   = m_reading;
+    update_buttons();
+    // Detached, so that neither another pick nor Cancel waits for a printer that is switched off.
+    std::thread([this, open, ticket, printer, filaments = m_filaments, gcode_path]() {
+        auto look = std::make_shared<U1LanSend::Look>();
+        try {
+            *look = U1LanSend::look_at(printer, filaments, gcode_path);
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "U1LanSendDialog: reading the printer failed: " << e.what();
+            look->refusal = into_u8(format_wxstr(_L("\"%1%\" did not report its toolheads."), from_u8(printer.name)));
+        }
+        if (wxTheApp == nullptr)
+            return;
+        wxGetApp().CallAfter([this, open, ticket, look]() {
+            const std::shared_ptr<U1Printers::Reading> reading = open.lock();
+            if (reading && reading->accept(ticket))
+                show_look(std::move(*look));
+        });
+    }).detach();
+}
+
+void U1LanSendDialog::show_look(U1LanSend::Look look)
+{
+    const U1Printers::Row* row   = picked();
+    const auto             route = U1Printers::route_for(*row, look.refusal.empty());
+    m_answered                   = route.via == U1Printers::Route::Via::Lan;
+    m_filaments                  = std::move(look.filaments);
+    m_heads                      = std::move(look.heads);
+    m_auto                       = std::move(look.mapping);
+    m_device_status.probed       = m_answered; // else the reason stands alone, without "Status: unknown"
+    m_device_status.online       = m_answered && look.status.online;
+    m_device_status.state        = look.status.state;
+    m_device_status.note         = look.refusal;
     for (const SnapmakerLan::Toolhead& h : m_heads) {
         PrintHostDevices::Slot s;
         s.index    = h.index;
@@ -274,10 +459,77 @@ void U1LanSendDialog::refresh_device_status()
         m_device_status.slots.push_back(std::move(s));
     }
     m_device_status.slots_have_filaments = !m_heads.empty();
-    if (m_heads.empty())
-        m_device_status.note = into_u8(format_wxstr(_L("\"%1%\" did not report its toolheads."), from_u8(m_printer.name)));
-    m_ready = st.online && !m_heads.empty() && !st.printing();
+    if (m_answered && m_heads.empty())
+        m_device_status.note = into_u8(format_wxstr(_L("\"%1%\" did not report its toolheads."), from_u8(row->name)));
+    m_ready = m_device_status.online && !m_heads.empty() && !look.status.printing();
+    m_retry->Show(!m_ready);
+    m_rows[size_t(m_device_sel)].presence = m_answered ? U1Printers::Presence::Online : U1Printers::Presence::Offline;
+    update_labels();
     apply_device_status();
+    update_buttons();
+}
+
+void U1LanSendDialog::update_labels()
+{
+    const wxArrayString labels = device_labels();
+    for (size_t i = 0; i < labels.size() && i < m_combo_devices->GetCount(); ++i)
+        if (m_combo_devices->GetString(unsigned(i)) != labels[i])
+            m_combo_devices->SetString(unsigned(i), labels[i]);
+    m_combo_devices->SetSelection(m_device_sel);
+}
+
+void U1LanSendDialog::update_buttons()
+{
+    const bool account = picked() == nullptr, pending = m_reading->pending();
+    auto       enable  = [this](int id, bool on) {
+        if (Button* b = get_button(id))
+            b->Enable(on);
+    };
+    enable(wxID_OK, !pending && (account || m_answered));
+    enable(wxID_YES, !pending && !print_blocked());
+    enable(ID_ADD_TO_WORK_LIST, !pending);
+}
+
+// The list's "Offline", and the printer to start on when nobody has picked one.
+void U1LanSendDialog::ask_who_is_online()
+{
+    if (m_rows.size() < 2)
+        return;
+    std::vector<SnapmakerLan::Device> printers;
+    for (const U1Printers::Row& r : m_rows)
+        printers.push_back(r.lan);
+    std::weak_ptr<U1Printers::Reading> open = m_reading;
+    std::thread([this, open, printers]() {
+        auto states = std::make_shared<std::vector<SnapmakerLan::Status>>();
+        try {
+            *states = SnapmakerLan::status_all(printers, 6000);
+        } catch (...) {
+            return;
+        }
+        if (wxTheApp == nullptr)
+            return;
+        wxGetApp().CallAfter([this, open, states]() {
+            if (!open.expired())
+                show_who_is_online(*states);
+        });
+    }).detach();
+}
+
+void U1LanSendDialog::show_who_is_online(const std::vector<SnapmakerLan::Status>& states)
+{
+    for (size_t i = 0; i < states.size() && i < m_rows.size(); ++i)
+        if ((int) i != m_device_sel || m_reading->pending()) // the picked one has answered for itself
+            m_rows[i].presence = states[i].online ? U1Printers::Presence::Online : U1Printers::Presence::Offline;
+    update_labels();
+    if (!m_by_presence)
+        return;
+    const int better = U1Printers::preselect(m_rows, "", "");
+    if (better >= 0 && better != m_device_sel && m_rows[size_t(better)].presence == U1Printers::Presence::Online &&
+        picked() != nullptr && picked()->presence == U1Printers::Presence::Offline) {
+        m_device_sel = better;
+        m_combo_devices->SetSelection(better);
+        refresh_device_status();
+    }
 }
 
 int U1LanSendDialog::preselect_slot(const SendPlateFilament& f) const
@@ -318,10 +570,12 @@ void U1LanSendDialog::rebuild_vendor_options()
     m_vendor_panel->Layout();
 }
 
-bool U1LanSendDialog::print_blocked() const { return !m_ready; }
+bool U1LanSendDialog::print_blocked() const { return picked() != nullptr && !m_ready; }
 
 bool U1LanSendDialog::confirm_qidi_start()
 {
+    if (picked() == nullptr)
+        return true; // Snapmaker's dialog maps and asks
     // A start that cannot go right is not asked about: pick another toolhead, or upload only.
     const wxString faults = mapping_warning();
     if (!faults.empty()) {

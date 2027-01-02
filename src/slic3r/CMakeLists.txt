@@ -765,6 +765,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/U1PageBridge.hpp
     GUI/U1LanSend.cpp
     GUI/U1LanSend.hpp
+    GUI/U1Printers.cpp
+    GUI/U1Printers.hpp
     GUI/RemoteHub.cpp
     GUI/RemoteHub.hpp
     GUI/HubEventDedupe.hpp

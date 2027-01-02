@@ -13,6 +13,7 @@
 #include "RemoteSend.hpp"
 #include "DeviceManager.hpp"
 #include "SnapmakerLan.hpp"
+#include "U1Printers.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "slic3r/Utils/PrintHostDevices.hpp"
 #include "slic3r/Utils/WorkList.hpp"
@@ -110,6 +111,11 @@ static Selected selected_printer(PresetBundle& bundle, const std::string& model)
         }
     };
     SnapmakerLan::Device lan;
+    // A U1 added by IP address and picked on the Device tab. Its toolheads are matched when it takes the job.
+    if (U1Printers::picked_on_lan(model, lan)) {
+        take_lan(lan);
+        return s;
+    }
     const AppConfig*     app = wxGetApp().app_config;
     if (app != nullptr && PrintHostDevices::send_flow_for(model, app->get("use_new_connect") == "true") == PrintHostDevices::SendFlow::SnapmakerConnect) {
         // The U1 the Device tab is connected to: its LAN card, by address or (over the cloud) by serial.

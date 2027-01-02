@@ -40,6 +40,7 @@ public:
 
     // Where multiACE may be, best first (MultiAce::address_candidates). The address in the box stays when it is still
     // offered, or when the person typed it.
+    // The text in the field stays, unless the addresses are now another printer's (U1Printers::multiace_host_key).
     void set_addresses(const std::vector<std::string>& addresses);
     // The origin of the address in the box, empty when there is none.
     std::string origin() const;
@@ -66,6 +67,7 @@ private:
     bool                                    m_busy { false };
     bool                                    m_active { false };
     long long                               m_last_started_ms { 0 };
+    std::string                             m_host_key; // whose addresses these are
     std::string                             m_origin;
     bool                                    m_have_view { false };
     MultiAce::DeviceView                    m_view;

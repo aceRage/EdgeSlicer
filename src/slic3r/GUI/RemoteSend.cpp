@@ -19,6 +19,7 @@
 #include "SelectMachine.hpp" // CloudTaskNozzleId
 #include "SkipObjects.hpp" // record_send
 #include "SpoolmanDialog.hpp" // deduct_after_send_async
+#include "U1Printers.hpp"     // U1SendGate
 #include "Jobs/PrintJob.hpp" // PrintPrepareData
 #include "libslic3r/AppConfig.hpp" // DeviceInfo
 #include "libslic3r/Model.hpp"
@@ -1095,7 +1096,8 @@ std::vector<SnapmakerLan::FileFilament> plate_filaments(int plate)
 }
 
 std::shared_ptr<Prepared> prepare_by_ip(const SnapmakerLan::Device& printer, int plate, const std::string& mode, const std::string& file_name,
-                                        const std::vector<int>& mapping, bool unload_at_end)
+                                        const std::vector<int>& mapping, bool unload_at_end,
+                                        const SnapmakerLan::PrintPreferences& preferences)
 {
     auto p                = std::make_shared<Prepared>();
     p->kind               = "snapmaker";
@@ -1109,6 +1111,7 @@ std::shared_ptr<Prepared> prepare_by_ip(const SnapmakerLan::Device& printer, int
     p->mapping            = mode == "print" ? mapping : std::vector<int>();
     p->unload_supported   = true;
     p->unload_at_end      = unload_at_end && mode == "print";
+    p->preferences        = mode == "print" ? preferences : SnapmakerLan::PrintPreferences();
     p->history_connection = "snapmaker_lan";
     fill_archive_meta(*p, plate, "desktop");
     if (mode != "print") // as on the desktop's other send to a U1: the filament goes with the print
@@ -1989,6 +1992,9 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
         // ... unless this reprint says otherwise, exactly as it may override the mapping.
         if (!req.unload_at_end.empty())
             p->unload_at_end = req.unload_at_end == "1" || req.unload_at_end == "true";
+        // What the job was queued with. A phone's reprint has never asked a Snapmaker for these.
+        if (!req.worklist_job.empty())
+            p->preferences = { req.bed_leveling == 1, req.flow_cali == 1, req.timelapse == 1 };
         if (mode == "print") {
             // The record's own mapping is the memory; the caller may override it, and a record
             // written before mappings were kept falls back to the colour match.
@@ -2840,7 +2846,7 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
     const std::vector<int> tool_mapping = SnapmakerLan::gcode_mapping(p->file_filaments, p->mapping);
     if (p->mode == "print") {
         result["mapping"]        = p->mapping;
-        result["mapping_script"] = SnapmakerLan::mapping_script(tool_mapping, p->unload_at_end);
+        result["mapping_script"] = SnapmakerLan::mapping_script(tool_mapping, p->unload_at_end, p->preferences);
         result["unload_at_end"]  = p->unload_at_end;
         result["unload_supported"] = p->unload_supported;
     }
@@ -2848,6 +2854,14 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
         result["dry_run"] = true;
         sink.progress(99, "dry run: nothing was sent");
         sink.done(true, "", result);
+        return;
+    }
+    // One send per printer at a time, whoever asked for it.
+    const std::unique_ptr<U1SendGate::Hold> hold = U1SendGate::take(p->cloud ? p->cloud_serial : p->lan.id);
+    if (!hold) {
+        result["gate"]     = true;
+        result["returned"] = true; // a Work List job goes back to Waiting: nothing was sent
+        sink.done(false, "a print is already being sent to " + p->printer_name + ", so nothing was sent", result);
         return;
     }
     if (p->cloud) {
@@ -2908,9 +2922,26 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
     // A printer that reports no toolheads at all (a plain Klipper machine someone added by IP) has
     // nothing to map: the standard start is right for it.
     const bool mapped = !p->toolheads.empty();
-    bool       ok     = mapped ? SnapmakerLan::start_print_mapped(p->lan, p->lan_filename, tool_mapping, p->unload_at_end, sent, error)
-                               : SnapmakerLan::start_print(p->lan, p->lan_filename, error);
+    bool       in_doubt = false;
+    bool       ok     = mapped ? SnapmakerLan::start_print_mapped(p->lan, p->lan_filename, tool_mapping, p->unload_at_end, sent, error, p->preferences, &in_doubt)
+                               : SnapmakerLan::start_print(p->lan, p->lan_filename, error, &in_doubt);
     result["start"] = sent;
+    if (!ok && in_doubt) {
+        // The start went out and nobody knows what became of it. It is not sent again: the printer is looked at.
+        sink.progress(98, "the printer did not confirm the start, looking at it");
+        for (int i = 0; i < 6 && !ok; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(p->look_every_ms));
+            const SnapmakerLan::Status st = SnapmakerLan::status_now(p->lan);
+            // It was idle before the start, so a print of this file is this one.
+            ok = st.printing() && fs::path(st.filename).filename() == fs::path(p->lan_filename).filename();
+        }
+        if (!ok) {
+            hold->linger();
+            result["start_in_doubt"] = true;
+            sink.done(false, error + ". Look at the printer before sending again: it may have taken the file.", result);
+            return;
+        }
+    }
     if (!ok) {
         sink.done(false, error + " (the file is on the printer)", result);
         return;
@@ -2925,7 +2956,7 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
         PlateHistoryRecorder::upgrade(p->plate, p->history_uid, PlateHistory::Action::SentAndStarted);
     // What the printer itself says a moment later - the only proof the job took.
     for (int i = 0; i < 6; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        std::this_thread::sleep_for(std::chrono::milliseconds(p->look_every_ms));
         const SnapmakerLan::Status st = SnapmakerLan::status_now(p->lan); // never the cached answer here
         result["printer_state"]       = st.state;
         result["printer_file"]        = st.filename;
@@ -2939,7 +2970,8 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
             return;
         }
     }
-    // It accepted every call but has not started yet: not a failure, just not proof.
+    // It accepted every call but has not started yet: not a failure, just not proof. It may still be about to.
+    hold->linger();
     sink.progress(100, "sent");
     sink.done(true, "", result);
 }

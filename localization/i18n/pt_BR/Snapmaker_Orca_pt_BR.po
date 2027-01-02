@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:16-0600\n"
+"POT-Creation-Date: 2027-01-01 20:05-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -16550,6 +16550,10 @@ msgstr "Igual às paredes"
 msgid "Same as the ironed surface"
 msgstr "Igual à superfície passada a ferro"
 
+#, boost-format
+msgid "\"%1%\" did not report its toolheads."
+msgstr ""
+
 msgid "Click to collapse / expand"
 msgstr "Clique para recolher / expandir"
 
@@ -17106,6 +17110,13 @@ msgstr ""
 "na impressora"
 
 msgid ""
+"No filaments detected on the printer. Please preload the filaments before "
+"syncing."
+msgstr ""
+"Nenhum filamento detectado na impressora. Por favor, pré-carregue os "
+"filamentos antes de sincronizar."
+
+msgid ""
 "No printer is connected. Please connect your U1 from the Device page before "
 "syncing."
 msgstr ""
@@ -17121,13 +17132,6 @@ msgid ""
 msgstr ""
 "A impressora conectada não é uma U1. Não foi possível sincronizar as "
 "informações de filamento. Por favor, mude para a U1 e tente novamente."
-
-msgid ""
-"No filaments detected on the printer. Please preload the filaments before "
-"syncing."
-msgstr ""
-"Nenhum filamento detectado na impressora. Por favor, pré-carregue os "
-"filamentos antes de sincronizar."
 
 msgid ""
 "This printer has no address yet. Add one in its connection settings, then "
@@ -21341,6 +21345,9 @@ msgstr "Falha ao desconectar."
 msgid "Bambu defaults"
 msgstr "Padrões da Bambu"
 
+msgid "Copy this extruder's settings to the other extruders"
+msgstr ""
+
 #. TRN "Save current Settings"
 #, c-format
 msgid "Save current %s"
@@ -22766,6 +22773,12 @@ msgstr "Z-Hop"
 
 msgid "Retraction when switching material"
 msgstr "Retração ao trocar material"
+
+msgid "No parameters need to be copied."
+msgstr ""
+
+msgid "Copy parameters"
+msgstr ""
 
 msgid "Ending sound"
 msgstr "Som de término"
@@ -51040,6 +51053,18 @@ msgstr "Cabeçote T%d"
 msgid "nozzle rack"
 msgstr "rack de bicos"
 
+#, c-format
+msgid "Copy the following parameters of %s to %s?"
+msgstr ""
+
+msgid "Only show modified values"
+msgstr ""
+
+msgid ""
+"Some settings differ but cannot be copied: the extruders have a different "
+"drive or nozzle flow type."
+msgstr ""
+
 msgid "The printer move out of range.Please go home again!"
 msgstr ""
 "Movimento da impressora fora do alcance. Por favor, faça o homing novamente!"
@@ -63221,22 +63246,61 @@ msgstr ""
 msgid "\"%1%\" does not say what it is doing, so no print is started on it."
 msgstr ""
 
-msgid "Nothing was sent."
+#, boost-format
+msgid "A print is already being sent to \"%1%\"."
 msgstr ""
 
-#, boost-format
-msgid "\"%1%\" did not report its toolheads."
+msgid "Nothing was sent."
 msgstr ""
 
 msgid "The file was uploaded, but the print was not started."
 msgstr ""
 
 #, boost-format
+msgid ""
+"\"%1%\" did not confirm the start of the print. Look at the printer before "
+"sending again: it may have taken the file."
+msgstr ""
+
+#, boost-format
 msgid "\"%1%\" answers."
+msgstr ""
+
+msgid "Snapmaker account (Snapmaker's print dialog)"
+msgstr ""
+
+msgid "Print Preferences"
+msgstr ""
+
+msgid "Auto Leveling"
+msgstr ""
+
+msgid "The printer measures the bed before this print."
+msgstr ""
+
+msgid "Flow Calibration"
+msgstr ""
+
+msgid ""
+"The printer calibrates the flow of the toolheads this print uses before it "
+"starts."
+msgstr ""
+
+msgid "The printer records a time-lapse of this print with its camera."
+msgstr ""
+
+msgid "Send to a Snapmaker U1"
+msgstr ""
+
+msgid "Snapmaker's print dialog opens next."
 msgstr ""
 
 #, boost-format
 msgid "Send to \"%1%\" (%2%)"
+msgstr ""
+
+#, boost-format
+msgid "To %1%, over your network."
 msgstr ""
 
 msgid ""

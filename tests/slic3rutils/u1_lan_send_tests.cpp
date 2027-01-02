@@ -11,6 +11,9 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <atomic>
+#include <thread>
+
 using namespace Slic3r;
 using namespace Slic3r::GUI;
 namespace fs = boost::filesystem;
@@ -76,6 +79,7 @@ std::shared_ptr<RemoteSend::Prepared> send_to(const FakeU1Server& printer, const
     p->file_filaments      = { filament(0, 1), filament(1, 0) };
     p->mapping             = std::move(mapping);
     p->records             = false; // no app here
+    p->look_every_ms       = 20;
     return p;
 }
 
@@ -232,6 +236,190 @@ TEST_CASE("U1 send by IP: a refused mapping starts nothing", "[SnapmakerLan][U1L
     const std::vector<std::string> actions = printer.actions();
     REQUIRE(actions.size() == 2);
     CHECK(actions[1].compare(0, 6, "script") == 0);
+}
+
+TEST_CASE("U1 send by IP: leveling, flow calibration and time-lapse, as ticked", "[SnapmakerLan][U1LanSend]")
+{
+    FakeU1Server printer(u1("FAKE0110"));
+    ScratchFile  file;
+    const auto   p = send_to(printer, "FAKE0110", file, "print");
+    std::string  line = "SET_PRINT_PREFERENCES BED_LEVEL=0 FLOW_CALIBRATE=0 TIME_LAPSE_CAMERA=0";
+    SECTION("none") {}
+    SECTION("leveling and time-lapse")
+    {
+        p->preferences = { true, false, true };
+        line           = "SET_PRINT_PREFERENCES BED_LEVEL=1 FLOW_CALIBRATE=0 TIME_LAPSE_CAMERA=1";
+    }
+    SECTION("flow calibration")
+    {
+        p->preferences = { false, true, false };
+        line           = "SET_PRINT_PREFERENCES BED_LEVEL=0 FLOW_CALIBRATE=1 TIME_LAPSE_CAMERA=0";
+    }
+    CHECK(run(p).ok);
+    const std::vector<std::string> actions = printer.actions();
+    REQUIRE(actions.size() == 3);
+    CHECK(actions[1].find(line) != std::string::npos);
+}
+
+TEST_CASE("U1 send by IP: one send per printer at a time", "[SnapmakerLan][U1LanSend][U1SendGate]")
+{
+    FakeU1Server printer(u1("FAKE0111")), other(u1("FAKE0112"));
+    ScratchFile  file;
+
+    SECTION("a second one is refused while the first is under way")
+    {
+        const auto    hold = U1SendGate::take("FAKE0111");
+        const Outcome o    = run(send_to(printer, "FAKE0111", file, "print"));
+        CHECK_FALSE(o.ok);
+        CHECK(o.error == "A print is already being sent to \"Workshop\". Nothing was sent.");
+        CHECK(printer.actions().empty());
+        CHECK(run(send_to(other, "FAKE0112", file, "print")).ok); // another printer is not held up
+    }
+    SECTION("the Work List's and the phone's sends meet the same gate, and the job goes back to Waiting")
+    {
+        const auto       hold = U1SendGate::take("FAKE0111");
+        Outcome          o;
+        RemoteSend::Sink sink;
+        sink.progress = [](int, const std::string&) {};
+        sink.done     = [&o](bool ok, const std::string& error, const json& result) { o = { true, ok, error, result }; };
+        RemoteSend::run_on_lan(send_to(printer, "FAKE0111", file, "print"), sink);
+        CHECK(o.ended);
+        CHECK_FALSE(o.ok);
+        CHECK(o.result.value("returned", false));
+        CHECK_FALSE(o.result.value("uploaded", false));
+        CHECK(printer.actions().empty());
+    }
+    SECTION("it is free again after a send, and after one that failed")
+    {
+        CHECK(run(send_to(printer, "FAKE0111", file, "upload", {})).ok);
+        CHECK_FALSE(U1SendGate::held("FAKE0111"));
+        printer.change([](FakeU1Server::Setup& s) { s.refuse_mapping = true; });
+        CHECK_FALSE(run(send_to(printer, "FAKE0111", file, "print")).ok);
+        CHECK_FALSE(U1SendGate::held("FAKE0111"));
+    }
+    SECTION("two at once: one start")
+    {
+        const auto       a = send_to(printer, "FAKE0111", file, "print"), b = send_to(printer, "FAKE0111", file, "print");
+        std::atomic<int> good { 0 };
+        std::thread      one([&] { good += run(a).ok ? 1 : 0; }), two([&] { good += run(b).ok ? 1 : 0; });
+        one.join();
+        two.join();
+        CHECK(good.load() == 1);
+        int starts = 0;
+        for (const std::string& a : printer.actions())
+            starts += a.compare(0, 5, "start") == 0 ? 1 : 0;
+        CHECK(starts == 1);
+    }
+}
+
+TEST_CASE("U1 send by IP: a start the printer does not confirm is never sent twice", "[SnapmakerLan][U1LanSend][U1SendGate]")
+{
+    const std::string   serial = "FAKE0113";
+    FakeU1Server::Setup setup  = u1(serial);
+    auto                clock  = std::make_shared<std::atomic<long long>>(0);
+    const auto          zero   = std::chrono::steady_clock::now();
+    U1SendGate::set_clock([clock, zero] { return zero + std::chrono::seconds(clock->load()); });
+    ScratchFile file;
+    auto starts = [](const FakeU1Server& printer) {
+        int n = 0;
+        for (const std::string& a : printer.actions())
+            n += a.compare(0, 5, "start") == 0 ? 1 : 0;
+        return n;
+    };
+
+    SECTION("no answer, and it does not print: look at the printer, and nothing more for a minute")
+    {
+        setup.start_answer = 0;
+        setup.start_prints = false;
+        FakeU1Server  printer(setup);
+        const Outcome o = run(send_to(printer, serial, file, "print"));
+        CHECK_FALSE(o.ok);
+        CHECK(o.error.find("Look at the printer before sending again") != std::string::npos);
+        CHECK(o.error.find("Nothing was sent") == std::string::npos);
+        CHECK(o.result.value("start_in_doubt", false));
+        CHECK(starts(printer) == 1);
+
+        *clock = U1SendGate::IN_DOUBT_S - 1;
+        CHECK_FALSE(run(send_to(printer, serial, file, "print")).ok);
+        CHECK(starts(printer) == 1);
+        *clock = U1SendGate::IN_DOUBT_S + 1;
+        printer.change([](FakeU1Server::Setup& s) { s.start_answer = 200; s.start_prints = true; });
+        CHECK(run(send_to(printer, serial, file, "print")).ok);
+        CHECK(starts(printer) == 2);
+    }
+    SECTION("no answer, but it prints the file: that is the start")
+    {
+        setup.start_answer = 0;
+        FakeU1Server printer(setup);
+        CHECK(run(send_to(printer, serial, file, "print")).ok);
+        CHECK(starts(printer) == 1);
+        CHECK_FALSE(U1SendGate::held(serial));
+    }
+    SECTION("a plain refusal is no doubt")
+    {
+        setup.start_answer = 400;
+        setup.start_prints = false;
+        FakeU1Server  printer(setup);
+        const Outcome o = run(send_to(printer, serial, file, "print"));
+        CHECK_FALSE(o.ok);
+        CHECK_FALSE(o.result.value("start_in_doubt", false));
+        CHECK(starts(printer) == 1);
+        CHECK_FALSE(U1SendGate::held(serial));
+    }
+    SECTION("accepted but not seen printing: the gate stays closed a while")
+    {
+        setup.start_prints = false;
+        FakeU1Server printer(setup);
+        CHECK(run(send_to(printer, serial, file, "print")).ok);
+        CHECK(U1SendGate::held(serial));
+    }
+    *clock = 100000; // whatever is still held has run out
+    CHECK_FALSE(U1SendGate::held(serial));
+    U1SendGate::take(serial); // and leaves nothing behind for the next section
+    U1SendGate::set_clock({});
+}
+
+TEST_CASE("U1 send by IP: what the dialog shows of a printer", "[SnapmakerLan][U1LanSend]")
+{
+    const ScratchFile                               file;
+    const std::vector<SnapmakerLan::FileFilament>   filaments = { filament(0), filament(1) };
+    SnapmakerLan::Device                            d;
+    d.name = "Workshop";
+    d.ip   = "127.0.0.1";
+
+    SECTION("it answers")
+    {
+        FakeU1Server printer(u1("FAKE0114"));
+        d.id                       = "FAKE0114";
+        d.port                     = printer.port();
+        const U1LanSend::Look look = U1LanSend::look_at(d, filaments, file.path.string());
+        CHECK(look.refusal == "");
+        CHECK(look.status.online);
+        CHECK(look.heads.size() == 4);
+        CHECK(look.mapping.size() == 2);
+        CHECK(printer.actions().empty());
+    }
+    SECTION("another U1 has the address")
+    {
+        FakeU1Server printer(u1("FAKE9999"));
+        d.id                       = "FAKE0114";
+        d.port                     = printer.port();
+        const U1LanSend::Look look = U1LanSend::look_at(d, filaments, file.path.string());
+        CHECK(look.refusal.find("another U1") != std::string::npos);
+        CHECK(look.heads.empty());
+    }
+    SECTION("it is switched off")
+    {
+        d.id = "FAKE0115";
+        {
+            FakeU1Server gone(u1("FAKE0115"));
+            d.port = gone.port();
+        }
+        const U1LanSend::Look look = U1LanSend::look_at(d, filaments, file.path.string());
+        CHECK(look.refusal.find("does not answer") != std::string::npos);
+        CHECK(look.heads.empty());
+        CHECK(look.filaments.size() == 2);
+    }
 }
 
 TEST_CASE("U1 send by IP: cancelled", "[SnapmakerLan][U1LanSend]")
