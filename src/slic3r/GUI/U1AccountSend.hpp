@@ -19,9 +19,6 @@ namespace U1AccountSend {
 U1LanSend::Look look_at(SnapmakerAccount::Account& account, const std::string& serial, const std::string& name,
                         std::vector<SnapmakerLan::FileFilament> filaments, const std::string& gcode_path);
 
-// Why this plate cannot go through the account at all, "" = it can: a tool past the four the printer's own commands map.
-std::string plate_refusal(const std::vector<SnapmakerLan::FileFilament>& filaments);
-
 // The whole send. `p` as prepare_by_ip() makes it, with the address the printer was added by (p->lan.ip "" = none).
 // `went_lan` is called when the LAN takes it over, not when the printer answers there but cannot take it. Worker thread; ends with sink.done, as U1LanSend::run.
 void run(std::shared_ptr<RemoteSend::Prepared> p, std::shared_ptr<SnapmakerAccount::Account> account, std::function<bool()> cancelled,
