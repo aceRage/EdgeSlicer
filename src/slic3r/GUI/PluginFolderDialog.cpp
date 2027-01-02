@@ -100,8 +100,8 @@ private:
     {
         auto* t = new wxStaticText(this, wxID_ANY, wxEmptyString);
         t->SetFont(wxGetApp().code_font());
-        t->SetLabelText(in_lines(path, 60));
-        content_sizer->Add(t, 0, wxBOTTOM | wxLEFT, FromDIP(8));
+        t->SetLabelText(in_lines(path, 52));
+        content_sizer->Add(t, 0, wxBOTTOM | wxLEFT | wxRIGHT, FromDIP(8));
     }
 };
 
