@@ -388,7 +388,7 @@ void U1LanSendDialog::refresh_device_status()
     if (row == nullptr) {
         m_reading->cancel();
         SetTitle(_L("Send to a Snapmaker U1"));
-        m_way_line->SetLabel(_L("Snapmaker's print dialog opens next. It prints to the printer its page on the Device tab shows."));
+        m_way_line->SetLabel(_L("Snapmaker's print dialog opens next."));
         m_way_line->Wrap(note_wrap_width());
         m_probe_pending = false;
         apply_device_status();
