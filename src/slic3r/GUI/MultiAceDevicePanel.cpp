@@ -21,6 +21,7 @@
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "format.hpp"
+#include "U1Printers.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/WebView.hpp"
@@ -184,7 +185,9 @@ MultiAceDevicePanel::~MultiAceDevicePanel()
 
 void MultiAceDevicePanel::set_addresses(const std::vector<std::string>& addresses)
 {
-    const wxString current = m_address->GetValue();
+    const std::string key     = U1Printers::multiace_host_key();
+    const wxString    current = key == m_host_key ? m_address->GetValue() : wxString();
+    m_host_key                = key;
     m_address->Clear();
     for (const std::string& a : addresses)
         m_address->Append(from_u8(a));
@@ -215,7 +218,7 @@ void MultiAceDevicePanel::on_address_changed(bool remember)
     rebuild();
     if (remember && !typed.empty() && !m_origin.empty())
         if (AppConfig* cfg = wxGetApp().app_config)
-            cfg->set("multiace", "host", typed); // the same address Send to multiACE and Read from multiACE start with
+            cfg->set("multiace", U1Printers::multiace_host_key(), typed); // the same address Send to multiACE and Read from multiACE start with
     set_status(m_origin.empty() ? _L("Enter the printer's address (IP or host name) to read multiACE.") : _L("Not read yet."));
     if (m_active && !m_origin.empty())
         refresh(false);

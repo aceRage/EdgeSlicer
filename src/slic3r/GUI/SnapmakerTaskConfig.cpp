@@ -6,6 +6,12 @@ namespace Slic3r {
 namespace GUI {
 namespace SnapmakerLan {
 
+std::string preferences_command(const PrintPreferences& preferences)
+{
+    return std::string("SET_PRINT_PREFERENCES BED_LEVEL=") + (preferences.bed_level ? "1" : "0") +
+           " FLOW_CALIBRATE=" + (preferences.flow_calibrate ? "1" : "0") + " TIME_LAPSE_CAMERA=" + (preferences.time_lapse ? "1" : "0");
+}
+
 // The firmware zeroes the whole array first, so the toolheads this job does not use are told "no"
 // explicitly rather than inheriting whatever the last job left behind.
 std::string end_unload_parameter(const std::vector<int>& used_toolheads)

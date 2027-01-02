@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 19:19-0600\n"
+"POT-Creation-Date: 2027-01-01 21:16-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -14496,6 +14496,10 @@ msgstr ""
 msgid "Same as the ironed surface"
 msgstr ""
 
+#, possible-boost-format
+msgid "\"%1%\" did not report its toolheads."
+msgstr ""
+
 msgid "Click to collapse / expand"
 msgstr ""
 
@@ -14968,6 +14972,11 @@ msgid ""
 msgstr ""
 
 msgid ""
+"No filaments detected on the printer. Please preload the filaments before "
+"syncing."
+msgstr ""
+
+msgid ""
 "No printer is connected. Please connect your U1 from the Device page before "
 "syncing."
 msgstr ""
@@ -14978,11 +14987,6 @@ msgstr ""
 msgid ""
 "The connected printer is not U1. Unable to sync filament information. Please "
 "switch to U1 and try again."
-msgstr ""
-
-msgid ""
-"No filaments detected on the printer. Please preload the filaments before "
-"syncing."
 msgstr ""
 
 msgid ""
@@ -51890,22 +51894,61 @@ msgstr ""
 msgid "\"%1%\" does not say what it is doing, so no print is started on it."
 msgstr ""
 
-msgid "Nothing was sent."
+#, possible-boost-format
+msgid "A print is already being sent to \"%1%\"."
 msgstr ""
 
-#, possible-boost-format
-msgid "\"%1%\" did not report its toolheads."
+msgid "Nothing was sent."
 msgstr ""
 
 msgid "The file was uploaded, but the print was not started."
 msgstr ""
 
 #, possible-boost-format
+msgid ""
+"\"%1%\" did not confirm the start of the print. Look at the printer before "
+"sending again: it may have taken the file."
+msgstr ""
+
+#, possible-boost-format
 msgid "\"%1%\" answers."
+msgstr ""
+
+msgid "Snapmaker account (Snapmaker's print dialog)"
+msgstr ""
+
+msgid "Print Preferences"
+msgstr ""
+
+msgid "Auto Leveling"
+msgstr ""
+
+msgid "The printer measures the bed before this print."
+msgstr ""
+
+msgid "Flow Calibration"
+msgstr ""
+
+msgid ""
+"The printer calibrates the flow of the toolheads this print uses before it "
+"starts."
+msgstr ""
+
+msgid "The printer records a time-lapse of this print with its camera."
+msgstr ""
+
+msgid "Send to a Snapmaker U1"
+msgstr ""
+
+msgid "Snapmaker's print dialog opens next."
 msgstr ""
 
 #, possible-boost-format
 msgid "Send to \"%1%\" (%2%)"
+msgstr ""
+
+#, possible-boost-format
+msgid "To %1%, over your network."
 msgstr ""
 
 msgid ""

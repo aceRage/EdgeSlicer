@@ -151,6 +151,9 @@ struct Prepared
     // Whether this printer can do it at all (is_snapmaker_toolchanger). The send sheet shows its
     // toggle only when it can, and the dry run reports both so the sheet needs no second request.
     bool                                    unload_supported { false };
+    // Leveling, flow calibration and time-lapse for this print of a Snapmaker: the send dialog's ticks, or the Work
+    // List job's options. All off unless asked for.
+    SnapmakerLan::PrintPreferences          preferences {};
     // Ultra: what the G-code archive records about this send, gathered on the GUI thread by
     // prepare() so run() only has to copy the file it uploaded.
     GcodeArchive::Meta archive_meta;
@@ -182,6 +185,8 @@ struct Prepared
     std::string history_connection { "phone_hub" };
     // false: no archive copy and no plate print history (the tests, which run without the app).
     bool        records { true };
+    // How long a Snapmaker is given between two looks after the start (the tests do not wait that long).
+    int         look_every_ms { 1500 };
 };
 
 struct Sink
@@ -276,7 +281,11 @@ void run(std::shared_ptr<Prepared> p, Sink sink);
 std::vector<SnapmakerLan::FileFilament> plate_filaments(int plate);
 // GUI thread; asks the printer nothing. `mode` upload | print; `mapping` a toolhead per project filament, -1 = none.
 std::shared_ptr<Prepared> prepare_by_ip(const SnapmakerLan::Device& printer, int plate, const std::string& mode, const std::string& file_name,
-                                        const std::vector<int>& mapping, bool unload_at_end);
+                                        const std::vector<int>& mapping, bool unload_at_end,
+                                        const SnapmakerLan::PrintPreferences& preferences = {});
+// Every send to a Snapmaker (run() and run_on_lan()) goes through U1SendGate first. A send it turns away ends with
+// result["gate"] = true and nothing sent. A start the printer did not confirm ends with result["start_in_doubt"] = true,
+// unless the printer is seen printing the file; it is never sent again.
 // Worker thread. The transfer to a LAN Snapmaker alone: the plug-in events are the caller's (the print-host queue's).
 void run_on_lan(std::shared_ptr<Prepared> p, Sink sink);
 
