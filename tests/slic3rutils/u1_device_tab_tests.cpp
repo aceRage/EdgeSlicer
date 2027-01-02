@@ -250,7 +250,7 @@ TEST_CASE("U1 Device tab: a printer that only the account leads to", "[U1DeviceT
     }
 }
 
-TEST_CASE("U1 Device tab: a printer with an address never goes through the account by itself", "[U1DeviceTab]")
+TEST_CASE("U1 Device tab: a printer with an address never goes through the account by itself", "[U1DeviceTab][slow]")
 {
     Lists       lists;
     FakeAccount fake;
