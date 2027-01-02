@@ -1154,8 +1154,9 @@ TEST_CASE("Plugin project copy: a sandboxed plugin exports and reads the 3MF wit
     CHECK(fx.permissions().project_copy);
     CHECK(fx.user.ui.project_asked.size() == 3); // Always: not asked again
 
-    // The helper stops: its copies go, what the plugin made of them stays.
+    // The helper stops: its copies go, what the plugin made of them stays, and it cannot name other files.
     const fs::path storage = fx.storage();
+    fx.run({"import _edge_files\n_edge_files.call('host.files.project_copied', {'path': D + r'\\down.3mf'})"});
     CHECK(fx.run({"r = " + ask})[0].is_null());
     CHECK(fx.user.ui.project_asked.size() == 3);
     CHECK(fs::exists(storage / "p.3mf"));

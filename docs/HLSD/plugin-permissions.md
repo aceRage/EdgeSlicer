@@ -321,9 +321,10 @@ process number with their own. In EdgeSlicer (Windows):
   read. The helper writes those bytes to `path` with plain Python, so the rules for any file a plugin writes
   hold for it: its storage, the temp folder, or a folder the user says yes to. EdgeSlicer's own file
   is deleted when the handle is closed.
-- In the sandbox a copy in the plugin's storage or the temp folder is removed when the helper stops. One in
-  storage stays when the plugin changed, moved or replaced it, or when the helper was killed. A copy in a
-  folder the user allowed stays, and so does every copy of a plugin without the sandbox.
+- In the sandbox EdgeSlicer removes a copy in the plugin's storage or the temp folder when the helper has
+  ended, also after a crash of the helper. One in storage stays when the plugin changed, moved or replaced
+  it, or when EdgeSlicer itself was killed. A copy in a folder the user allowed stays, and so does every
+  copy of a plugin without the sandbox.
 - At most 20 copies in a minute, none when those of the last minute took more than 30 seconds together,
   and 2 GiB each.
 

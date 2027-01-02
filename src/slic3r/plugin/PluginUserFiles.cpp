@@ -89,6 +89,17 @@ struct Session
 };
 std::map<std::string, Session> g_sessions; // under g_mutex
 
+// A copy of the project in a plugin's storage folder.
+struct StoredCopy
+{
+    std::wstring  storage, path; // where they really are
+    std::uint32_t volume = 0;
+    std::uint64_t id = 0, size = 0;
+    double        mtime = 0;
+};
+constexpr std::size_t                          k_max_stored_copies = 1024; // per helper
+std::map<std::string, std::vector<StoredCopy>> g_stored_copies;            // under g_mutex
+
 FilesOutcome refused(const std::string& why)
 {
     FilesOutcome o;
@@ -241,6 +252,7 @@ bool take_slice_targets(const fs::path& storage_dir, std::vector<std::string>& t
 UserFolders user_folders() { return {}; }
 std::string save_folder_refusal(const std::string&, const std::string&, std::string&) { return "only on Windows"; }
 bool        saved_by_plugin(const std::string&, const fs::path&) { return false; }
+void        remove_project_copies(const std::string&) {}
 FilesOutcome run_files_call(const FilesCall& call)
 {
     // No way yet to hand one open file to a sandboxed helper here.
@@ -1223,7 +1235,58 @@ FilesOutcome copy_project(const FilesCall& call)
     return done(std::move(value));
 }
 
+// The helper names the file; only one that is in the plugin's own storage folder is remembered.
+FilesOutcome remember_project_copy(const FilesCall& call, const std::string& path)
+{
+    if (call.unconfined || path.empty())
+        return done(nlohmann::json::object());
+    std::wstring storage;
+    try {
+        storage = real_folder(fs::path(PluginManager::instance().get_storage_dir(call.plugin_key)).wstring());
+    } catch (const std::exception&) {}
+    const Handle h(::CreateFileW(fs::path(boost::nowide::widen(path)).c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    const EntryInfo    e    = h ? entry_info(h.get()) : EntryInfo{};
+    const std::wstring real = h ? plugin_import::opened_file_path(h.get()) : std::wstring();
+    if (storage.empty() || real.empty() || !e.ok || e.dir || e.reparse || !inside(lower(real), lower(storage)))
+        return done(nlohmann::json::object());
+    std::lock_guard<std::mutex> lock(g_mutex);
+    std::vector<StoredCopy>&    copies = g_stored_copies[call.plugin_key];
+    copies.erase(std::remove_if(copies.begin(), copies.end(), [&](const StoredCopy& c) { return lower(c.path) == lower(real); }), copies.end());
+    if (copies.size() >= k_max_stored_copies)
+        copies.erase(copies.begin());
+    copies.push_back({storage, real, e.volume, e.id, e.size, e.mtime});
+    return done(nlohmann::json::object());
+}
+
 } // namespace
+
+void remove_project_copies(const std::string& plugin_key)
+{
+    std::vector<StoredCopy> copies;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        const auto                  it = g_stored_copies.find(plugin_key);
+        if (it == g_stored_copies.end())
+            return;
+        copies = std::move(it->second);
+        g_stored_copies.erase(it);
+    }
+    for (const StoredCopy& c : copies) {
+        const Handle h(::CreateFileW(c.path.c_str(), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                     OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!h)
+            continue;
+        // The same file, still there and as it was written: a folder exchanged for a link leads to another one.
+        const EntryInfo e = entry_info(h.get());
+        if (!e.ok || e.dir || e.reparse || e.volume != c.volume || e.id != c.id || e.size != c.size || e.mtime != c.mtime ||
+            !inside(lower(plugin_import::opened_file_path(h.get())), lower(c.storage)))
+            continue;
+        FILE_DISPOSITION_INFO gone{TRUE};
+        if (!::SetFileInformationByHandle(h.get(), FileDispositionInfo, &gone, sizeof(gone)))
+            BOOST_LOG_TRIVIAL(warning) << "plugin " << plugin_key << ": a copy of the project was not removed, error " << ::GetLastError();
+    }
+}
 
 UserFolders user_folders()
 {
@@ -1312,6 +1375,8 @@ FilesOutcome run_files_call(const FilesCall& call)
         return open_slice_file(call, text("name"));
     if (call.method == k_method_project)
         return copy_project(call);
+    if (call.method == k_method_copied)
+        return remember_project_copy(call, text("path"));
     if (call.unconfined)
         return done({{"direct", true}});
 

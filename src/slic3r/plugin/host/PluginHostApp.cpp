@@ -264,7 +264,7 @@ def save(handle, path):
                 except OSError:
                     pass
             raise
-    host.project_copied(os.path.abspath(path))
+    return os.path.abspath(path)
 )PY";
 
 // orca.host.plater().export_3mf_copy(path), as OrcaSlicer has it: writes the open project to path and
@@ -321,12 +321,19 @@ void export_3mf_copy(const PlaterHandle&, const std::string& path)
     py::dict scope;
     scope["__builtins__"] = py::module_::import("builtins");
     py::exec(k_save_project_copy, scope);
+    std::string written;
     try {
-        scope["save"](value["handle"].get<std::uint64_t>(), path);
+        written = py::cast<std::string>(scope["save"](value["handle"].get<std::uint64_t>(), path));
     } catch (py::error_already_set& e) {
         if (e.matches(PyExc_OSError) && !e.matches(PyExc_PermissionError))
             throw std::runtime_error("Failed to write " + path + ": " + e.what());
         throw;
+    }
+    if (plugin_ipc::in_child_process()) {
+        // EdgeSlicer removes a copy in the plugin's storage after this process has ended.
+        try {
+            plugin_ipc::call_host(plugin_files::k_method_copied, {{"path", written}});
+        } catch (const std::exception&) {}
     }
 }
 
