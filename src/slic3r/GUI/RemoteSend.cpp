@@ -844,26 +844,19 @@ static std::pair<int, std::string> prepare_snapmaker(const Request& req, PartPla
             p->mapping = SnapmakerLan::auto_match(p->file_filaments, p->toolheads);
         else if (!parse_mapping(req.mapping, p->file_filaments.size(), p->mapping, error))
             return { 400, error };
-        for (const SnapmakerLan::FileFilament& f : p->file_filaments) {
-            if (!f.used || (size_t) f.index >= p->mapping.size())
-                continue;
-            if (p->mapping[f.index] < 0)
-                return { 400, "filament " + std::to_string(f.index + 1) + " has no toolhead; every filament the file uses needs one" };
-            if (!p->toolheads.empty() && p->mapping[f.index] >= (int) p->toolheads.size())
+        using Kind = SnapmakerLan::MapFault::Kind;
+        for (const SnapmakerLan::MapFault& fault : SnapmakerLan::mapping_faults(p->file_filaments, p->mapping, p->toolheads)) {
+            if (fault.kind == Kind::Unmapped)
+                return { 400, "filament " + std::to_string(fault.filament + 1) + " has no toolhead; every filament the file uses needs one" };
+            if (fault.kind == Kind::NoSuchToolhead)
                 return { 400, p->printer_name + " has " + std::to_string(p->toolheads.size()) + " toolheads, so there is no toolhead " +
-                                  std::to_string(p->mapping[f.index] + 1) };
+                                  std::to_string(fault.toolhead + 1) };
+            if (fault.kind == Kind::Nozzle && !req.preview) // the preview shows it on the sheet
+                return { 409, fault.detail };
+            // A toolhead with nothing in it cannot print: say so before the file goes up.
+            if (fault.kind == Kind::Empty && !req.force)
+                return { 409, "toolhead " + std::to_string(fault.toolhead + 1) + " is empty; load it, pick another, or send force=1" };
         }
-        if (const std::string why = nozzle_refusal(*p); !why.empty() && !req.preview) // the preview shows it on the sheet
-            return { 409, why };
-        // A toolhead with nothing in it cannot print: say so before the file goes up.
-        if (!p->toolheads.empty() && !req.force)
-            for (const SnapmakerLan::FileFilament& f : p->file_filaments) {
-                if (!f.used || (size_t) f.index >= p->mapping.size())
-                    continue;
-                const int h = p->mapping[f.index];
-                if (h >= 0 && h < (int) p->toolheads.size() && !p->toolheads[h].loaded)
-                    return { 409, "toolhead " + std::to_string(h + 1) + " is empty; load it, pick another, or send force=1" };
-            }
     }
     out = p;
     return { 200, "" };
@@ -1016,6 +1009,50 @@ static std::pair<int, std::string> plate_sendable(const Request& req)
     return { 200, "" };
 }
 
+// Ultra: everything the G-code archive wants about this plate, read on the GUI thread; the file name and the printer
+// identity are what the caller worked out. Never fails a send.
+static void fill_archive_meta(Prepared& p, int plate, const char* source)
+{
+    try {
+        GcodeArchive::Meta m = GcodeArchive::meta_for_plate(plate, p.mode);
+        m.printer_id   = p.printer_id;
+        m.printer_kind = p.kind;
+        m.printer_name = p.printer_name;
+        m.source       = source;
+        if (p.kind == "snapmaker") {
+            m.file_name = p.lan_filename;
+            // The wire form /api/plates/{i}/send takes, so a reprint replays it as a copy.
+            std::string wire;
+            for (size_t i = 0; i < p.mapping.size(); ++i) {
+                if (p.mapping[i] < 0) continue;
+                if (!wire.empty()) wire += ",";
+                wire += std::to_string((int) i) + ":" + std::to_string(p.mapping[i]);
+            }
+            m.mapping = wire;
+            m.unload_at_end = p.unload_at_end;
+        } else if (p.kind == "bambu") {
+            // The plugin uploads the gcode 3mf; project_name is the print's name, with the
+            // extension only in the upload branch.
+            m.file_name = p.params.project_name;
+            if (!boost::iends_with(m.file_name, ".3mf")) m.file_name += ".gcode.3mf";
+        } else {
+            m.file_name = p.upload.upload_path.string();
+        }
+        // Stage 1d: a phone send should deduct filament in Spoolman exactly as a desktop one
+        // does. The desktop calls SpoolmanDialog::deduct_after_send_async() from
+        // Plater::print_job_finished and SSWCP's print start; the print-host and Snapmaker-LAN
+        // phone paths never had a call site, so the preference was silently half true. The gate
+        // is read here, on the GUI thread, because Spoolman::base_url() and the preference both
+        // read AppConfig - run() only fires it, and only when the send actually worked.
+        if (p.kind == "printhost" || p.kind == "snapmaker") {
+            AppConfig* cfg     = wxGetApp().app_config;
+            p.spoolman_deduct  = Spoolman::enabled() && cfg && cfg->get("spoolman_deduct") == "true";
+            m.spoolman_deduct  = p.spoolman_deduct;
+        }
+        p.archive_meta = std::move(m);
+    } catch (...) {}
+}
+
 std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared>& out)
 {
     Plater* plater = wxGetApp().plater();
@@ -1046,49 +1083,37 @@ std::pair<int, std::string> prepare(const Request& req, std::shared_ptr<Prepared
     else if (req.printer == "host" || req.printer == "connect"
              || req.printer.compare(0, 3, "ph:") == 0)          rc = prepare_host(req, plate, p, out);
     else                                                        rc = prepare_bambu(req, plate, p, out);
-    // Ultra: everything the G-code archive wants about this plate, read here on the GUI thread; the
-    // file name and the printer identity are what the branch above worked out. Never fails a send.
-    if (rc.first == 200 && out) {
-        try {
-            GcodeArchive::Meta m = GcodeArchive::meta_for_plate(req.plate, req.mode);
-            m.printer_id   = p->printer_id;
-            m.printer_kind = p->kind;
-            m.printer_name = p->printer_name;
-            m.source       = "phone";
-            if (p->kind == "snapmaker") {
-                m.file_name = p->lan_filename;
-                // The wire form /api/plates/{i}/send takes, so a reprint replays it as a copy.
-                std::string wire;
-                for (size_t i = 0; i < p->mapping.size(); ++i) {
-                    if (p->mapping[i] < 0) continue;
-                    if (!wire.empty()) wire += ",";
-                    wire += std::to_string((int) i) + ":" + std::to_string(p->mapping[i]);
-                }
-                m.mapping = wire;
-                m.unload_at_end = p->unload_at_end;
-            } else if (p->kind == "bambu") {
-                // The plugin uploads the gcode 3mf; project_name is the print's name, with the
-                // extension only in the upload branch.
-                m.file_name = p->params.project_name;
-                if (!boost::iends_with(m.file_name, ".3mf")) m.file_name += ".gcode.3mf";
-            } else {
-                m.file_name = p->upload.upload_path.string();
-            }
-            // Stage 1d: a phone send should deduct filament in Spoolman exactly as a desktop one
-            // does. The desktop calls SpoolmanDialog::deduct_after_send_async() from
-            // Plater::print_job_finished and SSWCP's print start; the print-host and Snapmaker-LAN
-            // phone paths never had a call site, so the preference was silently half true. The gate
-            // is read here, on the GUI thread, because Spoolman::base_url() and the preference both
-            // read AppConfig - run() only fires it, and only when the send actually worked.
-            if (p->kind == "printhost" || p->kind == "snapmaker") {
-                AppConfig* cfg      = wxGetApp().app_config;
-                p->spoolman_deduct  = Spoolman::enabled() && cfg && cfg->get("spoolman_deduct") == "true";
-                m.spoolman_deduct   = p->spoolman_deduct;
-            }
-            p->archive_meta = std::move(m);
-        } catch (...) {}
-    }
+    if (rc.first == 200 && out)
+        fill_archive_meta(*p, req.plate, "phone");
     return rc;
+}
+
+std::vector<SnapmakerLan::FileFilament> plate_filaments(int plate)
+{
+    Plater* plater = wxGetApp().plater();
+    return file_filaments_of(plater != nullptr ? plater->get_partplate_list().get_plate(plate) : nullptr);
+}
+
+std::shared_ptr<Prepared> prepare_by_ip(const SnapmakerLan::Device& printer, int plate, const std::string& mode, const std::string& file_name,
+                                        const std::vector<int>& mapping, bool unload_at_end)
+{
+    auto p                = std::make_shared<Prepared>();
+    p->kind               = "snapmaker";
+    p->mode               = mode;
+    p->plate              = plate;
+    p->printer_id         = "sm:" + printer.id;
+    p->printer_name       = printer.name.empty() ? printer.ip : printer.name;
+    p->lan                = printer;
+    p->lan_filename       = file_name;
+    p->file_filaments     = plate_filaments(plate);
+    p->mapping            = mode == "print" ? mapping : std::vector<int>();
+    p->unload_supported   = true;
+    p->unload_at_end      = unload_at_end && mode == "print";
+    p->history_connection = "snapmaker_lan";
+    fill_archive_meta(*p, plate, "desktop");
+    if (mode != "print") // as on the desktop's other send to a U1: the filament goes with the print
+        p->spoolman_deduct = p->archive_meta.spoolman_deduct = false;
+    return p;
 }
 
 // ------------------------------------------------- stage 2: send an archived file ----
@@ -2217,6 +2242,7 @@ static std::string source_tag(const Prepared& p)
 // side note to a send: it reports into the result and can never turn a good send into a failure.
 static void archive_sent(std::shared_ptr<Prepared> p, const std::string& path, json& result)
 {
+    if (!p->records) return;
     // Work List PR 5: a queued job's file. Archived like a fresh send (source "worklist"); plate
     // print history only for the open plate it was queued from; never a reprint note.
     if (!p->worklist_job.empty()) {
@@ -2278,7 +2304,7 @@ static void archive_sent(std::shared_ptr<Prepared> p, const std::string& path, j
                 if (!name.empty()) h.printer_name = name;
                 if (!model.empty()) h.printer_model = model;
             }
-            h.connection = "phone_hub";
+            h.connection = p->history_connection;
             h.file_name  = p->archive_meta.file_name;
             // A Bambu print command, or a host upload that starts the print itself, is a started
             // print. An upload that still has to be started (two steps, a Snapmaker LAN start) is
@@ -2849,14 +2875,15 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
         sink.progress(1, "uploading " + p->lan_filename);
         if (!SnapmakerLan::upload(p->lan, p->upload.source_path.string(), p->lan_filename,
                                   [&sink](int pct) { sink.progress(std::min(95, pct * 95 / 100), "uploading " + std::to_string(pct) + "%"); },
-                                  error)) {
+                                  error, SnapmakerLan::UPLOAD_STALL_S, p->cancelled)) {
             sink.done(false, error.empty() ? "the upload failed" : error, result);
             return;
         }
         result["uploaded"] = true;
     }
     archive_sent(p, p->upload.source_path.string(), result);
-    deduct_spoolman(p, result);
+    if (!p->before_start) // else with the start, which may still be refused
+        deduct_spoolman(p, result);
     long long size     = 0;
     if (SnapmakerLan::metadata(p->lan, p->lan_filename, size, error))
         result["size"] = size;
@@ -2868,6 +2895,15 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
         return;
     }
     sink.progress(97, "starting the print");
+    if (p->cancelled && p->cancelled()) {
+        sink.done(false, "", result);
+        return;
+    }
+    if (p->before_start)
+        if (const std::string why = p->before_start(); !why.empty()) {
+            sink.done(false, why, result);
+            return;
+        }
     json sent;
     // A printer that reports no toolheads at all (a plain Klipper machine someone added by IP) has
     // nothing to map: the standard start is right for it.
@@ -2879,6 +2915,8 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
         sink.done(false, error + " (the file is on the printer)", result);
         return;
     }
+    if (p->before_start)
+        deduct_spoolman(p, result);
     // An upload made to start later, started now: the record is a print from here on.
     if (p->from_record && !p->record_id.empty())
         GcodeArchive::set_mode(p->record_id, "print", p->reuse_remote ? p->lan_filename : std::string());
@@ -2991,6 +3029,22 @@ void run(std::shared_ptr<Prepared> p, Sink sink)
         if (p->kind == "bambu")           run_bambu(p, sink);
         else if (p->kind == "snapmaker")  run_snapmaker(p, sink);
         else                              run_host(p, sink);
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(error) << "RemoteSend: " << e.what();
+        sink.done(false, std::string("send failed: ") + e.what(), json::object());
+    } catch (...) {
+        sink.done(false, "send failed", json::object());
+    }
+}
+
+void run_on_lan(std::shared_ptr<Prepared> p, Sink sink)
+{
+    if (Slic3r::AgentTestMode::refuse("send to a printer")) {
+        sink.done(false, Slic3r::AgentTestMode::refusal("send to a printer"), json::object());
+        return;
+    }
+    try {
+        run_snapmaker(p, sink);
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "RemoteSend: " << e.what();
         sink.done(false, std::string("send failed: ") + e.what(), json::object());

@@ -279,7 +279,8 @@ void   prefer_lan(nlohmann::json& printers);
 constexpr int UPLOAD_STALL_S       = 120;
 constexpr int UPLOAD_ANSWER_FACTOR = 5;
 bool upload(const Device& d, const std::string& source_path, const std::string& filename,
-            std::function<void(int)> progress, std::string& error, int stall_s = UPLOAD_STALL_S);
+            std::function<void(int)> progress, std::string& error, int stall_s = UPLOAD_STALL_S,
+            const std::function<bool()>& cancelled = {}); // asked during the upload: true ends it
 // GET /server/files/metadata?filename= - proof that the file really landed.
 bool metadata(const Device& d, const std::string& filename, long long& size, std::string& error);
 // The file is still on the printer, byte for byte as far as a size can tell: what lets a reprint
@@ -328,6 +329,20 @@ std::string nozzle_misfit(const FileFilament& filament, const Toolhead& head);
 // one that fits, else the choice without the nozzle: both are refused by the send with the reason.
 // Returns one toolhead per filament (-1 for a filament the file does not use).
 std::vector<int> auto_match(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads);
+
+// What stands against printing with `mapping` (a toolhead per filament, as auto_match gives it), worst first: every
+// used filament without a toolhead or on one the printer does not have, then the nozzles that do not fit
+// (nozzle_misfit, in `detail`), then the empty toolheads. No `heads` at all: only the first kind is looked for.
+struct MapFault
+{
+    enum class Kind { Unmapped, NoSuchToolhead, Nozzle, Empty };
+    Kind        kind { Kind::Unmapped };
+    int         filament { 0 };
+    int         toolhead { -1 };
+    std::string detail;
+};
+std::vector<MapFault> mapping_faults(const std::vector<FileFilament>& filaments, const std::vector<int>& mapping,
+                                     const std::vector<Toolhead>& heads);
 // A mapping that names only some of the used filaments (the Prepare tab's toolhead choice, which may be
 // for one filament of three): the others get auto_match()'s toolhead, on one nobody named when it can.
 void             complete_mapping(const std::vector<FileFilament>& filaments, const std::vector<Toolhead>& heads, std::vector<int>& mapping);

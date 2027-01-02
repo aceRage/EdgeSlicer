@@ -298,6 +298,7 @@
 #include "MultiAceSendDialog.hpp"
 #include "MultiAceSyncDialog.hpp"
 #include "SnapmakerLan.hpp"
+#include "U1LanSend.hpp"
 #include "WorkListAddPlate.hpp"
 #include "../Utils/MultiAceSend.hpp"
 #include "../Utils/MultiAceLoadout.hpp"
@@ -31064,6 +31065,67 @@ static std::vector<SendPlateFilament> plate_filaments_for_send(int plate_idx)
     return out;
 }
 
+// The send to a U1 added by IP address ("sm:<serial>"), always the current plate's G-code: its dialog, then a job of the
+// print-host queue (U1LanSend::Host).
+void Plater::send_to_u1_by_ip(const std::string& row_id, int plate_idx, const std::function<fs::path(fs::path)>& upload_name, bool offer_unload,
+                              bool unload_default)
+{
+    SnapmakerLan::Device printer;
+    if (!SnapmakerLan::by_ip_find(row_id, printer)) { // removed in another window
+        show_error(this, _L("The printer picked on the Device tab is not in the list of printers any more. Pick another one there."), false);
+        return;
+    }
+    fs::path file_name;
+    try {
+        if (p->update_restart_background_process(false, false) & priv::UPDATE_BACKGROUND_PROCESS_INVALID)
+            return;
+        file_name = p->background_process.output_filepath_for_project(into_path(p->get_project_filename(".3mf")));
+    } catch (const Slic3r::PlaceholderParserError& ex) {
+        show_error(this, ex.what(), true);
+        return;
+    } catch (const std::exception& ex) {
+        show_error(this, ex.what(), false);
+        return;
+    }
+    file_name = upload_name(std::move(file_name));
+    file_name.replace_extension(".gcode");
+
+    const int       plate = get_partplate_list().get_curr_plate_index();
+    U1LanSendDialog dlg(file_name.filename(), printer, plate, plate_idx == PLATE_ALL_IDX);
+    if (offer_unload)
+        dlg.offer_unload_at_end(unload_default);
+    dlg.offer_work_list(plate_idx != PLATE_ALL_IDX && WorkListPlate::offered());
+    dlg.init();
+    const int answer = dlg.ShowModal();
+    if (answer == PrintHostSendDialog::ID_ADD_TO_WORK_LIST) {
+        WorkListPlate::Options wl;
+        wl.choice.printer_id   = row_id;
+        wl.printer_name        = printer.name;
+        wl.choice.mapping_kind = "slots";
+        wl.choice.mapping_wire = dlg.filament_mapping();
+        wl.format              = WorkListPlate::Format::Gcode;
+        wl.file_name           = into_u8(dlg.filename().filename().wstring());
+        if (offer_unload) wl.choice.options["unload_at_end"] = dlg.unload_at_end();
+        WorkListPlate::add_plate(plate, wl);
+        return;
+    }
+    if (answer != wxID_OK || !confirm_sliced_plates_current(plate_idx))
+        return;
+    const bool        print = dlg.post_action() == PrintHostPostUploadAction::StartPrint;
+    const std::string name  = dlg.filename().filename().string();
+    PrintHostJob      job;
+    job.printhost = std::make_unique<U1LanSend::Host>(
+        RemoteSend::prepare_by_ip(printer, plate, print ? "print" : "upload", name, dlg.toolheads(), dlg.unload_at_end()));
+    job.upload_data.use_3mf     = false;
+    job.upload_data.upload_path = fs::path(name);
+    job.upload_data.post_action = dlg.post_action();
+    job.switch_to_device_tab    = dlg.switch_to_device_tab();
+    // unload_at_end and history_plates stay unset: the send itself does both, after it has checked the printer.
+    job.device_id   = row_id;
+    job.device_name = printer.name;
+    p->export_gcode(fs::path(), false, std::move(job));
+}
+
 void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool use_3mf)
 {
     // Decided below from the print host type; the naming lambda captures it. Only the
@@ -31274,6 +31336,14 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
         // ID_SNAPMAKER_DIALOG: on to the Snapmaker print dialog, exactly as before (the dialog above already said it maps
         // the four toolheads only).
         use_3mf = caller_use_3mf;
+    }
+
+    // A U1 added by IP address and picked on the Device tab: over the LAN, to that printer. With the account picked
+    // (or nothing added) Snapmaker's page does the send, below.
+    if (const std::string by_ip = PrintHostDevices::is_snapmaker_u1_model(printer_model) ? SnapmakerLan::by_ip_pick() : std::string();
+        !by_ip.empty()) {
+        send_to_u1_by_ip(by_ip, plate_idx, prepare_upload_filename_for_dialog, offer_unload_at_end, unload_at_end_default);
+        return;
     }
 
     if (PrintHostDevices::send_flow_for(printer_model, connect_flow_active) ==

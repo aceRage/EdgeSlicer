@@ -685,7 +685,8 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
     // preset's own address); source: which print host type took the file (Moonraker, ElegooLink,
     // Flashforge, OctoPrint, ...), the same names the phone-hub send uses.
     EDGE_LIFECYCLE_ONLY(const std::string upload_filename = the_job.upload_data.source_path.filename().string();
-                        const std::string upload_device   = archive_device.empty() ? std::string("host") : ("ph:" + archive_device);
+                        const std::string upload_device   = archive_device.empty() ? std::string("host") :
+                                                            archive_device.compare(0, 3, "sm:") == 0 ? archive_device : ("ph:" + archive_device);
                         const std::string upload_source   = std::string("print_host:") + (the_job.printhost ? the_job.printhost->get_name() : "");
                         std::string       upload_error;)
     EDGE_LIFECYCLE_FIRE(LifecycleEvent::UploadStarted,
@@ -747,7 +748,7 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
         // Archive). Archiving never fails an upload; switching to the device tab must not either.
         // These sit outside the upload try so a throw here cannot flip success into an error.
         try {
-            if (GUI::GcodeArchive::enabled()) {
+            if (!the_job.printhost->records_itself() && GUI::GcodeArchive::enabled()) {
                 GUI::GcodeArchive::Meta am = GUI::GcodeArchive::meta_for_plate(-1, started_print ? "print" : "upload");
                 // "ph:<device id>" when the send picked one of this model's devices, so a reprint can be
                 // replayed to the printer it actually went to; "host" (the preset's own address) when
