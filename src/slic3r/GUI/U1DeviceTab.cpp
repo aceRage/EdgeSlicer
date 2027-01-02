@@ -52,7 +52,8 @@ Picker picker(const std::vector<U1Printers::Row>& rows, const std::string& store
     const std::string waiting = waiting_for(account);
     const bool        held    = stored.size() > 3 && U1Printers::find(rows, stored) == nullptr && !waiting.empty();
     if (held) {
-        out.rows.push_back({ stored, waiting });
+        if (!rows.empty()) // alone there is nothing to choose, and the page says it
+            out.rows.push_back({ stored, waiting });
         out.id = stored;
         return out;
     }

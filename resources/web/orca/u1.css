@@ -236,6 +236,7 @@ button.u1-reading:hover:not(:disabled), button.u1-reading[aria-expanded="true"] 
 #u1-way { flex: none; margin-left: auto; font-size: var(--size-small); }
 #device.offline .u1-who { flex-wrap: wrap; }
 .u1-again { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
+#u1-way:not([hidden]) + .u1-again { margin-left: 0; }
 /* Why it is offline and what to do take the room of the plate, which nobody knows then. */
 #device.offline .u1-plate { width: 88px; height: 88px; }
 #device.offline .u1-job { grid-template-columns: 88px minmax(0, 1fr); }

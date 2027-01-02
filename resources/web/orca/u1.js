@@ -226,6 +226,7 @@ function drawStart(start) {
   if (box.dataset.for === of) return;
   box.dataset.for = of;
   if (!start) return;
+  say(''); // about a printer that is not shown any more
   $('u1-start-said').textContent = start.text;
   $('u1-start-buttons').replaceChildren(...start.buttons.filter((what) => STARTS[what]).map((what, index) => {
     const button = el('button', { type: 'button', className: index ? '' : 'primary', textContent: t(STARTS[what]) });

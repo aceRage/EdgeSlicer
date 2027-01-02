@@ -138,6 +138,10 @@ TEST_CASE("U1 Device tab: the picker", "[U1DeviceTab]")
             CHECK(p.id == "sm:FAKE0002");
             REQUIRE(p.rows.size() == 2);
             CHECK(p.rows[1].id == "sm:FAKE0002");
+            // With nothing else to choose there is no list, and it is still the one waited for.
+            const Picker alone = picker({}, "sm:FAKE0002", "", state);
+            CHECK(alone.rows.empty());
+            CHECK(alone.id == "sm:FAKE0002");
         }
         // The account has answered, or nobody is signed in: it is not there.
         for (const auto state : { AccountState::Out, AccountState::Ready })

@@ -173,7 +173,7 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     m_tab_multiace->Hide();
     m_tab_preflight->Hide();
     // A U1 preset's: the Snapmaker account its printers may come from (set_u1).
-    m_account = new ::Button(m_device_bar, _L("Snapmaker account"));
+    m_account = new ::Button(m_device_bar, _L("Snapmaker account"), "drop_down", 0, 16);
     m_account->SetName("snapmaker_account");
     m_back_ours = new ::Button(m_device_bar, _L("Back to EdgeSlicer's page"));
     m_back_ours->SetName("edgeslicer_page");
@@ -475,7 +475,7 @@ void PrinterWebView::set_u1(bool u1)
 
     auto* const               user   = wxGetApp().sm_get_userinfo();
     const U1DeviceTab::Button button = U1DeviceTab::account_button(now.state, user ? user->get_user_name() : std::string(), now.trouble);
-    const wxString            label  = from_u8(button.label + " \xE2\x96\xBE");
+    const wxString            label  = from_u8(button.label);
     if (m_account->GetLabel() != label) {
         m_account->SetLabel(label);
         m_bar_state = -1;
