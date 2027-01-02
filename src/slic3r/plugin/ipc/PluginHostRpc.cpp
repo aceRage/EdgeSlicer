@@ -54,6 +54,8 @@ const std::unordered_set<std::string>& allowed_methods()
         plugin_files::k_method_stat,
         plugin_files::k_method_slice_list,
         plugin_files::k_method_slice_open,
+        plugin_files::k_method_project,
+        plugin_files::k_method_copied,
         k_method_capability_config,
         k_method_request_permissions,
         k_method_localhost_http,

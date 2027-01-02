@@ -151,6 +151,7 @@ struct PluginPermissionMutation
     std::optional<bool> full_access;
     std::optional<bool> network_public_https;
     std::optional<bool> slice_files;
+    std::optional<bool> project_copy;
 };
 
 class PluginManager

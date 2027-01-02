@@ -215,7 +215,11 @@ TEST_CASE("Plugin host API reports unavailable GUI objects before Orca app initi
     CHECK(host.attr("gl_info")().is_none());
     py::object plater_type = host.attr("Plater");
     CHECK(has_attr(plater_type, "project_path"));
-    CHECK(has_attr(plater_type, "export_3mf_copy"));
+    REQUIRE(has_attr(plater_type, "export_3mf_copy"));
+    // OrcaSlicer's contract: one argument named path, and ValueError for another file type.
+    const std::string doc = py::str(plater_type.attr("export_3mf_copy").attr("__doc__"));
+    CHECK(doc.find("path: str") != std::string::npos);
+    CHECK(doc.find("-> None") != std::string::npos);
 }
 
 TEST_CASE("Plugin host API exposes the UI module and guards it before Orca app initialization", "[PluginHost][Python]")

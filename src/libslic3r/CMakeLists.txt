@@ -369,6 +369,8 @@ set(lisbslic3r_sources
     Format/bbs_3mf.cpp
     Format/bbs_3mf.hpp
     Format/LazyFaceStrings.hpp
+    Format/SharedProjectCopy.cpp
+    Format/SharedProjectCopy.hpp
     Format/BambuExport.cpp
     Format/BambuExport.hpp
     Format/BambuKeyAliases.cpp

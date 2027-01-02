@@ -1060,6 +1060,8 @@ InstallStateReadStatus read_install_state_status(const boost::filesystem::path& 
                 parsed.permissions.network_public_https = permissions["network_public_https"].get<bool>();
             if (permissions.contains("slice_files") && permissions["slice_files"].is_boolean())
                 parsed.permissions.slice_files = permissions["slice_files"].get<bool>();
+            if (permissions.contains("project_copy") && permissions["project_copy"].is_boolean())
+                parsed.permissions.project_copy = permissions["project_copy"].get<bool>();
         }
 
         if (state.contains("enabled") && state["enabled"].is_boolean())
@@ -1216,6 +1218,7 @@ bool write_install_state(const boost::filesystem::path& plugin_dir, const Plugin
         {"network_public_https", state.permissions.network_public_https},
         {"fs_save", state.permissions.fs_save},
         {"slice_files", state.permissions.slice_files},
+        {"project_copy", state.permissions.project_copy},
     };
 
     nlohmann::json capabilities = nlohmann::json::array();

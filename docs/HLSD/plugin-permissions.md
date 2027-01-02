@@ -32,6 +32,7 @@ Permissions are stored per plugin key. A plugin can hold:
 | `events` | target list | Audited events that expose no target, keyed as `<Category>:<event>`, for example `Socket:socket.__new__`. Matched verbatim. |
 | `fs_save` | folder list | Folders of the user where EdgeSlicer saves files for the plugin (the folder and what is below it). Real paths, no `*`. Writing only: it grants no read, and the sandbox is not opened. See "Saving into the user's folders". |
 | `slice_files` | boolean | Permission to read the sliced files of the project that is open. See "Sliced files of the open project". |
+| `project_copy` | boolean | Permission to get copies of the project that is open. See "Copies of the open project". |
 | `full_access` | boolean | Turns off the permission decision for the plugin. See "Full access". |
 
 Filesystem create and delete events (`os.mkdir`, `os.symlink`, `tempfile.mkstemp`,
@@ -307,6 +308,42 @@ process number with their own. In EdgeSlicer (Windows):
   removed when the helper stops.
 - Not in a slicing step: a post-process plugin gets its file as `ctx.gcode_path`.
 
+### Copies of the open project
+
+`orca.host.plater().export_3mf_copy(path)` writes the open project as a 3MF to a path the plugin names
+(Windows).
+
+- The user is asked: Allow once (until the plugin is run again), Always for this plugin (`project_copy`),
+  Don't allow, which has the focus. The question shares the limits of the save questions: one at a time,
+  six in a minute, none after three refusals. Full access and "without the sandbox" count as a yes.
+- Refused without a question while the plugin loads and in a slicing step.
+- EdgeSlicer writes the file into its own staging folder and hands the helper one handle that can only
+  read. The helper writes those bytes to `path` with plain Python, so the rules for any file a plugin writes
+  hold for it: its storage, the temp folder, or a folder the user says yes to. EdgeSlicer's own file
+  is deleted when the handle is closed.
+- In the sandbox EdgeSlicer removes a copy in the plugin's storage or the temp folder when the helper has
+  ended, also after a crash of the helper. One in storage stays when the plugin changed, moved or replaced
+  it, or when EdgeSlicer itself was killed. A copy in a folder the user allowed stays, and so does every
+  copy of a plugin without the sandbox.
+- At most 20 copies in a minute, none when those of the last minute took more than 30 seconds together,
+  and 2 GiB each.
+
+What is not in the copy is decided in one place, `libslic3r/Format/SharedProjectCopy.hpp`:
+
+- the settings of `is_shared_copy_excluded_key()` (`PrintConfig.hpp`): the printer identity keys, every key
+  named like a password, token, API key, secret or access code, post-processing scripts, custom bed files,
+  and plugin settings; in the project, in embedded presets and in the settings of objects, parts, height
+  ranges, materials and plates;
+- source paths of parts, SVG files, textures and fonts, print history and printer confirmations, prices,
+  Showcase scenes, design links, account ids, metadata EdgeSlicer does not know, texts inside
+  pictures, and all files attached to the project;
+- in every other text, such as G-code and notes: the logins, addresses, serial numbers and account ids this
+  EdgeSlicer knows (replaced by `removed`), and home folders (`~`). Short or plain words, such as a
+  password of five letters, cannot be told from normal text and are not searched for.
+
+The finished file is read again entry by entry. If a known value is still in it, it is deleted and the
+call fails. Names of presets and models, notes and custom G-code stay in the copy.
+
 ### Denied paths
 
 The following are denied before any allowed root or full-access check:
@@ -336,7 +373,7 @@ The following are denied before any allowed root or full-access check:
 
 Grants and install state live in `.install_state.json` in the plugin root. The
 `permissions` object stores `fs_read`, `fs_readwrite`, `network_http`,
-`network_socket`, `process`, `threading`, `events`, `fs_save`, `slice_files`, and `full_access`. The file is
+`network_socket`, `process`, `threading`, `events`, `fs_save`, `slice_files`, `project_copy`, and `full_access`. The file is
 written by `write_install_state`, the single writer for the sidecar schema. In-process
 reads and read-modify-write operations are synchronized. Writes prepare a complete
 replacement in the plugin directory and replace the sidecar only after the write succeeds.

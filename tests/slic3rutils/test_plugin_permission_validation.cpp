@@ -374,6 +374,30 @@ TEST_CASE("permission mutation enabling full access asks for confirmation", "[Pl
     CHECK(parsed.needs_full_access_confirm);
 }
 
+TEST_CASE("the permission for copies of the project is shown and can be taken back", "[PluginPermissions]")
+{
+    PluginPermissions stored;
+    stored.project_copy          = true;
+    const nlohmann::json shown   = Slic3r::GUI::build_permissions_payload(stored);
+#ifdef _WIN32
+    CHECK(shown.at("project_copy") == true);
+#else
+    CHECK_FALSE(shown.contains("project_copy"));
+#endif
+
+    nlohmann::json payload = {{"command", "mutate_plugin_permission"}, {"plugin_key", "sample"}, {"request_id", "req-copy-1"},
+                              {"operation", "set"}, {"category", "project_copy"}, {"value", false}};
+    const auto     parsed  = Slic3r::GUI::parse_permission_mutation(payload, stored);
+    REQUIRE(parsed.ok);
+    CHECK_FALSE(parsed.needs_full_access_confirm);
+    REQUIRE(parsed.mutation.project_copy.has_value());
+    CHECK_FALSE(*parsed.mutation.project_copy);
+    CHECK_FALSE(parsed.mutation.slice_files.has_value());
+
+    payload["value"] = "yes";
+    CHECK_FALSE(Slic3r::GUI::parse_permission_mutation(payload, stored).ok);
+}
+
 TEST_CASE("permission mutation refuses a grant covering UltraNet plugins", "[PluginPermissions]")
 {
     ScopedDataDir data("perm-ultranet");

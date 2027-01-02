@@ -207,13 +207,7 @@ void filter_paths(json& node, const std::function<std::string(const std::string&
 bool is_secret_config_key(const std::string& key)
 {
     // PresetBundle::full_config_secure() erases these; a hosted plugin never sees them either.
-    if (is_printer_identity_key(key))
-        return true;
-    static const char* const k_parts[] = {"password", "apikey", "api_key", "token", "secret", "access_code"};
-    for (const char* part : k_parts)
-        if (key.find(part) != std::string::npos)
-            return true;
-    return false;
+    return Slic3r::is_secret_config_key(key);
 }
 
 json config_json(const ConfigBase& config)

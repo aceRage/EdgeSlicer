@@ -991,6 +991,7 @@ struct PluginHostClient::Impl
             else
                 close_host_keep_grants(cur->host);
             remove_helper_leftovers(cur->sandbox_spec, ended_pid);
+            plugin_files::remove_project_copies(cur->sandbox_spec.plugin_key);
         }
         if (granted == cur)
             granted = nullptr;

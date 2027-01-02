@@ -78,6 +78,8 @@ TEST_CASE("UM-0: the host RPC method set is pinned and none of it changes trust 
         "host.capability.config",     // the caller's own capability config only
         "host.files.make_folder",     // the user's folders: a question first, checked again (PluginUserFiles)
         "host.files.open",
+        "host.files.project_copied",  // where the plugin wrote it, so that a copy in its storage is removed after it
+        "host.files.project_copy",    // a copy of the open project, without logins, after a question
         "host.files.remove",
         "host.files.rename",
         "host.files.slice_list",      // the open project's sliced files, read only, with the permission

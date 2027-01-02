@@ -266,6 +266,7 @@ add_executable(${_TEST_NAME}_tests
 	test_pom_filament_library.cpp
 	test_agent_test_mode_hosts.cpp
 	test_printer_identity_keys.cpp
+	test_shared_project_copy.cpp
 	test_filament_switch_variant.cpp
 	test_preset_manager_model.cpp
 	test_preset_rename.cpp

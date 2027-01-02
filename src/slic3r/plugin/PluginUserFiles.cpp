@@ -46,6 +46,11 @@ constexpr std::size_t k_max_questions_per_minute = 6;
 constexpr unsigned    k_max_refusals             = 3;    // then no more questions in this run
 constexpr std::size_t k_max_saved_files          = 4096; // remembered per helper
 constexpr std::size_t k_max_slice_files          = 32;
+// EdgeSlicer's window stands still while a project is copied: so many in a minute, and no new one when
+// those of the last minute took this long together.
+constexpr std::size_t  k_max_copies_per_minute = 20;
+constexpr auto         k_max_copy_time         = std::chrono::seconds(30);
+constexpr std::uint64_t k_max_copy_bytes       = std::uint64_t(2048) * 1024 * 1024;
 
 // One text for every refusal that would say something about the disk.
 const char* const k_not_here = "this plugin may not save there. Plugins save in their own folder, orca.host.plugin.storage(), and in folders "
@@ -54,6 +59,7 @@ const char* const k_not_here = "this plugin may not save there. Plugins save in 
 std::mutex  g_mutex;
 FilesUi*    g_test_ui = nullptr;
 std::vector<std::string> g_test_folders;
+std::uint64_t            g_test_copy_limit = 0;
 
 struct SavedFile
 {
@@ -70,8 +76,30 @@ struct Session
     std::deque<std::chrono::steady_clock::time_point> asked;
     bool                                              open = false;
     std::vector<SavedFile>                            saved;
+    // Copies of the project.
+    struct Copy
+    {
+        std::chrono::steady_clock::time_point end;
+        std::chrono::steady_clock::duration   took{};
+    };
+    bool             project_once    = false;
+    bool             project_refused = false;
+    bool             copying         = false;
+    std::deque<Copy> copies;
 };
 std::map<std::string, Session> g_sessions; // under g_mutex
+
+// A copy of the project in a plugin's storage folder.
+struct StoredCopy
+{
+    std::wstring              storage; // the plugin's storage folder
+    std::vector<std::wstring> rest;    // the parts below it
+    std::uint32_t             volume = 0;
+    std::uint64_t             id = 0, size = 0;
+    double                    mtime = 0;
+};
+constexpr std::size_t                          k_max_stored_copies = 1024; // per helper
+std::map<std::string, std::vector<StoredCopy>> g_stored_copies;            // under g_mutex
 
 FilesOutcome refused(const std::string& why)
 {
@@ -114,12 +142,23 @@ FilesUi& ui()
 
 bool is_files_method(const std::string& method) { return method.rfind("host.files.", 0) == 0; }
 
-bool may_ask(const std::string& method) { return method == k_method_open || method == k_method_folder || method == k_method_rename; }
+bool may_ask(const std::string& method)
+{
+    return method == k_method_open || method == k_method_folder || method == k_method_rename || method == k_method_project;
+}
+
+void set_project_copy_limit_for_testing(std::uint64_t bytes)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_test_copy_limit = bytes;
+}
 
 void set_files_ui_for_testing(FilesUi* test_ui)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_test_ui = test_ui;
+    if (test_ui)
+        g_sessions.clear();
 }
 
 void set_user_folders_for_testing(const std::vector<std::string>& folders)
@@ -136,7 +175,9 @@ void begin_run(const std::string& plugin_key)
         return;
     it->second.once.clear();
     it->second.refused.clear();
-    it->second.refusals = 0;
+    it->second.refusals        = 0;
+    it->second.project_once    = false;
+    it->second.project_refused = false;
 }
 
 void forget(const std::string& plugin_key)
@@ -149,7 +190,10 @@ void forget(const std::string& plugin_key)
     Session fresh;
     fresh.asked = it->second.asked;
     fresh.open  = it->second.open;
-    it->second  = std::move(fresh);
+    // The same for the copies of the project.
+    fresh.copying = it->second.copying;
+    fresh.copies  = it->second.copies;
+    it->second    = std::move(fresh);
 }
 
 void report_left_out(const std::string& plugin_key, const std::vector<std::string>& folders)
@@ -209,7 +253,12 @@ bool take_slice_targets(const fs::path& storage_dir, std::vector<std::string>& t
 UserFolders user_folders() { return {}; }
 std::string save_folder_refusal(const std::string&, const std::string&, std::string&) { return "only on Windows"; }
 bool        saved_by_plugin(const std::string&, const fs::path&) { return false; }
-FilesOutcome run_files_call(const FilesCall&) { return refused(k_not_here); }
+void        remove_project_copies(const std::string&) {}
+FilesOutcome run_files_call(const FilesCall& call)
+{
+    // No way yet to hand one open file to a sandboxed helper here.
+    return refused(call.method == k_method_project ? "copies of the project are handed to plugins on Windows only" : k_not_here);
+}
 
 #else
 
@@ -622,39 +671,51 @@ void take_answer(const std::string& plugin_key, const std::wstring& folder, Fold
     }
 }
 
+// What every question of a plugin goes through: one at a time, a few in a minute, and none after a few
+// refusals. "" when it may be asked now; then the question counts as open until CloseQuestion ends it.
+std::string open_question(const std::string& plugin_key, const std::function<bool(const Session&)>& was_refused, const char* refused_text)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    Session&                    s = g_sessions[plugin_key];
+    if (was_refused(s) || s.refusals >= k_max_refusals)
+        return refused_text;
+    if (s.open)
+        return "another question of this plugin is open";
+    const auto now = std::chrono::steady_clock::now();
+    while (!s.asked.empty() && now - s.asked.front() > std::chrono::minutes(1))
+        s.asked.pop_front();
+    if (s.asked.size() >= k_max_questions_per_minute)
+        return "too many questions in a short time; try again in a minute";
+    s.asked.push_back(now);
+    s.open = true;
+    return {};
+}
+
+struct CloseQuestion
+{
+    std::string key;
+    bool        armed = true;
+    ~CloseQuestion()
+    {
+        if (!armed)
+            return;
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_sessions[key].open = false;
+    }
+};
+
 // Asks for `folder` (a real place that is not refused). "" for yes, else the reason for the plugin.
 std::string ask_for(const FilesCall& call, const std::wstring& folder, const std::wstring& file, bool new_folder, bool replaces)
 {
     const std::wstring key = lower(folder);
     if (call.during_load)
         return "a plugin cannot save in the user's folders while it is being loaded";
-    {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        Session&                    s = g_sessions[call.plugin_key];
-        if (std::any_of(s.refused.begin(), s.refused.end(), [&](const std::wstring& r) { return inside(key, r); }) || s.refusals >= k_max_refusals)
-            return "the user did not allow saving there";
-        if (s.open)
-            return "another question of this plugin is open";
-        const auto now = std::chrono::steady_clock::now();
-        while (!s.asked.empty() && now - s.asked.front() > std::chrono::minutes(1))
-            s.asked.pop_front();
-        if (s.asked.size() >= k_max_questions_per_minute)
-            return "too many questions in a short time; try again in a minute";
-        s.asked.push_back(now);
-        s.open = true;
-    }
-    struct Closed
-    {
-        std::string key;
-        bool        armed = true;
-        ~Closed()
-        {
-            if (!armed)
-                return;
-            std::lock_guard<std::mutex> lock(g_mutex);
-            g_sessions[key].open = false;
-        }
-    } closed{call.plugin_key};
+    const auto was_refused = [&](const Session& s) {
+        return std::any_of(s.refused.begin(), s.refused.end(), [&](const std::wstring& r) { return inside(key, r); });
+    };
+    if (const std::string why = open_question(call.plugin_key, was_refused, "the user did not allow saving there"); !why.empty())
+        return why;
+    CloseQuestion closed{call.plugin_key};
 
     FilesUi& asker = ui();
     if (!asker.can_ask())
@@ -1043,7 +1104,210 @@ FilesOutcome open_slice_file(const FilesCall& call, const std::string& name)
     return give_handle(call, h.get(), FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, value) ? done(std::move(value)) : failed("denied");
 }
 
+// ---- a copy of the project -----------------------------------------------------------------------
+
+// "" when the plugin may have it, else why not.
+std::string ask_for_project(const FilesCall& call)
+{
+    const char* const no = "the user did not allow this plugin to copy the project";
+    if (call.unconfined)
+        return {};
+    const PluginPermissions perms = permissions_of(call.plugin_key);
+    if (perms.project_copy || perms.full_access)
+        return {};
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (g_sessions[call.plugin_key].project_once)
+            return {};
+    }
+    if (const std::string why = open_question(call.plugin_key, [](const Session& s) { return s.project_refused; }, no); !why.empty())
+        return why;
+    const CloseQuestion closed{call.plugin_key};
+
+    FilesUi& asker = ui();
+    if (!asker.can_ask())
+        return "EdgeSlicer's window is not open, so the user cannot be asked";
+    BOOST_LOG_TRIVIAL(info) << "[AUDIT PROMPT] plugin=" << call.plugin_key << " wants a copy of the project";
+    FolderAnswer answer = asker.ask_project({call.plugin_key, call.plugin_name.empty() ? call.plugin_key : call.plugin_name});
+    if (answer == FolderAnswer::Always) {
+        PluginPermissionMutation allow;
+        allow.project_copy = true;
+        if (PluginManager::instance().mutate_plugin_permissions(call.plugin_key, allow))
+            post_permission_changed_notification(call.plugin_key);
+        else
+            answer = FolderAnswer::Once; // could not be stored: it holds for this run
+    }
+    BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << call.plugin_key << " copy of the project: "
+                            << (answer == FolderAnswer::Deny ? "refused" : answer == FolderAnswer::Once ? "allowed for this run" : "allowed");
+    std::lock_guard<std::mutex> lock(g_mutex);
+    Session&                    s = g_sessions[call.plugin_key];
+    if (answer == FolderAnswer::Deny) {
+        s.project_refused = true;
+        ++s.refusals;
+        return no;
+    }
+    s.project_once = s.project_once || answer == FolderAnswer::Once;
+    return {};
+}
+
+FilesOutcome copy_project(const FilesCall& call)
+{
+    using Clock = std::chrono::steady_clock;
+    if (call.during_load)
+        return refused("a plugin cannot copy the project while it is being loaded");
+    if (!call.may_block_on_ui)
+        return refused("a plugin cannot copy the project in a slicing step");
+    const auto limited = [&]() -> const char* { // under g_mutex
+        Session&   s   = g_sessions[call.plugin_key];
+        const auto now = Clock::now();
+        while (!s.copies.empty() && now - s.copies.front().end > std::chrono::minutes(1))
+            s.copies.pop_front();
+        Clock::duration took{};
+        for (const Session::Copy& c : s.copies)
+            took += c.took;
+        return s.copying                                                          ? "another copy for this plugin is being made" :
+               s.copies.size() >= k_max_copies_per_minute || took > k_max_copy_time ? "too many copies of the project in a short time; try again in a minute" :
+                                                                                     nullptr;
+    };
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (const char* why = limited())
+            return refused(why);
+    }
+    if (const std::string why = ask_for_project(call); !why.empty())
+        return refused(why);
+
+    std::uint64_t most = k_max_copy_bytes;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (const char* why = limited())
+            return refused(why);
+        Session& s = g_sessions[call.plugin_key];
+        s.copying  = true;
+        if (g_test_copy_limit != 0)
+            most = g_test_copy_limit;
+    }
+    struct Finished
+    {
+        std::string       key;
+        Clock::time_point start;
+        ~Finished()
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            Session&                    s   = g_sessions[key];
+            const auto                  now = Clock::now();
+            s.copying                       = false;
+            s.copies.push_back({now, now - start});
+        }
+    } finished{call.plugin_key, Clock::now()};
+
+    const auto failure = [](const std::string& why) {
+        FilesOutcome o;
+        o.error = why;
+        return o;
+    };
+    // EdgeSlicer's folder: no helper reaches it, and what a crash leaves there goes at the next start.
+    const fs::path            staging = plugin_import::staging_root();
+    boost::system::error_code ec;
+    if (!staging.empty())
+        fs::create_directories(staging, ec);
+    if (staging.empty() || ec)
+        return failure("EdgeSlicer has no folder for it");
+    const std::wstring name = L"copy-" + fs::unique_path(L"%%%%%%%%%%%%%%%%").wstring();
+    const fs::path     file = staging / (name + L".3mf");
+    std::string        why;
+    const bool         written = ui().write_project_copy(utf8(file.wstring()), utf8((staging / (name + L".work")).wstring()), why);
+    // Opened also after a failure, so that whatever is there goes with the handle.
+    const Handle h(::CreateFileW(file.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_DELETE_ON_CLOSE, nullptr));
+    if (!h)
+        fs::remove(file, ec);
+    if (!written)
+        return failure(why);
+    const EntryInfo e = h ? entry_info(h.get()) : EntryInfo{};
+    if (!e.ok || e.dir || e.link)
+        return failure("the 3MF could not be opened");
+    if (e.size > most)
+        return failure("the project is too large to hand over");
+    nlohmann::json value = {{"size", e.size}};
+    if (!give_handle(call, h.get(), FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, value))
+        return failure("the 3MF could not be handed over");
+    BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << call.plugin_key << " got a copy of the project, " << e.size << " bytes";
+    return done(std::move(value));
+}
+
+// The helper names the file. Nothing is opened before the name is one below the plugin's own storage
+// folder (not a network path or a device), and then part by part, never through a link.
+FilesOutcome remember_project_copy(const FilesCall& call, const std::string& path)
+{
+    const FilesOutcome seen = done(nlohmann::json::object()); // the plugin is not told what was remembered
+    const fs::path     p(boost::nowide::widen(path));
+    if (call.unconfined || path.size() < 3 || path[1] != ':' || !plugin_open::path_lexical_refusal(path, p).empty())
+        return seen;
+    std::wstring storage;
+    try {
+        storage = fs::path(PluginManager::instance().get_storage_dir(call.plugin_key)).wstring();
+    } catch (const std::exception&) {
+        return seen;
+    }
+    const std::vector<std::wstring> given = parts_of(p.wstring());
+    std::size_t                     below = 0;
+    for (const std::wstring& root : {storage, real_folder(storage)}) {
+        const std::vector<std::wstring> r = parts_of(root);
+        if (!r.empty() && r.size() < given.size() &&
+            std::equal(r.begin(), r.end(), given.begin(), [](const std::wstring& a, const std::wstring& b) { return lower(a) == lower(b); }))
+            below = r.size();
+    }
+    if (below == 0)
+        return seen;
+    const Target target{storage, {given.begin() + std::ptrdiff_t(below), given.end()}};
+    const Folder folder = open_folder(target, target.rest.size() - 1);
+    if (!folder.handle || !name_ok(target.rest.back(), true))
+        return seen;
+    const std::optional<EntryInfo> e = look(folder, target.rest.back());
+    if (!e || !e->ok || e->dir || e->reparse)
+        return seen;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    std::vector<StoredCopy>&    copies = g_stored_copies[call.plugin_key];
+    copies.erase(std::remove_if(copies.begin(), copies.end(), [&](const StoredCopy& c) { return c.id == e->id && c.volume == e->volume; }),
+                 copies.end());
+    if (copies.size() >= k_max_stored_copies)
+        copies.erase(copies.begin());
+    copies.push_back({target.root, target.rest, e->volume, e->id, e->size, e->mtime});
+    return seen;
+}
+
 } // namespace
+
+void remove_project_copies(const std::string& plugin_key)
+{
+    std::vector<StoredCopy> copies;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        const auto                  it = g_stored_copies.find(plugin_key);
+        if (it == g_stored_copies.end())
+            return;
+        copies = std::move(it->second);
+        g_stored_copies.erase(it);
+    }
+    for (const StoredCopy& c : copies) {
+        const Folder folder = open_folder({c.storage, c.rest}, c.rest.size() - 1);
+        if (!folder.handle)
+            continue;
+        DWORD        error = 0;
+        const Handle h     = open_in(folder.handle.get(), c.rest.back(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+                                     FILE_NON_DIRECTORY_FILE, error);
+        if (!h)
+            continue;
+        // The same file, as it was written.
+        const EntryInfo e = entry_info(h.get());
+        if (!e.ok || e.dir || e.reparse || e.volume != c.volume || e.id != c.id || e.size != c.size || e.mtime != c.mtime)
+            continue;
+        FILE_DISPOSITION_INFO gone{TRUE};
+        if (!::SetFileInformationByHandle(h.get(), FileDispositionInfo, &gone, sizeof(gone)))
+            BOOST_LOG_TRIVIAL(warning) << "plugin " << plugin_key << ": a copy of the project was not removed, error " << ::GetLastError();
+    }
+}
 
 UserFolders user_folders()
 {
@@ -1130,6 +1394,10 @@ FilesOutcome run_files_call(const FilesCall& call)
         return list_slices(call);
     if (call.method == k_method_slice_open)
         return open_slice_file(call, text("name"));
+    if (call.method == k_method_project)
+        return copy_project(call);
+    if (call.method == k_method_copied)
+        return remember_project_copy(call, text("path"));
     if (call.unconfined)
         return done({{"direct", true}});
 

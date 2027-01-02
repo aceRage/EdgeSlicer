@@ -196,7 +196,7 @@ function PrunePermissionDraftBookkeeping(draft) {
 // move the text to another row.
 // Yes/no grants, shown as a switch rather than a list of values.
 function IsBooleanPermission(category) {
-  return category === "threading" || category === "network_public_https" || category === "slice_files";
+  return category === "threading" || category === "network_public_https" || category === "slice_files" || category === "project_copy";
 }
 
 function MergePermissionSource(draft, sourcePermissions) {
@@ -322,6 +322,7 @@ function RenderPermissions(plugin) {
     ["fs_readwrite", "permissions_fs_readwrite", "File system read and write"],
     ["fs_save", "permissions_fs_save", "Folders it may save to"],
     ["slice_files", "permissions_slice_files", "Sliced files of the open project"],
+    ["project_copy", "permissions_project_copy", "Copies of the open project"],
     ["network_http", "permissions_network_http", "HTTP network"],
     ["network_socket", "permissions_network_socket", "Network sockets"],
     ["network_public_https", "permissions_network_public_https", "All public HTTPS requests"],
@@ -334,6 +335,7 @@ function RenderPermissions(plugin) {
     fs_readwrite: [T("permissions_filesystem_help", "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."), T("permissions_filesystem_placeholder", "/path/to/directory/*")],
     fs_save: [T("permissions_fs_save_help", "EdgeSlicer saves the plugin's files in these folders and the folders inside them. The plugin can create files and folders there and replace files, but it cannot open the files that are already there. Folders are added when you choose Always in the question."), T("permissions_fs_save_placeholder", "A folder in Downloads, Documents, Desktop, ...")],
     slice_files: [T("permissions_slice_files_help", "The plugin may read the G-code of the project that is open in EdgeSlicer. It cannot change these files or see other projects."), ""],
+    project_copy: [T("permissions_project_copy_help", "The plugin may get a copy of the project that is open in EdgeSlicer, as a 3MF file. Printer logins, addresses and serial numbers are left out. It cannot change the open project this way."), ""],
     network_http: [null, "https://example.com"],
     network_socket: [null, "https://example.com"],
     network_public_https: [T("permissions_network_public_https_help", "Allow HTTPS requests (port 443) to any public internet host without asking for each host. Plain http, other ports, devices on your local network and this computer are still asked about."), ""],
@@ -449,7 +451,7 @@ function RenderPermissions(plugin) {
   rows.className = "permission-rows";
   editor.appendChild(rows);
   const groups = [
-    { keys: ["fs_read", "fs_readwrite", "fs_save", "slice_files"], title: T("permissions_group_filesystem", "File system") },
+    { keys: ["fs_read", "fs_readwrite", "fs_save", "slice_files", "project_copy"], title: T("permissions_group_filesystem", "File system") },
     { keys: ["network_http", "network_socket", "network_public_https"], title: T("permissions_network_access_title", "Network access"),
       guidance: T("permissions_network_access_guidance", "Enter a full http:// or https:// URL; only its scheme and host are saved, so the grant covers every port, path, and query on that host. A network socket grant also accepts a bare host name or IP address, with or without a port, and covers every port on that host. Other schemes are not accepted. Grants in either list are checked for HTTP and socket access.") },
     { keys: ["process", "threading"], title: T("permissions_group_execution", "Execution") },
@@ -495,7 +497,7 @@ function RenderPermissions(plugin) {
       groupBodies.get(key).appendChild(RenderFilesystemSection(plugin, pluginKey, draft, installed, categoryGuidance.fs_read));
       continue;
     }
-    if ((key === "fs_save" || key === "slice_files") && plugin.permissions?.[key] === undefined)
+    if ((key === "fs_save" || key === "slice_files" || key === "project_copy") && plugin.permissions?.[key] === undefined)
       continue; // Windows only
     if (key === "fs_readwrite")
       continue;

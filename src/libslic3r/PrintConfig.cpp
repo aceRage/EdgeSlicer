@@ -15502,6 +15502,41 @@ void erase_printer_identity(DynamicPrintConfig &config)
         config.erase(key);
 }
 
+bool is_secret_config_key(const std::string &key)
+{
+    if (is_printer_identity_key(key))
+        return true;
+    for (const char *part : {"password", "apikey", "api_key", "token", "secret", "access_code"})
+        if (key.find(part) != std::string::npos)
+            return true;
+    return false;
+}
+
+const std::vector<std::string>& shared_copy_excluded_keys()
+{
+    static const std::vector<std::string> s_keys{
+        // commands and files of this computer
+        "post_process",
+        "bed_custom_texture",
+        "bed_custom_model",
+        // plugins, and the values typed into their settings
+        "plugins",
+        "print_plugin_config_overrides",
+        "printer_plugin_config_overrides",
+        "filament_plugin_config_overrides",
+    };
+    return s_keys;
+}
+
+bool is_shared_copy_excluded_key(const std::string &key)
+{
+    const std::vector<std::string> &keys = shared_copy_excluded_keys();
+    if (is_secret_config_key(key) || std::find(keys.begin(), keys.end(), key) != keys.end())
+        return true;
+    const ConfigOptionDef *def = print_config_def.get(key);
+    return def != nullptr && def->is_plugin_backed();
+}
+
 const std::set<std::string_view>& gcode_full_config_banned_keys()
 {
     // OrcaSlicer #13507: filament_colour_type crashes the Anycubic Kobra 3 config parser. This fork
