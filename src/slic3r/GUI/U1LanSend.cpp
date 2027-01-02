@@ -732,8 +732,8 @@ void U1LanSendDialog::update_buttons()
     };
     enable(wxID_OK, !pending && m_answered);
     enable(wxID_YES, !pending && !print_blocked());
-    // The Work List sends to a printer by its address only.
-    enable(ID_ADD_TO_WORK_LIST, !pending && row != nullptr && (row->ways & U1Printers::WAY_LAN));
+    // Nothing is sent yet. Without an address here the job can only be started by hand, and its sheet says where the file goes.
+    enable(ID_ADD_TO_WORK_LIST, !pending && row != nullptr);
 }
 
 // The list's "Offline", and the printer to start on when nobody has picked one.
