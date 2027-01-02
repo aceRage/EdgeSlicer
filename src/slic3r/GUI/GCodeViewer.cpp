@@ -411,7 +411,7 @@ static std::string to_string(libvgcode::EGCodeExtrusionRole role)
     }
 }
 
-void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type)
+void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode::Viewer* viewer, float middle, int canvas_height, const libvgcode::EViewType& view_type)
 {
     static bool properties_shown = false;
     
@@ -421,7 +421,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
     if (viewer != nullptr) {
         ImGuiWrapper& imgui = *wxGetApp().imgui();
         // const Size cnv_size = wxGetApp().plater()->get_current_canvas3D()->get_canvas_size();
-        imgui.set_next_window_pos(0.5f * static_cast<float>(canvas_width), static_cast<float>(canvas_height), ImGuiCond_Always, 0.5f, 1.0f);
+        imgui.set_next_window_pos(middle, static_cast<float>(canvas_height), ImGuiCond_Always, 0.5f, 1.0f);
         ImGui::PushStyleColor(ImGuiCol_Button, ImGuiWrapper::COL_BUTTON_BACKGROUND);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGuiWrapper::COL_BUTTON_ACTIVE);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGuiWrapper::COL_BUTTON_HOVERED);
@@ -820,7 +820,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         ImGuiWrapper& imgui = *wxGetApp().imgui();
         //const Size cnv_size = wxGetApp().plater()->get_current_canvas3D()->get_canvas_size();
         //imgui.set_next_window_pos(0.5f * static_cast<float>(cnv_size.get_width()), static_cast<float>(cnv_size.get_height()), ImGuiCond_Always, 0.5f, 1.0f);
-        imgui.set_next_window_pos(0.5f * static_cast<float>(canvas_width), static_cast<float>(canvas_height), ImGuiCond_Always, 0.5f, 1.0f);
+        imgui.set_next_window_pos(middle, static_cast<float>(canvas_height), ImGuiCond_Always, 0.5f, 1.0f);
         ImGui::PushStyleColor(ImGuiCol_Border   , ImVec4(.0f,.0f,.0f,.0f));
         ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(1.f,1.f,1.f,.6f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale);
@@ -1105,12 +1105,12 @@ void GCodeViewer::SequentialView::GCodeWindow::stop_mapping_file()
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": finished mapping file " << m_filename;
     }
 }
-void GCodeViewer::SequentialView::render(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type)
+void GCodeViewer::SequentialView::render(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, float middle, const libvgcode::EViewType& view_type)
 {
     if (has_render_path && m_show_marker) {
         // marker.set_world_offset(current_offset);
         marker.render(canvas_width, canvas_height, view_type);
-        marker.render_position_window(viewer, canvas_width, canvas_height, view_type);
+        marker.render_position_window(viewer, middle, canvas_height, view_type);
     }
 
     //float bottom = wxGetApp().plater()->get_current_canvas3D()->get_canvas_size().get_height();
@@ -1841,8 +1841,9 @@ void GCodeViewer::reset()
 }
 
 //BBS: GUI refactor: add canvas width and height
-void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, int right_inset, float top_inset)
+void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, int right_inset, float top_inset, int bottom_inset, const std::array<float, 2> &slider_insets)
 {
+    m_moves_slider->set_left_inset(slider_insets[0]);
     // EDGE (Showcase S5): Preview always draws with its own settings.
     if (m_showcase.active)
         end_showcase();
@@ -1880,7 +1881,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, 
 
     float legend_height = 0.0f;
     if (!OpenGLManager::gl_skip("imgui_legend"))
-        render_legend(legend_height, canvas_width - right_inset, canvas_height, right_margin, top_inset);
+        render_legend(legend_height, canvas_width - right_inset, canvas_height - bottom_inset, right_margin, top_inset);
     legend_height += top_inset;
 
     if (m_user_mode != wxGetApp().get_mode()) {
@@ -1898,7 +1899,8 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, 
     m_sequential_view.marker.set_z_offset(m_z_offset + 0.5f);
     // BBS fixed buttom margin. m_moves_slider.pos_y
     if (!OpenGLManager::gl_skip("marker"))
-        m_sequential_view.render(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, canvas_height - bottom_margin * m_scale, right_margin * m_scale + right_inset, m_viewer.get_view_type());
+        m_sequential_view.render(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, canvas_height - bottom_inset - bottom_margin * m_scale, right_margin * m_scale + right_inset,
+                                 0.5f * (float(canvas_width) + slider_insets[0] - slider_insets[1]), m_viewer.get_view_type());
 
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     if (is_legend_shown()) {
@@ -1937,7 +1939,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, 
 
     //BBS render slider
     if (!OpenGLManager::gl_skip("slider"))
-        render_slider(canvas_width - right_inset, canvas_height, top_inset);
+        render_slider(canvas_width - right_inset, canvas_height - bottom_inset, top_inset);
 }
 
 // EDGE (phone / remote preview): the toolpaths alone, with the camera the caller put on the Plater.
@@ -3875,8 +3877,6 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     if (!is_legend_shown())
         return;
 
-    const Size cnv_size = wxGetApp().plater()->get_current_canvas3D()->get_canvas_size();
-
     ImGuiWrapper& imgui = *wxGetApp().imgui();
 
     //BBS: GUI refactor: move to the right
@@ -3892,7 +3892,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     //ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.f, 1.f, 1.f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, {1, 0, 0, 0});
     ImGui::SetNextWindowBgAlpha(0.8f);
-    const float max_height = 0.75f * (static_cast<float>(cnv_size.get_height()) - top_inset);
+    const float max_height = 0.75f * (static_cast<float>(canvas_height) - top_inset);
     const float child_height = 0.3333f * max_height;
     ImGui::SetNextWindowSizeConstraints({ 0.0f, 0.0f }, { -1.0f, max_height });
     imgui.begin(std::string("Legend"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);

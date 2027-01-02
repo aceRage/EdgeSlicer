@@ -212,7 +212,8 @@ void TextInput::render(wxDC& dc)
     if (!text.IsEmpty()) {
         wxSize textSize = text_ctrl->GetSize();
         if (align_right) {
-            if (pt.x + labelSize.x > size.x)
+            dc.SetFont(GetFont());
+            if (pt.x + dc.GetTextExtent(text).x > size.x) // labelSize is of a smaller font
                 text = wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, size.x - pt.x);
             pt.y = (size.y - labelSize.y) / 2;
         } else {

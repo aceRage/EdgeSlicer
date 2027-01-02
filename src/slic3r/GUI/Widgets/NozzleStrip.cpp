@@ -13,6 +13,7 @@
 #include "libslic3r/PrinterSectionLayout.hpp"
 
 #include "Label.hpp"
+#include "SidebarColumn.hpp"
 #include "StateColor.hpp"
 #include "../GUI_App.hpp"
 #include "../I18N.hpp"
@@ -427,6 +428,12 @@ void NozzleStrip::apply_sizes()
 {
     m_header->SetMinSize(-1, Label::TextDIP(PrinterSection::NOZZLE_HEADER_H, this));
     m_summary->SetMinSize(wxSize(FromDIP(10), -1));
+}
+
+int NozzleStrip::min_width() const
+{
+    const int header = row_min_width(*m_header, FromDIP(10));
+    return m_tiles_active ? std::max(header, m_row->GetMinSize().x) : header;
 }
 
 void NozzleStrip::set_controls(wxWindow *controls)

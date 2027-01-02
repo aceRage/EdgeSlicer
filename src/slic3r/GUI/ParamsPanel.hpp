@@ -76,6 +76,7 @@ class ParamsPanel : public wxPanel
         void free_sizers();
         void delete_subwindows();
         void refresh_tabs();
+        int  title_width(const std::vector<wxWindow *> &without) const;
         void place_page_strips(bool icons);
         // What the icons beside the sidebar need when the sidebar is moved, folded or scrolled or a page has changed.
         void follow_page_icons();
@@ -165,6 +166,10 @@ class ParamsPanel : public wxPanel
         void rebuild_panels();
         void create_layout();
         void size_title_bar();
+        // The sidebar: what does not fit in the title bar is hidden; its buttons are in the title's right-click menu then.
+        void fit_title(int width);
+        bool append_hidden_buttons(wxMenu &menu);
+        int  min_width() const;
         //clear the right page
         void clear_page();
         void OnActivate();

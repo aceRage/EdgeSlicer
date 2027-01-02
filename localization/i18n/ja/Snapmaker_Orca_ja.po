@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:51-0600\n"
+"POT-Creation-Date: 2027-01-01 18:30-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -16263,6 +16263,12 @@ msgstr "左側に独立した列"
 
 msgid "Own column on the right"
 msgstr "右側に独立した列"
+
+msgid "Column at the top"
+msgstr "列を上に配置"
+
+msgid "Column at the bottom"
+msgstr "列を下に配置"
 
 msgid "Back to the sidebar"
 msgstr "サイドバーに戻す"
