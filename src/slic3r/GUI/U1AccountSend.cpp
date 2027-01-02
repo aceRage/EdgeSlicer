@@ -82,10 +82,8 @@ void run(std::shared_ptr<RemoteSend::Prepared> p, std::shared_ptr<SnapmakerAccou
     if (U1SendGate::held(lan.id))
         return refuse(U1LanSend::gate_text(p->printer_name));
     if (on_lan()) {
-        if (went_lan)
-            went_lan();
         p->history_connection = "snapmaker_lan";
-        return U1LanSend::run(p, std::move(cancelled), std::move(sink));
+        return U1LanSend::run(p, std::move(cancelled), std::move(sink), went_lan);
     }
     if (const std::string why = plate_refusal(p->file_filaments); !why.empty())
         return refuse(why);
@@ -120,11 +118,11 @@ void run(std::shared_ptr<RemoteSend::Prepared> p, std::shared_ptr<SnapmakerAccou
         const auto p = job.lock();
         if (!p || !on_lan())
             return false;
-        if (went_lan)
-            went_lan();
         refusal = U1LanSend::check(*p);
         if (!refusal.empty())
             refusal += nothing_sent;
+        else if (went_lan)
+            went_lan();
         return true;
     };
 

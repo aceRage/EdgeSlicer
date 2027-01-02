@@ -56,7 +56,8 @@ RemoteSend::Sink for_person(RemoteSend::Sink sink, const std::string& name);
 
 // The whole send. Worker thread; ends with sink.done. `cancelled` is asked between the steps and during the upload;
 // a cancelled send ends with an empty error text.
-void run(std::shared_ptr<RemoteSend::Prepared> p, std::function<bool()> cancelled, RemoteSend::Sink sink);
+// `accepted` is called once the printer can take the file, before any of it leaves.
+void run(std::shared_ptr<RemoteSend::Prepared> p, std::function<bool()> cancelled, RemoteSend::Sink sink, const std::function<void()>& accepted = {});
 
 // The same as a job of the print-host queue, which gives it progress, cancel and the error window. Made for one send.
 class Host : public PrintHost

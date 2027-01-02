@@ -157,7 +157,7 @@ RemoteSend::Sink for_person(RemoteSend::Sink sink, const std::string& name)
     return sink;
 }
 
-void run(std::shared_ptr<RemoteSend::Prepared> p, std::function<bool()> cancelled, RemoteSend::Sink sink)
+void run(std::shared_ptr<RemoteSend::Prepared> p, std::function<bool()> cancelled, RemoteSend::Sink sink, const std::function<void()>& accepted)
 {
     auto stopped = [cancelled]() { return cancelled && cancelled(); };
     // RemoteSend takes the gate for the transfer; asked here as well, so that the reason is the send and not what the
@@ -171,6 +171,8 @@ void run(std::shared_ptr<RemoteSend::Prepared> p, std::function<bool()> cancelle
         sink.done(false, "", json::object());
         return;
     }
+    if (accepted)
+        accepted();
     p->cancelled = stopped;
     RemoteSend::run_on_lan(p, for_person(std::move(sink), p->printer_name));
 }

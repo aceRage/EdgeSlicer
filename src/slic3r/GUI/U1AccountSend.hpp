@@ -23,7 +23,7 @@ U1LanSend::Look look_at(SnapmakerAccount::Account& account, const std::string& s
 std::string plate_refusal(const std::vector<SnapmakerLan::FileFilament>& filaments);
 
 // The whole send. `p` as prepare_by_ip() makes it, with the address the printer was added by (p->lan.ip "" = none).
-// `went_lan` is called when the LAN took it over. Worker thread; ends with sink.done, as U1LanSend::run.
+// `went_lan` is called when the LAN takes it over, not when the printer answers there but cannot take it. Worker thread; ends with sink.done, as U1LanSend::run.
 void run(std::shared_ptr<RemoteSend::Prepared> p, std::shared_ptr<SnapmakerAccount::Account> account, std::function<bool()> cancelled,
          RemoteSend::Sink sink, std::function<void()> went_lan = {});
 

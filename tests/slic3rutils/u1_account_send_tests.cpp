@@ -72,7 +72,13 @@ struct Send
             ahead += std::chrono::minutes(2);
             U1SendGate::set_clock([at = ahead] { return std::chrono::steady_clock::now() + at; });
         }
-        ~Clock() { U1SendGate::set_clock({}); }
+        ~Clock()
+        {
+            // What is still held has run out by then; taken and let go, it leaves nothing behind for the next case.
+            U1SendGate::set_clock([] { return std::chrono::steady_clock::now() + std::chrono::hours(24 * 365); });
+            U1SendGate::take("FAKE0001");
+            U1SendGate::set_clock({});
+        }
     } clock;
 
     explicit Send(const std::string& mode = "print")
@@ -243,6 +249,7 @@ TEST_CASE("U1 known both ways: back on the LAN right before the upload", "[U1Acc
         CHECK(r.error == "");
         CHECK(r.ok);
         CHECK(r.result.value("route", "") == "lan");
+        CHECK(r.went_lan == 1);
         CHECK(lan.actions().size() == 3);
         CHECK(s.p->history_connection == "snapmaker_lan");
     }
@@ -253,6 +260,7 @@ TEST_CASE("U1 known both ways: back on the LAN right before the upload", "[U1Acc
         CHECK_FALSE(r.ok);
         CHECK(r.error.find("printing") != std::string::npos);
         CHECK(r.error.find("Nothing was sent.") != std::string::npos);
+        CHECK(r.went_lan == 0);
         CHECK(lan.actions().empty());
     }
     CHECK(s.fake.count("PUT") == 0);
