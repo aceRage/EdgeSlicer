@@ -153,7 +153,8 @@ public:
 
             //BBS: GUI refactor: add canvas size
             //void render(float top, float bottom, uint64_t curr_line_id) const;
-            void render(float top, float bottom, float right, uint64_t curr_line_id) const;
+            // Edge: `edge`: its left edge when `left`, else its right one.
+            void render(float top, float bottom, float edge, bool left, uint64_t curr_line_id) const;
             void on_change_color_mode(bool is_dark) { m_is_dark = is_dark; }
 
             void stop_mapping_file();
@@ -163,7 +164,8 @@ public:
         GCodeWindow gcode_window;
         float m_scale = 1.0;
         bool m_show_marker = false;
-        void render(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, float middle, const libvgcode::EViewType& view_type);
+        // Edge: `gcode_edge`, `left`: as in GCodeWindow::render(); `gcode_bottom`: it ends there or higher.
+        void render(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, float gcode_bottom, float gcode_edge, bool left, float middle, const libvgcode::EViewType& view_type);
     };
     // helper to render shells
     struct Shells
@@ -396,11 +398,21 @@ public:
     //BBS: add all plates filament statistics
     void render_all_plates_stats(const std::vector<const GCodeProcessorResult*>& gcode_result_list, bool show = true) const;
     //BBS: GUI refactor: add canvas width and height
-    // Edge: right_inset: of canvas_width, what the settings pages' icons take at the right (GLCanvas3D::get_free_right()).
-    // top_inset: where the legend and the layers slider start (GLCanvas3D::get_toolbars_top()).
-    // bottom_inset: what the panels and sliders leave free below them; slider_insets: what is taken at the left and the right
-    // where the moves slider is.
-    void render(int canvas_width, int canvas_height, int right_margin, int right_inset = 0, float top_inset = 0.f, int bottom_inset = 0, const std::array<float, 2> &slider_insets = {});
+    // Edge: where the panels are in the canvas (GLCanvas3D::_place_preview_panels()).
+    struct Panels
+    {
+        // The layers slider, and the legend with the G-code window: right of the slider when they are at the left edge, else left of it.
+        bool                 left{ false };
+        int                  slider_right{ 0 };
+        float                top{ 0.f };
+        float                bottom{ 0.f };
+        bool                 low{ false };    // they have a part of the canvas' height only
+        // The moves slider with the position window above it.
+        int                  moves_right{ 0 };
+        int                  moves_below{ 0 };   // what is left free below it
+        std::array<float, 2> moves_covered{};    // what the sidebar's columns take there at the left and the right
+    };
+    void render(int canvas_width, int canvas_height, int right_margin, const Panels &panels);
     bool has_data() const { return !m_viewer.get_extrusion_roles().empty(); }
     // EDGE (phone / remote preview, GLCanvas3D::render_gcode_preview_image): the toolpaths alone,
     // with whatever camera is current on the Plater; no legend, sliders or other ImGui.
@@ -477,8 +489,8 @@ public:
     void update_sequential_view_current(unsigned int first, unsigned int last);
 
     /* BBS IMSlider */
-    IMSlider *get_moves_slider() { return m_moves_slider; }
-    IMSlider *get_layers_slider() { return m_layers_slider; }
+    IMSlider *get_moves_slider() const { return m_moves_slider; }
+    IMSlider *get_layers_slider() const { return m_layers_slider; }
     void enable_moves_slider(bool enable) const;
     void update_moves_slider(bool set_to_max = false);
     void update_layers_slider_mode();
@@ -568,7 +580,7 @@ private:
     void render_shells(int canvas_width, int canvas_height);
 
     //BBS: GUI refactor: add canvas size
-    void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin, float top_inset);
+    void render_legend(float &legend_height, float edge, float max_height, const Panels &panels);
     // EDGE (#358, #371): the one "Cost" section of every statistics view (current plate, Feature type summary, all
     // plates): the total on one line, a click on [+] unfolds filament per slot (model / support /
     // flush / tower), machine time, the fees of Costs > Project, the total cost, the markup and the
@@ -576,7 +588,7 @@ private:
     // fees and markup (CostPricing.hpp), display only.
     void render_cost_section(const CostBreakdown &cost, const PricedCost &priced, const std::string &label, float value_x,
                              float window_padding, bool &expanded, const char *imgui_id) const;
-    void render_slider(int canvas_width, int canvas_height, float top_inset);
+    void render_slider(int canvas_height, const Panels &panels);
 };
 
 } // namespace GUI

@@ -28497,6 +28497,16 @@ int Plater::get_view_panels_bottom(const wxSize &view, int top, int enough) cons
     return SidebarSections::panels_bottom(p->m_view_covered, view.x, view.y, top, enough);
 }
 
+SidebarSections::PreviewPanels Plater::get_preview_panels(int view_width, int left_bottom, int bottom, int enough, int need, int slack, const SidebarSections::PreviewPanels &now) const
+{
+    bool left = false;
+    if (CompactColumn::SUPPORTED && p->sidebar_layout.is_enabled) {
+        const priv::ColumnsLayout layout = p->columns_layout();
+        left = SidebarSections::preview_panels_left(layout.arrangement, layout.places);
+    }
+    return SidebarSections::preview_panels(p->m_view_covered, left, view_width, left_bottom, bottom, enough, need, slack, now);
+}
+
 void Plater::end_sidebar_drag() { p->m_aui_mgr.HideHint(); }
 
 void Plater::raise_sidebar_section(SidebarSections::Section section)

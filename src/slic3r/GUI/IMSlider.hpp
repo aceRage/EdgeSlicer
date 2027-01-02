@@ -132,8 +132,9 @@ public:
     bool switch_one_layer_mode();
     void show_go_to_layer(bool show) { m_show_go_to_layer_dialog = show; }
 
-    // Edge: top_inset: of canvas_height, what a vertical slider keeps free at the top.
-    bool render(int canvas_width, int canvas_height, float top_inset = 0.f);
+    // Edge: a vertical slider has its right edge at canvas_width and stands between top_inset and canvas_height. `low`: that is not
+    // the whole height of the view, so the slider ends above the buttons at its lower end.
+    bool render(int canvas_width, int canvas_height, float top_inset = 0.f, bool low = false);
 
     //BBS update scroll value changed
     bool is_dirty() { return m_dirty; }
@@ -179,7 +180,7 @@ protected:
     bool horizontal_slider(const char* str_id, int* v, int v_min, int v_max, const ImVec2& size, float scale = 1.0);
     void render_go_to_layer_dialog(); //menu
     void render_input_custom_gcode(const std::string& custom_gcode); //menu
-    void render_menu();
+    void render_menu(float top, float bottom); // it stays between them
     void render_add_menu(); //menu
     void render_edit_menu(const TickCode& tick); //menu
     void draw_background_and_groove(const ImRect& bg_rect, const ImRect& groove);

@@ -1007,3 +1007,118 @@ TEST_CASE("The panels of Preview end above the compact columns at the bottom whe
     // Not near the upper edge.
     CHECK(panels_bottom(high, 700, 600, 0, 560) == 600);
 }
+
+TEST_CASE("Preview's legend and slider go to the left edge when Process and every compact column are at the right", "[SidebarSections]")
+{
+    const auto docked = [](Side side) {
+        Placement place;
+        place.side = side;
+        return place;
+    };
+    // Everything in one sidebar, at either side.
+    Arrangement a;
+    CHECK_FALSE(preview_panels_left(a, {docked(Side::Left)}));
+    CHECK_FALSE(preview_panels_left(a, {docked(Side::Right)}));
+
+    // Process in the sidebar, Printer and Filaments each in a column of their own.
+    const size_t printer = a.own_column(Section::Printer), filaments = a.own_column(Section::Filaments), process = a.column_of(Section::Process);
+    const auto   left_with = [&](Side process_side, Side printer_side, Side filaments_side) {
+        Placements places;
+        places[process].side   = process_side;
+        places[printer].side   = printer_side;
+        places[filaments].side = filaments_side;
+        return preview_panels_left(a, places);
+    };
+    CHECK(left_with(Side::Right, Side::Right, Side::Right));
+    CHECK_FALSE(left_with(Side::Right, Side::Left, Side::Left));
+    CHECK_FALSE(left_with(Side::Right, Side::Left, Side::Right));
+    CHECK_FALSE(left_with(Side::Left, Side::Right, Side::Right));
+    CHECK_FALSE(left_with(Side::Left, Side::Left, Side::Left));
+
+    Placements places;
+    places.fill(docked(Side::Right));
+    places[filaments].floating = true;
+    CHECK(preview_panels_left(a, places));
+    places[printer].floating = true;
+    CHECK_FALSE(preview_panels_left(a, places));
+    places[printer].floating = false;
+    places[process].floating = true;
+    CHECK_FALSE(preview_panels_left(a, places));
+}
+
+TEST_CASE("The free part of an edge of the view", "[SidebarSections]")
+{
+    using Sides = std::array<std::vector<Covered>, 2>;
+    CHECK(free_edge(Sides{}, Side::Right, 1000, 800, 560) == Span{0, 800});
+    // Between a column at the top and one at the bottom; not at the other edge, where there is room enough beside them.
+    const Sides ends{{{}, {{400, 0, 170}, {410, 650, 800}}}};
+    CHECK(free_edge(ends, Side::Right, 1000, 800, 560) == Span{170, 650});
+    CHECK(free_edge(ends, Side::Left, 1000, 800, 560) == Span{0, 800});
+    CHECK(free_edge(ends, Side::Left, 965, 800, 560) == Span{0, 650});
+    CHECK(free_edge(ends, Side::Left, 900, 800, 560) == Span{170, 650});
+    // Only one of them, and two beside each other.
+    CHECK(free_edge(Sides{{{}, {{400, 0, 170}}}}, Side::Right, 1000, 800, 560) == Span{170, 800});
+    CHECK(free_edge(Sides{{{}, {{400, 650, 800}}}}, Side::Right, 1000, 800, 560) == Span{0, 650});
+    CHECK(free_edge(Sides{{{}, {{400, 0, 300}, {700, 0, 170}}}}, Side::Right, 1000, 800, 560) == Span{300, 800});
+    // The view cube is below `bottom`, and a column can end or begin there.
+    CHECK(free_edge(ends, Side::Right, 1000, 600, 560) == Span{170, 600});
+    CHECK(free_edge(Sides{{{}, {{400, 0, 800}}}}, Side::Right, 1000, 600, 560).height() == 0);
+}
+
+TEST_CASE("Preview's legend and slider stay at the edge while there is room, without jumping at the limit", "[SidebarSections]")
+{
+    using Sides = std::array<std::vector<Covered>, 2>;
+    const auto place = [](int gap, const PreviewPanels &now) {
+        return preview_panels(Sides{{{}, {{400, 0, 200}, {400, 200 + gap, 1000}}}}, false, 1200, 870, 1000, 560, 320, 30, now);
+    };
+    PreviewPanels now{false, false, {}};
+    now = place(319, now);
+    CHECK_FALSE(now.fits);
+    CHECK(now.span == Span{0, 1000});
+    now = place(320, now);
+    CHECK(now.fits);
+    CHECK(now.span == Span{200, 520});
+    now = place(290, now);
+    CHECK(now.fits);
+    now = place(289, now);
+    CHECK_FALSE(now.fits);
+    now = place(319, now);
+    CHECK_FALSE(now.fits);
+    // Room that was found at the other edge does not count.
+    CHECK_FALSE(place(300, PreviewPanels{true, true, {}}).fits);
+
+    // No columns: the whole height, as shipped.
+    const PreviewPanels shipped = preview_panels({}, false, 700, 470, 600, 560, 320, 30, {});
+    CHECK_FALSE(shipped.left);
+    CHECK(shipped.fits);
+    CHECK(shipped.span == Span{0, 600});
+}
+
+TEST_CASE("Preview's legend and slider at the left edge", "[SidebarSections]")
+{
+    using Sides = std::array<std::vector<Covered>, 2>;
+    const Sides columns{{{}, {{400, 0, 160}, {400, 490, 650}}}};
+    const auto  place = [&](int view_width, int left_bottom, const PreviewPanels &now) {
+        return preview_panels(columns, true, view_width, left_bottom, 650, 560, 320, 30, now);
+    };
+    // Above the view cube, whatever the columns at the other edge take.
+    PreviewPanels now = place(1200, 520, {});
+    CHECK(now.left);
+    CHECK(now.span == Span{0, 520});
+    // A narrow view: the columns are in the way, and too little is left above the cube. Then between them at the right.
+    now = place(750, 400, now);
+    CHECK_FALSE(now.left);
+    CHECK(now.fits);
+    CHECK(now.span == Span{160, 490});
+    // Without jumping: back when there is all the room, and away when more than the slack is missing.
+    CHECK_FALSE(place(1200, 319, now).left);
+    now = place(1200, 320, now);
+    CHECK(now.left);
+    now = place(1200, 290, now);
+    CHECK(now.left);
+    CHECK_FALSE(place(1200, 289, now).left);
+    // No room at either edge: at the right beside the columns.
+    now = preview_panels(Sides{{{}, {{400, 0, 300}, {400, 400, 650}}}}, true, 750, 400, 650, 560, 320, 30, {});
+    CHECK_FALSE(now.left);
+    CHECK_FALSE(now.fits);
+}

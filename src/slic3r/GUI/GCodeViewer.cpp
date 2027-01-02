@@ -901,7 +901,7 @@ static size_t utf8_offset(const std::string& str, size_t count)
 }
 
 //BBS: GUI refactor: move to right
-void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, float right, uint64_t curr_line_id) const
+void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, float edge, bool left, uint64_t curr_line_id) const
 {
     // Orca: truncate long lines(>55 characters), add "..." at the end
     auto update_lines = [this](uint64_t start_id, uint64_t end_id) {
@@ -966,10 +966,11 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     // number of visible lines
     const float text_height = ImGui::CalcTextSize("0").y;
     const ImGuiStyle& style = ImGui::GetStyle();
-    const uint64_t lines_count = static_cast<uint64_t>((wnd_height - 2.0f * style.WindowPadding.y + style.ItemSpacing.y) / (text_height + style.ItemSpacing.y));
+    const float lines_room = (wnd_height - 2.0f * style.WindowPadding.y + style.ItemSpacing.y) / (text_height + style.ItemSpacing.y);
 
-    if (lines_count == 0)
+    if (lines_room < 1.0f)
         return;
+    const uint64_t lines_count = static_cast<uint64_t>(lines_room);
 
     // visible range
     const uint64_t half_lines_count = lines_count / 2;
@@ -1026,7 +1027,8 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     ImGuiWrapper& imgui = *wxGetApp().imgui();
 
     //BBS: GUI refactor: move to right
-    imgui.set_next_window_pos(right, top + 6 * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap between legend and code viewer
+    const float right = left ? edge + required_width : edge;
+    imgui.set_next_window_pos(edge, top + 6 * m_scale, ImGuiCond_Always, left ? 0.0f : 1.0f, 0.0f); // ORCA add a small gap between legend and code viewer
     ImGui::SetNextWindowSize(ImVec2(required_width, wnd_height), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::SetNextWindowBgAlpha(0.8f);
@@ -1105,7 +1107,7 @@ void GCodeViewer::SequentialView::GCodeWindow::stop_mapping_file()
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": finished mapping file " << m_filename;
     }
 }
-void GCodeViewer::SequentialView::render(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, float middle, const libvgcode::EViewType& view_type)
+void GCodeViewer::SequentialView::render(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, float gcode_bottom, float gcode_edge, bool left, float middle, const libvgcode::EViewType& view_type)
 {
     if (has_render_path && m_show_marker) {
         // marker.set_world_offset(current_offset);
@@ -1120,7 +1122,7 @@ void GCodeViewer::SequentialView::render(const bool has_render_path, float legen
         bottom -= wxGetApp().plater()->get_view_toolbar().get_height();
 #endif
     if (has_render_path)
-        gcode_window.render(legend_height + 2, std::max(10.f, (float)canvas_height - 40), (float)canvas_width - (float)right_margin, gcode_id);
+        gcode_window.render(legend_height + 2, gcode_bottom, gcode_edge, left, gcode_id);
 }
 
 GCodeViewer::GCodeViewer()
@@ -1841,9 +1843,9 @@ void GCodeViewer::reset()
 }
 
 //BBS: GUI refactor: add canvas width and height
-void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, int right_inset, float top_inset, int bottom_inset, const std::array<float, 2> &slider_insets)
+void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, const Panels &panels)
 {
-    m_moves_slider->set_left_inset(slider_insets[0]);
+    m_moves_slider->set_left_inset(panels.moves_covered[0]);
     // EDGE (Showcase S5): Preview always draws with its own settings.
     if (m_showcase.active)
         end_showcase();
@@ -1879,18 +1881,25 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, 
     if (!m_no_render_path && !OpenGLManager::gl_skip("support_overlay"))
         render_support_overhang_overlay();
 
-    float legend_height = 0.0f;
-    if (!OpenGLManager::gl_skip("imgui_legend"))
-        render_legend(legend_height, canvas_width - right_inset, canvas_height - bottom_inset, right_margin, top_inset);
-    legend_height += top_inset;
+    //BBS fixed bottom_margin for space to render horiz slider
+    const int   bottom_margin = SLIDER_BOTTOM_MARGIN * GCODE_VIEWER_SLIDER_SCALE;
+    const int   moves_top     = canvas_height - panels.moves_below - bottom_margin * m_scale;
+    // Edge: the legend and the G-code window under it end above the position window, and in their part of the canvas' height.
+    const float lowest        = std::min(std::max(10.f, float(moves_top) - 40), panels.bottom - 8.0f * m_scale);
+    float       legend_height = 0.0f;
+    if (!OpenGLManager::gl_skip("imgui_legend")) {
+        float max_height = 0.75f * (panels.bottom - panels.top);
+        if (!wxGetApp().show_gcode_window())
+            max_height = std::max(max_height, std::min(0.75f * canvas_height, lowest - panels.top - 4.0f * m_scale));
+        render_legend(legend_height, panels.left ? float(panels.slider_right) : float(panels.slider_right - right_margin * m_scale), max_height, panels);
+    }
+    legend_height += panels.top;
 
     if (m_user_mode != wxGetApp().get_mode()) {
         update_by_mode(wxGetApp().get_mode());
         m_user_mode = wxGetApp().get_mode();
     }
 
-    //BBS fixed bottom_margin for space to render horiz slider
-    int bottom_margin = SLIDER_BOTTOM_MARGIN * GCODE_VIEWER_SLIDER_SCALE;
     auto current = m_viewer.get_view_visible_range();
     auto endpoints = m_viewer.get_view_full_range();
     m_sequential_view.m_show_marker = m_sequential_view.m_show_marker || (current.back() != endpoints.back() && !m_no_render_path);
@@ -1898,9 +1907,12 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, 
     m_sequential_view.marker.set_world_position(libvgcode::convert(curr_vertex.position));
     m_sequential_view.marker.set_z_offset(m_z_offset + 0.5f);
     // BBS fixed buttom margin. m_moves_slider.pos_y
-    if (!OpenGLManager::gl_skip("marker"))
-        m_sequential_view.render(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, canvas_height - bottom_inset - bottom_margin * m_scale, right_margin * m_scale + right_inset,
-                                 0.5f * (float(canvas_width) + slider_insets[0] - slider_insets[1]), m_viewer.get_view_type());
+    if (!OpenGLManager::gl_skip("marker")) {
+        const int gcode_right_margin = right_margin * m_scale + (canvas_width - panels.slider_right);
+        m_sequential_view.render(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, moves_top, lowest,
+                                 panels.left ? float(panels.slider_right) : float(canvas_width - gcode_right_margin), panels.left,
+                                 0.5f * (float(canvas_width) + panels.moves_covered[0] - panels.moves_covered[1]), m_viewer.get_view_type());
+    }
 
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     if (is_legend_shown()) {
@@ -1939,7 +1951,7 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin, 
 
     //BBS render slider
     if (!OpenGLManager::gl_skip("slider"))
-        render_slider(canvas_width - right_inset, canvas_height - bottom_inset, top_inset);
+        render_slider(canvas_height, panels);
 }
 
 // EDGE (phone / remote preview): the toolpaths alone, with the camera the caller put on the Plater.
@@ -3872,7 +3884,7 @@ const LayerTimeSpread &GCodeViewer::layer_time_spread_cached()
     return m_layer_time_spread;
 }
 
-void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin, float top_inset)
+void GCodeViewer::render_legend(float &legend_height, float edge, float max_height, const Panels &panels)
 {
     if (!is_legend_shown())
         return;
@@ -3880,7 +3892,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     ImGuiWrapper& imgui = *wxGetApp().imgui();
 
     //BBS: GUI refactor: move to the right
-    imgui.set_next_window_pos(float(canvas_width - right_margin * m_scale), top_inset + 4.0f * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap to top to create seperation with main toolbar
+    imgui.set_next_window_pos(edge, panels.top + 4.0f * m_scale, ImGuiCond_Always, panels.left ? 0.0f : 1.0f, 0.0f); // ORCA add a small gap to top to create seperation with main toolbar
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0,0.0));
     ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(1.0f,1.0f,1.0f,0.6f));
@@ -3892,7 +3904,6 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     //ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.f, 1.f, 1.f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, {1, 0, 0, 0});
     ImGui::SetNextWindowBgAlpha(0.8f);
-    const float max_height = 0.75f * (static_cast<float>(canvas_height) - top_inset);
     const float child_height = 0.3333f * max_height;
     ImGui::SetNextWindowSizeConstraints({ 0.0f, 0.0f }, { -1.0f, max_height });
     imgui.begin(std::string("Legend"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
@@ -4351,7 +4362,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     ImGui::SameLine();
     const char* view_type_value = view_type_items_str[m_view_type_sel].c_str();
     ImGuiComboFlags flags = ImGuiComboFlags_HeightLargest; // ORCA allow to fit all items to prevent scrolling on reaching last elements
-    if (ImGui::BBLBeginCombo("", view_type_value, flags)) {
+    if (const PopupArea area(panels.top, panels.bottom); ImGui::BBLBeginCombo("", view_type_value, flags)) {
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
         for (int i = 0; i < view_type_items_str.size(); i++) {
             const bool is_selected = (m_view_type_sel == i);
@@ -5698,13 +5709,13 @@ void GCodeViewer::pop_combo_style()
     ImGui::PopStyleColor(8);
 }
 
-void GCodeViewer::render_slider(int canvas_width, int canvas_height, float top_inset) {
-    m_moves_slider->render(canvas_width, canvas_height);
+void GCodeViewer::render_slider(int canvas_height, const Panels &panels) {
+    m_moves_slider->render(panels.moves_right, canvas_height - panels.moves_below);
     // EDGE (consistent layer time PR 6): the layer-time strip beside the layer slider, in the Layer Time views only.
     const libvgcode::EViewType view_type = m_viewer.get_view_type();
     const bool layer_time_view = view_type == libvgcode::EViewType::LayerTimeLinear || view_type == libvgcode::EViewType::LayerTimeLogarithmic;
     m_layers_slider->set_layer_time_states(layer_time_view && !m_clt_states.empty() ? &m_clt_states : nullptr);
-    m_layers_slider->render(canvas_width, canvas_height, top_inset);
+    m_layers_slider->render(panels.slider_right, int(panels.bottom), panels.top, panels.low);
 }
 
 } // namespace GUI

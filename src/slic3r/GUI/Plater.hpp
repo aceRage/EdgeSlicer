@@ -736,6 +736,8 @@ public:
     // Where the 3D view's toolbars start, for views of this size: SidebarSections::toolbars_top().
     int  get_view_toolbars_top(const wxSize &view, int height, int enough) const;
     int  get_view_panels_bottom(const wxSize &view, int top, int enough) const;
+    // Preview's legend and layers slider, see SidebarSections::preview_panels().
+    SidebarSections::PreviewPanels get_preview_panels(int view_width, int left_bottom, int bottom, int enough, int need, int slack, const SidebarSections::PreviewPanels &now) const;
     // A section in a window of its own comes to the front.
     void raise_sidebar_section(SidebarSections::Section section);
     // ... and a collapsed sidebar opens: something in the section is about to be shown.
