@@ -853,9 +853,9 @@ public:
      * -2: send all gcode to target machine */
     int send_gcode(int plate_idx = -1, Export3mfProgressFn proFn = nullptr);
     void send_gcode_legacy(int plate_idx = -1, Export3mfProgressFn proFn = nullptr, bool use_3mf = false);
-    // Its branch for the Snapmaker U1 printers added by IP address: one dialog for all of them. Returns null when that is
-    // all there is to do. While the Device tab is on the Snapmaker account the person can choose that account there:
-    // the dialog then comes back, closed with `answer`, and the send goes on with Snapmaker's own print dialog.
+    // Its branch for a Snapmaker U1: one dialog for all of them, by address and through the Snapmaker account. Returns null
+    // when that is all there is to do. While the Device tab shows Snapmaker's page the person can ask for Snapmaker's own
+    // print dialog there: the dialog then comes back, closed with `answer`, and the send goes on with that one.
     std::unique_ptr<PrintHostSendDialog> send_to_u1_by_ip(int plate_idx, const std::function<boost::filesystem::path(boost::filesystem::path)>& upload_name,
                                                           bool offer_unload, bool unload_default, int& answer);
     int export_config_3mf(int plate_idx = -1, Export3mfProgressFn proFn = nullptr);
