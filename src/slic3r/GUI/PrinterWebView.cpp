@@ -13,6 +13,8 @@
 #include "slic3r/GUI/SkipObjectsDialog.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "slic3r/GUI/SnapmakerLan.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
+#include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/RemoteControl.hpp"
 #include "slic3r/Utils/ElegooCc2.hpp"
 #include "slic3r/Utils/HubHomeLogic.hpp"
@@ -72,6 +74,8 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
 
     wxString url      = wxString::FromUTF8(wxGetApp().page_url("/web/flutter_web/index.html?path=2"));
     auto     real_url = wxGetApp().get_international_url(url);
+    if (const wxString by_ip = by_ip_page_url(); !by_ip.empty())
+        real_url = by_ip;
     // During startup the view is made blank and the Flutter page is held until startup is over
     // (DevicePageLoad.hpp): booted now, its first requests would wait out the GUI thread's
     // post-init work and time out. A view made later (recreate_GUI) loads it straight away.
@@ -159,6 +163,16 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     bar_sizer->Add(m_device_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(8));
     m_device_choice = new wxChoice(m_device_bar, wxID_ANY);
     bar_sizer->Add(m_device_choice, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM, FromDIP(4));
+    m_open_browser = new ::Button(m_device_bar, _L("Open in browser"));
+    m_open_browser->SetName("open_in_browser");
+    m_open_browser->SetToolTip(_L("The printer's own web page, if its firmware has one"));
+    m_open_browser->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+    m_open_browser->Hide();
+    m_open_browser->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        if (!m_browser_address.empty())
+            launch_default_browser(from_u8("http://" + m_browser_address));
+    });
+    bar_sizer->Add(m_open_browser, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
     // Skip objects P3: at the right of the bar, for the Moonraker printer the page shows (set_skip_*).
     bar_sizer->AddStretchSpacer();
     m_skip_objects = new ::Button(m_device_bar, _L("Skip objects"));
@@ -174,7 +188,18 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     Bind(wxEVT_TIMER, [this](wxTimerEvent&) { poll_skip_objects(); }, m_skip_timer.GetId());
     m_device_bar->SetSizer(bar_sizer);
     m_device_bar->Hide();
-    m_device_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { load_picked_device(); });
+    m_device_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+        if (!m_u1_rows) {
+            load_picked_device();
+            return;
+        }
+        SnapmakerLan::set_by_ip_pick(picked_device());
+        // The page, Storage, Skip objects and the multiACE tabs follow from there, as for a preset change.
+        CallAfter([]() {
+            if (Plater* plater = wxGetApp().plater())
+                plater->sidebar().update_all_preset_comboboxes(true);
+        });
+    });
 
     SetSizer(topsizer);
 
@@ -276,6 +301,7 @@ void PrinterWebView::set_devices(const std::string& model_key, const std::vector
                                  });
     m_model_key = model_key;
     m_devices   = devices;
+    m_u1_rows   = false;
     if (devices.empty()) {
         m_device_choice->Clear();
         update_bar();
@@ -296,6 +322,41 @@ void PrinterWebView::set_devices(const std::string& model_key, const std::vector
             sel = (int) i;
     m_device_choice->SetSelection(sel);
     update_bar();
+}
+
+void PrinterWebView::set_u1_devices(const std::vector<PrintHostDevices::Device>& rows, const std::string& select_id)
+{
+    set_devices("u1-by-ip", rows, select_id);
+    m_u1_rows = !rows.empty();
+}
+
+void PrinterWebView::set_browser_address(const std::string& address)
+{
+    m_browser_address = address;
+    update_bar();
+}
+
+static bool u1_preset_selected()
+{
+    const PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr)
+        return false;
+    const auto* model = bundle->printers.get_edited_preset().config.option<ConfigOptionString>("printer_model");
+    return model != nullptr && PrintHostDevices::is_snapmaker_u1_model(model->value);
+}
+
+void PrinterWebView::refresh_u1_picker(const std::string& row_id)
+{
+    if (row_id.compare(0, 3, "sm:") == 0 && u1_preset_selected() && wxGetApp().plater() != nullptr)
+        wxGetApp().plater()->sidebar().update_all_preset_comboboxes(true);
+}
+
+wxString PrinterWebView::by_ip_page_url()
+{
+    if (!u1_preset_selected())
+        return wxString();
+    const std::string pick = SnapmakerLan::by_ip_pick();
+    return pick.empty() ? wxString() : shared_device_page_url(pick);
 }
 
 std::string PrinterWebView::picked_device() const
@@ -486,7 +547,9 @@ void PrinterWebView::update_bar()
     const bool multiace_tabs = m_multiace != nullptr && m_multiace_enabled;
     // The preset comboboxes call in here often: lay out only when something changed.
     const bool skip_btn      = m_skip_objects != nullptr && m_skip_mode != SkipMode::None;
-    const int state = (has_devices ? 1 : 0) | (storage_tab ? 2 : 0) | (multiace_tabs ? 4 : 0) | (skip_btn ? 8 : 0) | (int(m_view) << 4);
+    const bool browser_btn   = m_open_browser != nullptr && !m_browser_address.empty();
+    const int state = (has_devices ? 1 : 0) | (storage_tab ? 2 : 0) | (multiace_tabs ? 4 : 0) | (skip_btn ? 8 : 0) | (int(m_view) << 4) |
+                      (browser_btn ? 256 : 0);
     if (state == m_bar_state)
         return;
     m_bar_state = state;
@@ -504,7 +567,9 @@ void PrinterWebView::update_bar()
     m_tab_preflight->SetStyle(style(View::Preflight), ButtonType::Window);
     if (m_skip_objects != nullptr)
         m_skip_objects->Show(skip_btn);
-    m_device_bar->Show(has_devices || storage_tab || multiace_tabs || skip_btn);
+    if (m_open_browser != nullptr)
+        m_open_browser->Show(browser_btn);
+    m_device_bar->Show(has_devices || storage_tab || multiace_tabs || skip_btn || browser_btn);
     m_device_bar->Layout();
     Layout();
 }
@@ -520,6 +585,8 @@ void PrinterWebView::sys_color_changed()
         m_tab_preflight->Rescale();
         if (m_skip_objects)
             m_skip_objects->Rescale();
+        if (m_open_browser)
+            m_open_browser->Rescale();
         m_bar_state = -1;
         update_bar();
     }
@@ -546,6 +613,10 @@ void PrinterWebView::msw_rescale()
         if (m_skip_objects) {
             m_skip_objects->SetStyle(ButtonStyle::Regular, ButtonType::Window);
             m_skip_objects->Rescale();
+        }
+        if (m_open_browser) {
+            m_open_browser->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+            m_open_browser->Rescale();
         }
         m_bar_state = -1;
         update_bar();
@@ -795,6 +866,11 @@ void PrinterWebView::set_skip_printhost(const PrintHostDevices::Device& picked)
 }
 
 void PrinterWebView::set_skip_snapmaker() { set_skip_mode(SkipMode::Snapmaker, std::string(), _L("Snapmaker U1")); }
+
+void PrinterWebView::set_skip_lan(const std::string& row_id, const std::string& name)
+{
+    set_skip_mode(SkipMode::PrintHost, row_id, from_u8(name));
+}
 
 void PrinterWebView::set_skip_none() { set_skip_mode(SkipMode::None, std::string(), wxString()); }
 

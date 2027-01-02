@@ -501,6 +501,7 @@ inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *obj
     return out;
 }
 
+// The speed and the overlap are those of the segment that leaves the point, so the last point's are not used.
 struct ProcessedPoint
 {
     Point p;

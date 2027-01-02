@@ -65,6 +65,8 @@ public:
     // After upload() returned false: the file is on the printer all the same, only the print was not
     // started. The queue then records an upload, not a start.
     virtual bool uploaded_but_not_started() const { return false; }
+    // upload() keeps the G-code archive's copy and the plate print history itself: the queue does not.
+    virtual bool records_itself() const { return false; }
     virtual bool has_auto_discovery() const = 0;
     virtual bool can_test() const = 0;
     virtual PrintHostPostUploadActions get_post_upload_actions() const = 0;

@@ -5,6 +5,7 @@
 #include "RemoteHub.hpp"
 #include "DeviceManager.hpp"
 #include "SnapmakerLan.hpp"
+#include "PrinterWebView.hpp"
 #include "GcodeArchive.hpp"
 #include "slic3r/Utils/PrintHostDevices.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -242,6 +243,8 @@ void remove(std::weak_ptr<bool> alive, const json& row, Reply reply)
         } catch (...) {}
         if (!answer.value("ok", false) && !answer.contains("error")) answer["error"] = "the printer could not be removed";
         RemoteAccess::post_to_app([alive, answer, reply]() {
+            // The Device tab's picker lists the U1s added by IP address, by these rows.
+            if (answer.value("ok", false)) PrinterWebView::refresh_u1_picker(answer.value("id", std::string()));
             auto a = alive.lock();
             if (a && *a) reply("__printerRemove", answer);
         });
@@ -254,6 +257,7 @@ void rename(std::weak_ptr<bool> alive, const std::string& printer_id, const std:
     const bool ok = PMon::set_alias(store, printer_id, name) && PMon::save_store_file(RemoteHub::printer_aliases_path(), store);
     json answer = { { "id", printer_id }, { "ok", ok }, { "name", PMon::alias_of(store, printer_id) } };
     if (!ok) answer["error"] = "the name could not be saved";
+    if (ok) PrinterWebView::refresh_u1_picker(printer_id);
     reply("__printerRename", answer);
     (void) alive;
 }

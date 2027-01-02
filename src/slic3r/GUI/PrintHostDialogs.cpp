@@ -764,7 +764,7 @@ void PrintHostSendDialog::apply_device_status()
             text += _L("Couldn't read the QIDI Box. The printer would use its last saved slots, which may hold another "
                        "material. Upload is the safe choice; Upload and Print will ask first.");
         }
-        if (print_blocked()) {
+        if (print_blocked() && PrintHostDevices::busy_printing(m_device_status.state)) {
             if (!text.IsEmpty())
                 text += "  ";
             text += _L("This printer is busy with a print, so this plate can be uploaded but not started.");

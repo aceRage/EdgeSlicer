@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:30-0600\n"
+"POT-Creation-Date: 2027-01-01 19:17-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -15478,6 +15478,9 @@ msgstr "栏置于底部"
 msgid "Back to the sidebar"
 msgstr "移回侧边栏"
 
+msgid "Snapmaker account"
+msgstr ""
+
 msgid "Pellet Configuration"
 msgstr "颗粒料配置"
 
@@ -16970,6 +16973,11 @@ msgstr "否，停止"
 
 msgid "Don't ask again (only if you choose \"Yes, Continue\")"
 msgstr "不再询问（仅当您选择“是，继续”时）"
+
+msgid ""
+"The printer picked on the Device tab is not in the list of printers any "
+"more. Pick another one there."
+msgstr ""
 
 msgid "Open multiACE preflight"
 msgstr "打开multiACE预检"
@@ -19620,6 +19628,9 @@ msgstr "登出失败。"
 msgid "Bambu defaults"
 msgstr "Bambu默认值"
 
+msgid "Copy this extruder's settings to the other extruders"
+msgstr ""
+
 #. TRN "Save current Settings"
 #, c-format
 msgid "Save current %s"
@@ -20912,6 +20923,12 @@ msgstr "Z轴抬升"
 
 msgid "Retraction when switching material"
 msgstr "切换材料时的回抽量"
+
+msgid "No parameters need to be copied."
+msgstr ""
+
+msgid "Copy parameters"
+msgstr ""
 
 msgid "Ending sound"
 msgstr "结束音效"
@@ -41003,12 +41020,65 @@ msgstr ""
 "打印机的序列号。Flashforge打印机需要它（连同API密钥中的校验码）才能使用其本地"
 "API。其他主机类型忽略它。"
 
+#, boost-format
+msgid "\"%1%\" is not an address. Type the printer's IP address or host name."
+msgstr ""
+
+msgid ""
+"This is the address of the Snapmaker cloud, not of the printer. Type the "
+"printer's own address on your network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"No printer answered at %1%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not a Snapmaker U1, or it does not report its serial "
+"number. It was not added."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Another U1 (\"%2%\") answers at %1%. Edit the address of this printer, or "
+"add the other one as a new device."
+msgstr ""
+
+msgid "Leave it empty to use the name the printer gives"
+msgstr ""
+
+msgid "Check"
+msgstr "检查"
+
+msgid "Ask the printer at this address who it is"
+msgstr ""
+
+msgid "IP address"
+msgstr "IP地址"
+
+#, boost-format
+msgid "Found \"%1%\" (%2%)."
+msgstr ""
+
+msgid "Asks for a login"
+msgstr ""
+
 msgid "The printers of this model, by address."
 msgstr "按地址列出的此型号打印机。"
 
 #, boost-format
 msgid "The printers of %1%, by address. One plate can go to any of them."
 msgstr "按地址列出的%1%打印机。一个盘可以发送到其中任意一台。"
+
+msgid ""
+"Snapmaker U1 printers on your network, added by IP address. A printer of "
+"your Snapmaker account can be added too.\n"
+"Once one is listed, the Device tab shows a list to choose between them and "
+"the Snapmaker account."
+msgstr ""
 
 msgid "Find on network"
 msgstr "在网络中查找"
@@ -41032,6 +41102,20 @@ msgstr "打印机预设自身的地址和凭据"
 
 msgid "(last used)"
 msgstr "（上次使用）"
+
+msgid "Add a U1 by IP address"
+msgstr ""
+
+msgid "Edit the device"
+msgstr "编辑设备"
+
+#, boost-format
+msgid "Remove \"%1%\" from the printers added by IP address?"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers at %2%."
+msgstr ""
 
 msgid "Add a device"
 msgstr "添加设备"
@@ -41065,9 +41149,6 @@ msgstr ""
 "\n"
 "现在将打印机预设切换为“%2%”吗？"
 
-msgid "Edit the device"
-msgstr "编辑设备"
-
 #, boost-format
 msgid "Remove \"%1%\" from this printer's devices?"
 msgstr "是否从此打印机的设备中移除“%1%”？"
@@ -41091,6 +41172,12 @@ msgstr "multiACE预检"
 
 msgid "multiACE's preflight page: check the filament swaps and start the print"
 msgstr "multiACE的预检页面：检查耗材丝切换并开始打印"
+
+msgid "Open in browser"
+msgstr "在浏览器中打开"
+
+msgid "The printer's own web page, if its firmware has one"
+msgstr ""
 
 msgid "Snapmaker U1"
 msgstr "Snapmaker U1"
@@ -45672,6 +45759,18 @@ msgstr "工具头T%d"
 msgid "nozzle rack"
 msgstr "喷嘴架"
 
+#, c-format
+msgid "Copy the following parameters of %s to %s?"
+msgstr ""
+
+msgid "Only show modified values"
+msgstr ""
+
+msgid ""
+"Some settings differ but cannot be copied: the extruders have a different "
+"drive or nozzle flow type."
+msgstr ""
+
 msgid "The printer move out of range.Please go home again!"
 msgstr "打印机移动超出范围，请重新归零！"
 
@@ -49137,9 +49236,6 @@ msgstr "下载的副本（在本机运行，也可离线使用）"
 msgid "My own Layerling at this address:"
 msgstr "我自己位于此地址的Layerling："
 
-msgid "Check"
-msgstr "检查"
-
 msgid "Find on this computer"
 msgstr "在本机上查找"
 
@@ -49590,9 +49686,6 @@ msgstr "重新加载页面"
 
 msgid "The site's home page"
 msgstr "网站首页"
-
-msgid "Open in browser"
-msgstr "在浏览器中打开"
 
 msgid "Open this page in your web browser"
 msgstr "在您的网页浏览器中打开此页面"
@@ -52469,9 +52562,6 @@ msgstr "选择在打印机设置中配置的打印机..."
 
 msgid "Serial number"
 msgstr "序列号"
-
-msgid "IP address"
-msgstr "IP地址"
 
 msgid "Check code"
 msgstr "校验码"
@@ -56737,6 +56827,90 @@ msgid ""
 "Tool changes are not primed in the infill with a smooth timelapse, which "
 "needs the prime tower."
 msgstr "平滑延时摄影需要擦拭塔，因此换刀后不会在填充中预挤出。"
+
+#, boost-format
+msgid "\"%1%\" is paused in a print (%2%)."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" is printing (%2%)."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% has no toolhead."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is set to toolhead %2%, which this printer does not have."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is set to toolhead %2%, which is empty."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but toolhead %3% has a %4% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a High Flow nozzle, but toolhead %2% has a "
+"Standard one."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The printer at %1% is not \"%2%\" any more: another U1 (\"%3%\") answers "
+"there. Correct the address in the Devices window."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not \"%2%\" any more: it does not answer as a Snapmaker "
+"U1. Correct the address in the Devices window."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" does not answer at %2%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" asks for a login, so nothing can be sent to it by its IP address."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" does not say what it is doing, so no print is started on it."
+msgstr ""
+
+msgid "Nothing was sent."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" did not report its toolheads."
+msgstr ""
+
+msgid "The file was uploaded, but the print was not started."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers."
+msgstr ""
+
+#, boost-format
+msgid "Send to \"%1%\" (%2%)"
+msgstr ""
+
+msgid ""
+"Pick another toolhead, or press Upload to send the file without starting it."
+msgstr ""
+
+msgid "The print was not started"
+msgstr ""
 
 #. hint:Precise wall
 msgid ""
