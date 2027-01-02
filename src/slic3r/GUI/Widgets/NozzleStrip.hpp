@@ -128,6 +128,8 @@ public:
     bool           is_collapsed() const { return m_collapsed; }
     // Before the section is shown again: its width, so the tiles come up at their final height.
     void           fit_width(int width) { m_row->fit_width(width); }
+    // Of its line and, when they show, one tile.
+    int            min_width() const;
     std::function<void()> on_settings;
     std::function<void()> on_sync;
     std::function<void()> on_toggle; // the header was clicked

@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 14:27-0600\n"
+"POT-Creation-Date: 2027-01-01 11:34-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -15486,6 +15486,12 @@ msgstr "在左側單獨成欄"
 
 msgid "Own column on the right"
 msgstr "在右側單獨成欄"
+
+msgid "Column at the top"
+msgstr "欄置於頂部"
+
+msgid "Column at the bottom"
+msgstr "欄置於底部"
 
 msgid "Back to the sidebar"
 msgstr "移回側邊欄"
