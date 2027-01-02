@@ -99,12 +99,37 @@ protected:
 // BBS
 struct TrianglePatch {
     std::vector<float>  patch_vertices;
+    // Shared with the multicolor (MMU) renderer, which still draws indexed geometry.
+    // The paint patch renderer stores three unique vertices per triangle and draws them in order.
     std::vector<int> triangle_indices;
     std::vector<int> facet_indices;
     EnforcerBlockerType type = EnforcerBlockerType::NONE;
     std::set<EnforcerBlockerType> neighbor_types;
     // if area is larger than GapAreaMax, stop accumulate left triangle areas to improve performance
     float area = 0.f;
+
+    // Vertices are already in draw order, so the paint patch renderer needs no element buffer.
+    // with_barycentric selects Edge's wireframe layout (position + barycentric, 6 floats);
+    // otherwise only positions are stored (3 floats).
+    void append_triangle(const stl_vertex& a, const stl_vertex& b, const stl_vertex& c, bool with_barycentric)
+    {
+        if (with_barycentric) {
+            patch_vertices.insert(patch_vertices.end(), {
+                a(0), a(1), a(2), 1.f, 0.f, 0.f,
+                b(0), b(1), b(2), 0.f, 1.f, 0.f,
+                c(0), c(1), c(2), 0.f, 0.f, 1.f
+            });
+        } else {
+            patch_vertices.insert(patch_vertices.end(), {
+                a(0), a(1), a(2),
+                b(0), b(1), b(2),
+                c(0), c(1), c(2)
+            });
+        }
+    }
+
+    // Sum triangle areas from packed vertices. stride is 6 in wireframe layout and 3 otherwise.
+    double fragment_area(int stride, float max_limit_area) const;
 
     bool is_fragment() const;
 };
@@ -147,18 +172,14 @@ protected:
     // Release the geometry data, release OpenGL VBOs.
     void release_geometry();
     // Finalize the initialization of the geometry, upload the geometry to OpenGL VBO objects
-    // and possibly releasing it if it has been loaded into the VBOs.
+    // and release the CPU vertex storage after it has been loaded into the VBOs.
     void finalize_vertices();
-    // Finalize the initialization of the indices, upload the indices to OpenGL VBO objects
-    // and possibly releasing it if it has been loaded into the VBOs.
-    void finalize_triangle_indices();
 
     void clear()
     {
         // BBS
         this->m_vertices_VBO_ids.clear();
-        this->m_triangle_indices_VBO_ids.clear();
-        this->m_triangle_indices_sizes.clear();
+        this->m_vertex_counts.clear();
 
         for (TrianglePatch& patch : this->m_triangle_patches)
         {
@@ -168,25 +189,26 @@ protected:
         this->m_triangle_patches.clear();
     }
 
-    [[nodiscard]] inline bool has_VBOs(size_t triangle_indices_idx) const
+    [[nodiscard]] inline bool has_VBOs(size_t patch_idx) const
     {
-        assert(triangle_indices_idx < this->m_triangle_patches.size());
-        return this->m_triangle_indices_VBO_ids[triangle_indices_idx] != 0;
+        assert(patch_idx < this->m_vertices_VBO_ids.size());
+        return this->m_vertices_VBO_ids[patch_idx] != 0;
     }
 
     //std::vector<float>          m_patch_vertices;
     std::vector<TrianglePatch>  m_triangle_patches;
 
-    // When the triangle indices are loaded into the graphics card as Vertex Buffer Objects,
-    // the above mentioned std::vectors are cleared and the following variables keep their original length.
-    std::vector<size_t>         m_triangle_indices_sizes;
+    // When the vertices are loaded into the graphics card as Vertex Buffer Objects,
+    // the CPU vertex storage is released and these counts keep the original vertex totals.
+    std::vector<size_t>         m_vertex_counts;
+    // 6 floats per vertex in wireframe layout, 3 otherwise. Set when patches are packed.
+    int                         m_patch_vertex_stride{ 3 };
 
     // IDs of the Vertex Array Objects, into which the geometry has been loaded.
     // Zero if the VBOs are not sent to GPU yet.
     unsigned int                m_vertices_VAO_id{ 0 };
     //unsigned int                m_vertices_VBO_id{ 0 };
     std::vector<unsigned int>   m_vertices_VBO_ids;
-    std::vector<unsigned int>   m_triangle_indices_VBO_ids;
 
     std::vector<ColorRGBA> m_ebt_colors;
     bool                   m_live_brush_colors { false };

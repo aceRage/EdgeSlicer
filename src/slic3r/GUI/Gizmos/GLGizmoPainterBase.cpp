@@ -1696,6 +1696,22 @@ void TriangleSelectorGUI::update_render_data()
 }
 
 // BBS
+double TrianglePatch::fragment_area(int stride, float max_limit_area) const
+{
+    double total_area = 0.f;
+    const std::vector<float>& vertices = this->patch_vertices;
+    for (size_t i = 0; i < vertices.size(); i += size_t(3 * stride)) {
+        const float* v = vertices.data() + i;
+        stl_vertex v0(v[0], v[1], v[2]);
+        stl_vertex v1(v[stride], v[stride + 1], v[stride + 2]);
+        stl_vertex v2(v[2 * stride], v[2 * stride + 1], v[2 * stride + 2]);
+        total_area += std::abs((v0 - v1).cross(v0 - v2).norm()) / 2;
+        if (total_area >= max_limit_area)
+            break;
+    }
+    return total_area;
+}
+
 bool TrianglePatch::is_fragment() const
 {
     return this->area < TriangleSelectorPatch::gap_area;
@@ -1765,14 +1781,15 @@ void TriangleSelectorPatch::render(ImGuiWrapper* imgui, const Transform3d& matri
 void TriangleSelectorPatch::update_triangles_per_type()
 {
     //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", enter");
+    bool using_wireframe = (m_need_wireframe && wxGetApp().plater()->is_wireframe_enabled() && wxGetApp().plater()->is_show_wireframe()) ? true : false;
+    m_patch_vertex_stride = using_wireframe ? 6 : 3;
+
     m_triangle_patches.resize(m_ebt_colors.size());
     for (int i = 0; i < m_triangle_patches.size(); i++) {
         auto& patch = m_triangle_patches[i];
         patch.type = (EnforcerBlockerType)i;
-        patch.triangle_indices.reserve(m_triangles.size() / 3);
+        patch.patch_vertices.reserve((m_triangles.size() / 3) * 3 * size_t(m_patch_vertex_stride));
     }
-
-    bool using_wireframe = (m_need_wireframe && wxGetApp().plater()->is_wireframe_enabled() && wxGetApp().plater()->is_show_wireframe()) ? true : false;
 
     for (auto& triangle : m_triangles) {
         if (!triangle.valid() || triangle.is_split())
@@ -1782,34 +1799,9 @@ void TriangleSelectorPatch::update_triangles_per_type()
         if (state < 0 || state >= int(m_triangle_patches.size()))
             continue;
         auto& patch = m_triangle_patches[state];
-        //patch.triangle_indices.insert(patch.triangle_indices.end(), triangle.verts_idxs.begin(), triangle.verts_idxs.end());
-        for (int i = 0; i < 3; ++i) {
-            int j = triangle.verts_idxs[i];
-            int index = using_wireframe?int(patch.patch_vertices.size()/6) : int(patch.patch_vertices.size()/3);
-            //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: i=%2%, j=%3%, index=%4%, v[%5%,%6%,%7%]")%__LINE__%i%j%index%m_vertices[j].v(0)%m_vertices[j].v(1)%m_vertices[j].v(2);
-            patch.patch_vertices.emplace_back(m_vertices[j].v(0));
-            patch.patch_vertices.emplace_back(m_vertices[j].v(1));
-            patch.patch_vertices.emplace_back(m_vertices[j].v(2));
-            if (using_wireframe) {
-                if (i == 0) {
-                    patch.patch_vertices.emplace_back(1.0);
-                    patch.patch_vertices.emplace_back(0.0);
-                    patch.patch_vertices.emplace_back(0.0);
-                }
-                else if (i == 1) {
-                    patch.patch_vertices.emplace_back(0.0);
-                    patch.patch_vertices.emplace_back(1.0);
-                    patch.patch_vertices.emplace_back(0.0);
-                }
-                else {
-                    patch.patch_vertices.emplace_back(0.0);
-                    patch.patch_vertices.emplace_back(0.0);
-                    patch.patch_vertices.emplace_back(1.0);
-                }
-            }
-            patch.triangle_indices.emplace_back( index);
-        }
-        //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: state=%2%, vertice size=%3%, triangle size %4%")%__LINE__%state%patch.patch_vertices.size()%patch.triangle_indices.size();
+        const auto& v = triangle.verts_idxs;
+        patch.append_triangle(m_vertices[v[0]].v, m_vertices[v[1]].v, m_vertices[v[2]].v, using_wireframe);
+        //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: state=%2%, vertice size=%3%")%__LINE__%state%patch.patch_vertices.size();
     }
     //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format("exit");
 }
@@ -1832,7 +1824,8 @@ void TriangleSelectorPatch::update_triangles_per_patch()
     auto [neighbors, neighbors_propagated] = this->precompute_all_neighbors();
     std::vector<bool>  visited(m_triangles.size(), false);
 
-    bool using_wireframe = (m_need_wireframe && wxGetApp().plater()->is_wireframe_enabled() && wxGetApp().plater()->is_show_wireframe()) ? true : false; 
+    bool using_wireframe = (m_need_wireframe && wxGetApp().plater()->is_wireframe_enabled() && wxGetApp().plater()->is_show_wireframe()) ? true : false;
+    m_patch_vertex_stride = using_wireframe ? 6 : 3;
 
     auto get_all_touching_triangles = [this](int facet_idx, const Vec3i32& neighbors, const Vec3i32& neighbors_propagated) -> std::vector<int> {
         assert(facet_idx != -1 && facet_idx < int(m_triangles.size()));
@@ -1848,28 +1841,6 @@ void TriangleSelectorPatch::update_triangles_per_patch()
                 touching_triangles.emplace_back(neighbor_idx);
 
         return touching_triangles;
-    };
-
-    auto calc_fragment_area = [this](const TrianglePatch& patch, float max_limit_area, int stride) {
-        double total_area = 0.f;
-        const std::vector<int>& ti = patch.triangle_indices;
-        /*for (int i = 0; i < ti.size() / 3; i++) {
-            total_area += std::abs((m_vertices[ti[i]].v - m_vertices[ti[i + 1]].v)
-                .cross(m_vertices[ti[i]].v - m_vertices[ti[i + 2]].v).norm()) / 2;
-            if (total_area >= max_limit_area)
-                break;
-        }*/
-        const std::vector<float>& vertices = patch.patch_vertices;
-        for (int i = 0; i < ti.size(); i+=3) {
-            stl_vertex v0(vertices[ti[i] * stride], vertices[ti[i] * stride + 1], vertices[ti[i] * stride + 2]);
-            stl_vertex v1(vertices[ti[i + 1] * stride], vertices[ti[i + 1] * stride + 1], vertices[ti[i + 1] * stride + 2]);
-            stl_vertex v2(vertices[ti[i + 2] * stride], vertices[ti[i + 2] * stride + 1], vertices[ti[i + 2] * stride + 2]);
-            total_area += std::abs((v0 - v1).cross(v0 - v2).norm()) / 2;
-            if (total_area >= max_limit_area)
-                break;
-        }
-
-        return total_area;
     };
 
     int start_facet_idx = 0;
@@ -1892,33 +1863,8 @@ void TriangleSelectorPatch::update_triangles_per_patch()
             assert(!m_triangles[current_facet].is_split());
 
             if (!visited[current_facet]) {
-                Triangle& triangle = m_triangles[current_facet];
-                for (int i = 0; i < 3; ++i) {
-                    int j = triangle.verts_idxs[i];
-                    int index = using_wireframe?int(patch.patch_vertices.size()/6) : int(patch.patch_vertices.size()/3);
-                    patch.patch_vertices.emplace_back(m_vertices[j].v(0));
-                    patch.patch_vertices.emplace_back(m_vertices[j].v(1));
-                    patch.patch_vertices.emplace_back(m_vertices[j].v(2));
-                    if (using_wireframe) {
-                        if (i == 0) {
-                            patch.patch_vertices.emplace_back(1.0);
-                            patch.patch_vertices.emplace_back(0.0);
-                            patch.patch_vertices.emplace_back(0.0);
-                        }
-                        else if (i == 1) {
-                            patch.patch_vertices.emplace_back(0.0);
-                            patch.patch_vertices.emplace_back(1.0);
-                            patch.patch_vertices.emplace_back(0.0);
-                        }
-                        else {
-                            patch.patch_vertices.emplace_back(0.0);
-                            patch.patch_vertices.emplace_back(0.0);
-                            patch.patch_vertices.emplace_back(1.0);
-                        }
-                    }
-                    patch.triangle_indices.emplace_back( index);
-                }
-                //patch.triangle_indices.insert(patch.triangle_indices.end(), triangle.verts_idxs.begin(), triangle.verts_idxs.end());
+                const auto& v = m_triangles[current_facet].verts_idxs;
+                patch.append_triangle(m_vertices[v[0]].v, m_vertices[v[1]].v, m_vertices[v[2]].v, using_wireframe);
                 patch.facet_indices.push_back(current_facet);
 
                 std::vector<int> touching_triangles = get_all_touching_triangles(current_facet, neighbors[current_facet], neighbors_propagated[current_facet]);
@@ -1943,7 +1889,7 @@ void TriangleSelectorPatch::update_triangles_per_patch()
             visited[current_facet] = true;
         }
 
-        patch.area = calc_fragment_area(patch, GapAreaMax, using_wireframe?6:3);
+        patch.area = float(patch.fragment_area(using_wireframe ? 6 : 3, GapAreaMax));
         patch.type = start_facet_state;
         m_triangle_patches.emplace_back(std::move(patch));
      }
@@ -1978,7 +1924,7 @@ void TriangleSelectorPatch::update_render_data()
             update_triangles_per_patch();
         else
             update_triangles_per_type();
-        this->finalize_triangle_indices();
+        this->finalize_vertices();
 
         m_paint_changed = false;
     }
@@ -1988,10 +1934,9 @@ void TriangleSelectorPatch::update_render_data()
     //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", exit");
 }
 
-void TriangleSelectorPatch::render(int triangle_indices_idx, bool show_wireframe)
+void TriangleSelectorPatch::render(int patch_idx, bool show_wireframe)
 {
-    assert(triangle_indices_idx < this->m_triangle_indices_VBO_ids.size());
-    assert(this->m_triangle_patches.size() == this->m_triangle_indices_VBO_ids.size());
+    assert(this->has_VBOs(patch_idx));
 #if !SLIC3R_OPENGL_ES
     if (OpenGLManager::get_gl_info().is_core_profile()) {
 #endif // !SLIC3R_OPENGL_ES
@@ -1999,10 +1944,10 @@ void TriangleSelectorPatch::render(int triangle_indices_idx, bool show_wireframe
 #if !SLIC3R_OPENGL_ES
     }
 #endif // !SLIC3R_OPENGL_ES
-    //assert(this->m_vertices_VBO_id != 0);
     assert(this->m_triangle_patches.size() == this->m_vertices_VBO_ids.size());
-    assert(this->m_vertices_VBO_ids[triangle_indices_idx] != 0);
-    assert(this->m_triangle_indices_VBO_ids[triangle_indices_idx] != 0);
+    assert(this->m_vertices_VBO_ids[patch_idx] != 0);
+    assert(patch_idx < int(this->m_vertex_counts.size()));
+    assert(this->m_vertex_counts[patch_idx] > 0);
 
     GLShaderProgram *shader = wxGetApp().get_current_shader();
     if (shader == nullptr)
@@ -2016,7 +1961,7 @@ void TriangleSelectorPatch::render(int triangle_indices_idx, bool show_wireframe
     }
 #endif // !SLIC3R_OPENGL_ES
     // the following binding is needed to set the vertex attributes
-    glsafe(::glBindBuffer(GL_ARRAY_BUFFER, this->m_vertices_VBO_ids[triangle_indices_idx]));
+    glsafe(::glBindBuffer(GL_ARRAY_BUFFER, this->m_vertices_VBO_ids[patch_idx]));
     const GLint position_id = shader->get_attrib_location("v_position");
     if (position_id != -1) {
         if (show_wireframe) {
@@ -2036,12 +1981,9 @@ void TriangleSelectorPatch::render(int triangle_indices_idx, bool show_wireframe
         }
     }
 
-    // Render using the Vertex Buffer Objects.
-    if (this->m_triangle_indices_sizes[triangle_indices_idx] > 0) {
-        glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, this->m_triangle_indices_VBO_ids[triangle_indices_idx]));
-        glsafe(::glDrawElements(GL_TRIANGLES, GLsizei(this->m_triangle_indices_sizes[triangle_indices_idx]), GL_UNSIGNED_INT, nullptr));
-        glsafe(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-        //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: triangle_indices_idx %2%, bind indices vbo, buffer id %3%")%__LINE__%triangle_indices_idx%this->m_triangle_indices_VBO_ids[triangle_indices_idx];
+    // Vertices are packed in draw order, so no element buffer is needed.
+    if (this->m_vertex_counts[patch_idx] > 0) {
+        glsafe(::glDrawArrays(GL_TRIANGLES, 0, GLsizei(this->m_vertex_counts[patch_idx])));
     }
 
     if (position_id != -1)
@@ -2075,28 +2017,12 @@ void TriangleSelectorPatch::release_geometry()
         glsafe(::glDeleteBuffers(1, &vertice_VBO_id));
         vertice_VBO_id = 0;
     }
-    for (auto& triangle_indices_VBO_id : m_triangle_indices_VBO_ids) {
-        glsafe(::glDeleteBuffers(1, &triangle_indices_VBO_id));
-        triangle_indices_VBO_id = 0;
-    }
     this->clear();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: released geometry")%__LINE__;
 }
 
 void TriangleSelectorPatch::finalize_vertices()
-{
-    /*assert(m_vertices_VBO_id == 0);
-    if (!this->m_patch_vertices.empty()) {
-        glsafe(::glGenBuffers(1, &this->m_vertices_VBO_id));
-        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, this->m_vertices_VBO_id));
-        glsafe(::glBufferData(GL_ARRAY_BUFFER, this->m_patch_vertices.size() * sizeof(float), this->m_patch_vertices.data(), GL_STATIC_DRAW));
-        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
-        this->m_patch_vertices.clear();
-    }*/
-}
-
-void TriangleSelectorPatch::finalize_triangle_indices()
 {
 #if !SLIC3R_OPENGL_ES
     if (OpenGLManager::get_gl_info().is_core_profile()) {
@@ -2106,31 +2032,23 @@ void TriangleSelectorPatch::finalize_triangle_indices()
     }
 #endif // !SLIC3R_OPENGL_ES
     m_vertices_VBO_ids.resize(m_triangle_patches.size());
-    m_triangle_indices_VBO_ids.resize(m_triangle_patches.size());
-    m_triangle_indices_sizes.resize(m_triangle_patches.size());
-    assert(std::all_of(m_triangle_indices_VBO_ids.cbegin(), m_triangle_indices_VBO_ids.cend(), [](const auto& ti_VBO_id) { return ti_VBO_id == 0; }));
+    m_vertex_counts.resize(m_triangle_patches.size());
 
+    const int stride = m_patch_vertex_stride;
+    assert(stride == 3 || stride == 6);
     for (size_t buffer_idx = 0; buffer_idx < m_triangle_patches.size(); ++buffer_idx) {
         std::vector<float>& patch_vertices = m_triangle_patches[buffer_idx].patch_vertices;
-        if (!patch_vertices.empty()) {
-            glsafe(::glGenBuffers(1, &m_vertices_VBO_ids[buffer_idx]));
-            glsafe(::glBindBuffer(GL_ARRAY_BUFFER, m_vertices_VBO_ids[buffer_idx]));
-            glsafe(::glBufferData(GL_ARRAY_BUFFER, patch_vertices.size() * sizeof(float), patch_vertices.data(), GL_STATIC_DRAW));
-            glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
-            //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: buffer_idx %2%, vertices size %3%, buffer id %4%")%__LINE__%buffer_idx%patch_vertices.size()%m_vertices_VBO_ids[buffer_idx];
-            patch_vertices.clear();
-        }
+        if (patch_vertices.empty())
+            continue;
 
-        std::vector<int>& triangle_indices = m_triangle_patches[buffer_idx].triangle_indices;
-        m_triangle_indices_sizes[buffer_idx] = triangle_indices.size();
-        if (!triangle_indices.empty()) {
-            glsafe(::glGenBuffers(1, &m_triangle_indices_VBO_ids[buffer_idx]));
-            glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_triangle_indices_VBO_ids[buffer_idx]));
-            glsafe(::glBufferData(GL_ELEMENT_ARRAY_BUFFER, triangle_indices.size() * sizeof(int), triangle_indices.data(), GL_STATIC_DRAW));
-            glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-            //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: buffer_idx %2%, vertices size %3%, buffer id %4%")%__LINE__%buffer_idx%triangle_indices.size()%m_triangle_indices_VBO_ids[buffer_idx];
-            triangle_indices.clear();
-        }
+        assert(patch_vertices.size() % (size_t(3) * size_t(stride)) == 0);
+        m_vertex_counts[buffer_idx] = patch_vertices.size() / size_t(stride);
+        glsafe(::glGenBuffers(1, &m_vertices_VBO_ids[buffer_idx]));
+        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, m_vertices_VBO_ids[buffer_idx]));
+        glsafe(::glBufferData(GL_ARRAY_BUFFER, patch_vertices.size() * sizeof(float), patch_vertices.data(), GL_STATIC_DRAW));
+        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
+        //BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: buffer_idx %2%, vertices size %3%, buffer id %4%")%__LINE__%buffer_idx%patch_vertices.size()%m_vertices_VBO_ids[buffer_idx];
+        std::vector<float>().swap(patch_vertices);
     }
 
 #if !SLIC3R_OPENGL_ES
