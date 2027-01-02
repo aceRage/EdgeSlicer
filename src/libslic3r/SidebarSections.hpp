@@ -219,6 +219,33 @@ int toolbars_top(const std::array<std::vector<Covered>, 2> &covered, int view_wi
 // less than `enough` of the width is free beside them. Never in the upper third of the view.
 int panels_bottom(const std::array<std::vector<Covered>, 2> &covered, int view_width, int view_height, int top, int enough);
 
+// Preview's legend and layers slider belong to the right edge of the view. To the left one when Process is docked at the right with
+// every compact column beside it: then nothing covers the left edge. It follows from where the sections are alone, not from heights
+// or window sizes, so folding a section never sends them across the view.
+bool preview_panels_left(const Arrangement &arrangement, const Placements &places);
+
+struct Span
+{
+    int  top{ 0 };
+    int  bottom{ 0 };
+    int  height() const { return bottom - top; }
+    bool operator==(const Span &o) const { return top == o.top && bottom == o.bottom; }
+};
+// The highest free part of an edge of the view above `bottom`. A column at the other edge is in the way as well when it leaves less
+// than `enough` of the width.
+Span free_edge(const std::array<std::vector<Covered>, 2> &covered, Side side, int view_width, int bottom, int enough);
+
+// Where the legend and the layers slider are, from top to bottom: at the edge in the free part of it when that is `need` high.
+struct PreviewPanels
+{
+    bool left{ false };
+    bool fits{ true }; // no: beside the columns, or at the left the whole height
+    Span span;
+};
+// `now`: the last answer. Having found room they keep it until `slack` of `need` is missing, so that they do not jump at the limit.
+PreviewPanels preview_panels(const std::array<std::vector<Covered>, 2> &covered, bool left, int view_width, int bottom, int enough, int need, int slack,
+                             const PreviewPanels &now);
+
 // What letting go at this place does. `may_dock` false: always a window (a key is held).
 Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene);
 // `window`: where a window opens. `compact` as in the scene of the drop. False: nothing changed.

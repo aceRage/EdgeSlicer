@@ -349,6 +349,23 @@ bool button_with_pos(ImTextureID user_texture_id, const ImVec2 &size, const ImVe
     return pressed;
 }
 
+PopupArea::PopupArea(float top, float bottom)
+{
+    ImGuiViewport &view = *ImGui::GetMainViewport();
+    m_pos               = view.Pos;
+    m_size              = view.Size;
+    const float end     = std::min(m_pos.y + m_size.y, bottom);
+    view.Pos.y          = std::max(m_pos.y, top);
+    view.Size.y         = std::max(0.f, end - view.Pos.y);
+}
+
+PopupArea::~PopupArea()
+{
+    ImGuiViewport &view = *ImGui::GetMainViewport();
+    view.Pos            = m_pos;
+    view.Size           = m_size;
+}
+
 ImGuiWrapper::ImGuiWrapper()
 {
     ImGui::CreateContext();
