@@ -116,6 +116,10 @@ static Selected selected_printer(PresetBundle& bundle, const std::string& model)
         take_lan(lan);
         return s;
     }
+    // One that only the Snapmaker account leads to has no card in the list, and no other printer stands in for it.
+    U1Printers::Row account_u1;
+    if (U1Printers::picked_on_account(model, account_u1))
+        return s;
     const AppConfig*     app = wxGetApp().app_config;
     if (app != nullptr && PrintHostDevices::send_flow_for(model, app->get("use_new_connect") == "true") == PrintHostDevices::SendFlow::SnapmakerConnect) {
         // The U1 the Device tab is connected to: its LAN card, by address or (over the cloud) by serial.

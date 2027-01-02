@@ -91,6 +91,9 @@ bool picked_on_account(const std::string& printer_model, Row& out);
 // The [multiace] setting that holds the multiACE address a person typed: one per printer picked on the Device tab by its
 // address ("host_<serial>"), and "host" for everything else.
 std::string multiace_host_key();
+// That address: `stored` reads the setting of a key. A printer only seen on the network had none of its own before, so
+// what stands under "host" still counts for it, unless that is another U1's.
+std::string multiace_typed(const std::function<std::string(const std::string& key)>& stored);
 
 // Its toolheads as the filament sync dialog takes them (named as the Device page's own report is, SSWCP.cpp), an empty one
 // as "NONE", and as the nozzle sync takes them: one size per toolhead, "" = not reported; empty when none is.

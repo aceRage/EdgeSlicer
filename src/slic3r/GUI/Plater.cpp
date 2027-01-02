@@ -2651,7 +2651,7 @@ static std::vector<std::string> multiace_addresses(const std::vector<PrintHostDe
             sources[1] = SnapmakerLan::address_of(picked);
     } catch (...) {}
     if (app_cfg != nullptr) {
-        sources[0] = app_cfg->get("multiace", U1Printers::multiace_host_key());
+        sources[0] = U1Printers::multiace_typed([app_cfg](const std::string& key) { return app_cfg->get("multiace", key); });
         for (const DeviceInfo& d : app_cfg->get_devices())
             if (d.connected && (d.model_name.empty() || PrintHostDevices::is_snapmaker_u1_model(d.model_name)))
                 sources.push_back(d.ip);

@@ -216,6 +216,22 @@ std::string multiace_host_key()
     return at_address(device_pick(), picked) ? "host_" + picked.id : std::string("host");
 }
 
+std::string multiace_typed(const std::function<std::string(const std::string& key)>& stored)
+{
+    const std::string    key   = multiace_host_key();
+    const std::string    typed = stored(key);
+    SnapmakerLan::Device picked, added;
+    if (!typed.empty() || !at_address(device_pick(), picked) || SnapmakerLan::by_ip_find("sm:" + picked.id, added))
+        return typed;
+    const std::string before = stored("host");
+    const std::string host   = SnapmakerLan::host_of(before);
+    for (const std::vector<SnapmakerLan::Device>& list : { SnapmakerLan::by_ip_devices(), SnapmakerLan::devices() })
+        for (const SnapmakerLan::Device& d : list)
+            if (!d.ip.empty() && d.ip == host && !boost::iequals(d.id, picked.id))
+                return {};
+    return before;
+}
+
 std::vector<FilamentData> machine_filaments(const std::vector<SnapmakerLan::Toolhead>& heads)
 {
     std::vector<FilamentData> out;

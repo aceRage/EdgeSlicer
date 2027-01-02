@@ -14,6 +14,8 @@
 
 #include <boost/filesystem.hpp>
 
+#include <map>
+
 using namespace Slic3r;
 using namespace Slic3r::GUI;
 using namespace Slic3r::GUI::U1DeviceTab;
@@ -143,6 +145,9 @@ TEST_CASE("U1 Device tab: the picker", "[U1DeviceTab]")
             CHECK(alone.rows.empty());
             CHECK(alone.id == "sm:FAKE0002");
         }
+        // The version before had a row for the account itself, and no pick for it.
+        for (const char* old : { "", "account" })
+            CHECK(picker({ rows[0] }, old, "", AccountState::SigningIn).id == "sm:FAKE0001");
         // The account has answered, or nobody is signed in: it is not there.
         for (const auto state : { AccountState::Out, AccountState::Ready })
             CHECK(picker({ rows[0] }, "sm:FAKE0002", "", state).id == "sm:FAKE0001");
@@ -281,7 +286,6 @@ TEST_CASE("U1 Device tab: a printer with an address never goes through the accou
         CHECK(silent["online"] == false);
         CHECK(silent["way"] == "lan");
         CHECK(silent["instead"] == true);
-        CHECK_FALSE(refusal_of([&] { serve(session, ways, account, ask("sm:FAKE0001", "command", { { "action", "home" }, { "confirmed", true } }), nullptr); }).empty());
         CHECK(fake.broker->connections() == 0);
     }
     SECTION("back at its address: the network again")
@@ -319,6 +323,8 @@ TEST_CASE("U1 Device tab: a silent printer goes through the account once a perso
     SECTION("for this printer, until another is picked")
     {
         Lists::add("FAKE0001", port_of_nobody());
+        CHECK_FALSE(refusal_of([&] { serve(session, ways, account, ask("sm:FAKE0001", "command", { { "action", "home" }, { "confirmed", true } }), nullptr); }).empty());
+        CHECK(fake.broker->connections() == 0);
         ways.choose_account("sm:FAKE0001");
         const json r = read();
         CHECK(r["online"] == true);
@@ -361,6 +367,14 @@ TEST_CASE("U1 Device tab: what else follows the printer shown", "[U1DeviceTab]")
     REQUIRE(attic);
     CHECK(garage->ways == U1Printers::WAY_ACCOUNT);
     CHECK(attic->ways == (U1Printers::WAY_LAN | U1Printers::WAY_ACCOUNT));
+
+    // The multiACE address typed before, when the printer was not picked by its address.
+    std::map<std::string, std::string> kept { { "host", "192.0.2.77:8088" } };
+    const auto typed = [&] { return U1Printers::multiace_typed([&](const std::string& key) { return kept[key]; }); };
+    U1Printers::set_device_pick("sm:FAKE0002");
+    CHECK(typed() == "192.0.2.77:8088");
+    kept["host_FAKE0002"] = "192.0.2.78";
+    CHECK(typed() == "192.0.2.78");
 
     SnapmakerLan::Device device;
     U1Printers::Row      found;

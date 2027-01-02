@@ -50,7 +50,7 @@ Picker picker(const std::vector<U1Printers::Row>& rows, const std::string& store
         out.rows.push_back({ rows[i].id, labels[i] + (stale ? " \xC2\xB7 " + _u8L("not refreshed") : std::string()) });
     }
     const std::string waiting = waiting_for(account);
-    const bool        held    = stored.size() > 3 && U1Printers::find(rows, stored) == nullptr && !waiting.empty();
+    const bool        held    = stored.size() > 3 && stored.compare(0, 3, "sm:") == 0 && U1Printers::find(rows, stored) == nullptr && !waiting.empty();
     if (held) {
         if (!rows.empty()) // alone there is nothing to choose, and the page says it
             out.rows.push_back({ stored, waiting });
