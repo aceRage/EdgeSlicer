@@ -1319,7 +1319,7 @@ bool IMSlider::render(int canvas_width, int canvas_height, float top_inset, bool
         ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, 0.8f * (canvas_height - top_inset));
         if (low) {
             const float top     = top_inset + 0.1f * (canvas_height - top_inset);
-            const float buttons = (2.0f * ONE_LAYER_BUTTON_SIZE.y + ONE_LAYER_MARGIN.y) * m_scale;
+            const float buttons = 2.0f * (ONE_LAYER_BUTTON_SIZE.y + ONE_LAYER_MARGIN.y) * m_scale;
             size.y              = std::min(size.y, canvas_height - buttons - top);
             imgui.set_next_window_pos(canvas_width, top, ImGuiCond_Always, 1.0f, 0.0f);
         } else
