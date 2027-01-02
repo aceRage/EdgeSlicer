@@ -2,9 +2,13 @@
 
 #include "I18N.hpp"
 #include "GUI.hpp"
+#include "SnapmakerAccount.hpp"
 #include "../Utils/PrintHostDevices.hpp"
 #include "FilamentColorUtils.hpp"
 #include "libslic3r/NozzleSync.hpp"
+
+#include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 
 #include <algorithm>
 #include <map>
@@ -37,9 +41,50 @@ std::vector<Row> rows()
     for (Row& r : out) {
         SnapmakerLan::Status st;
         if (SnapmakerLan::cached_status(r.lan, st))
-            r.presence = st.online ? Presence::Online : Presence::Offline;
+            set_lan_presence(r, st.online);
     }
+    join_account(out, SnapmakerAccount::cached_printers());
     return out;
+}
+
+void set_lan_presence(Row& row, bool online)
+{
+    row.presence = online ? Presence::Online : (row.ways & WAY_ACCOUNT) && row.account_online ? Presence::Unknown : Presence::Offline;
+}
+
+void join_account(std::vector<Row>& rows, const std::vector<SnapmakerAccount::CloudPrinter>& printers)
+{
+    std::vector<Row> out, online, offline;
+    const auto known = [&printers](const Row& r) {
+        return std::find_if(printers.begin(), printers.end(), [&r](const auto& p) { return boost::iequals(p.serial, r.serial); });
+    };
+    for (Row r : rows) {
+        if (!(r.ways & WAY_LAN))
+            continue;
+        const auto p     = known(r);
+        const bool there = p != printers.end();
+        r.ways           = there ? WAY_LAN | WAY_ACCOUNT : WAY_LAN;
+        r.account_serial = there ? p->serial : std::string();
+        r.account_online = there && p->online;
+        if (r.presence == Presence::Offline)
+            set_lan_presence(r, false);
+        out.push_back(std::move(r));
+    }
+    for (const SnapmakerAccount::CloudPrinter& p : printers) {
+        if (std::any_of(out.begin(), out.end(), [&p](const Row& r) { return boost::iequals(p.serial, r.serial); }))
+            continue;
+        Row r;
+        r.id = "sm:" + p.serial;
+        r.serial = r.account_serial = p.serial;
+        r.name           = p.name;
+        r.ways           = WAY_ACCOUNT;
+        r.account_online = p.online;
+        r.presence       = p.online ? Presence::Online : Presence::Offline;
+        (p.online ? online : offline).push_back(std::move(r));
+    }
+    out.insert(out.end(), online.begin(), online.end());
+    out.insert(out.end(), offline.begin(), offline.end());
+    rows = std::move(out);
 }
 
 const Row* find(const std::vector<Row>& rows, const std::string& id)
@@ -156,14 +201,18 @@ static std::function<Clock::time_point()> s_now;
 
 static Clock::time_point now() { return s_now ? s_now() : Clock::now(); }
 
+// One printer, however its serial number is spelled.
+static std::string key_of(const std::string& serial) { return boost::to_upper_copy(serial); }
+
 static bool closed(const std::string& serial)
 {
     const auto it = s_slots.find(serial);
     return it != s_slots.end() && (it->second.sending || now() < it->second.until);
 }
 
-std::unique_ptr<Hold> take(const std::string& serial)
+std::unique_ptr<Hold> take(const std::string& of)
 {
+    const std::string           serial = key_of(of);
     std::lock_guard<std::mutex> lock(s_mutex);
     if (!serial.empty()) {
         if (closed(serial))
@@ -176,7 +225,7 @@ std::unique_ptr<Hold> take(const std::string& serial)
 bool held(const std::string& serial)
 {
     std::lock_guard<std::mutex> lock(s_mutex);
-    return closed(serial);
+    return closed(key_of(serial));
 }
 
 Hold::~Hold()

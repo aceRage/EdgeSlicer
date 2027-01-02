@@ -52,6 +52,10 @@ public:
     // The printers' notify_file_pull_progress params, with the serial each came from; nullptr stops it.
     // Called on another thread.
     virtual void watch_pull(std::function<void(const std::string& serial, const nlohmann::json& params)> on_progress) = 0;
+    // Whether the printer's news can be heard, made so again when the connection was lost meanwhile. Blocks.
+    virtual bool keep_watch() { return true; }
+    // Why the last request was not sent or not answered, in words for the person; "" = nothing to add.
+    virtual std::string why() { return std::string(); }
 };
 
 // The Device tab's session when it goes through the Snapmaker cloud, bound to the host object it is now;
@@ -153,15 +157,30 @@ struct Limits
     long long total_ms { 18 * 60 * 1000 };
 };
 
+// What a caller may ask of a send besides the usual.
+struct Options
+{
+    bool start { true }; // false: the file goes to the printer and nothing is started, whatever the printer is doing
+    std::function<bool()> cancelled;     // asked between the steps and while the printer fetches the file; true ends the send
+    // Right before the file leaves this PC: true = it goes another way after all, and nothing is sent here.
+    std::function<bool()> another_way;
+    // A start that was not confirmed: look at the printer before saying so (follow_count times). It was idle before, so a
+    // print of this file is this one.
+    bool look_after_start { false };
+};
+
 struct Outcome
 {
     bool ok { false };
+    bool cancelled { false };   // Options::cancelled ended it, before the start
+    bool another_way { false }; // Options::another_way took it
     // The session went away or is another printer's now, before the start went out: nothing was started,
     // the job goes back to Waiting.
     bool returned { false };
     // The start went out and was not confirmed. Never repeated by itself.
     bool start_in_doubt { false };
     bool on_printer { false };  // the printer has the file
+    bool left { false };        // the file has left this PC
     std::string error;
     std::string filename;       // the printer's name for it
     std::string printer_state;
@@ -176,7 +195,7 @@ std::string not_ready(const State& state, const std::string& name);
 // download is asked for and before the start; every request names the serial again. `on_arrived` runs
 // once the printer has the file.
 Outcome run_print(const Job& job, Session& session, Storage& storage, const Progress& progress, const std::function<void()>& on_arrived = {},
-                  const Limits& limits = {});
+                  const Limits& limits = {}, const Options& options = {});
 
 } // namespace SnapmakerCloudRoute
 } // namespace GUI

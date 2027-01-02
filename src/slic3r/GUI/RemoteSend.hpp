@@ -144,6 +144,11 @@ struct Prepared
     bool                                          cloud { false };
     std::string                                   cloud_serial, cloud_note;
     std::shared_ptr<SnapmakerCloudRoute::Session> cloud_session;
+    // The desktop's send through the Snapmaker account (U1AccountSend): where the file is stored (unset: the account the
+    // Device tab is signed in to), and the last question before it leaves this PC: true = the printer answers at its
+    // address (`lan`), so it goes there instead, over the LAN and as any LAN send; a text in `refusal` ends the send.
+    std::shared_ptr<SnapmakerCloudRoute::Storage> cloud_storage;
+    std::function<bool(std::string& refusal)>     lan_is_back;
     // The printer preset's unload_filaments_at_end, for a Snapmaker tool changer. The flag cannot
     // ride in the G-code (the firmware refuses print_task_config commands while it is printing),
     // so it goes with the print start as END_UNLOAD_FILAMENT.

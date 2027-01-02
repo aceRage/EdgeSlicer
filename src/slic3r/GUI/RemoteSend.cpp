@@ -2779,16 +2779,19 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
     sink.done(true, "", result);
 }
 
-// The same printer through the Device tab's Snapmaker cloud session (Work List PR 12): a person's Start only.
-static void run_snapmaker_cloud(std::shared_ptr<Prepared> p, Sink& sink, json& result)
+// The same printer through the Snapmaker cloud: the Device tab's session (Work List PR 12), a person's Start only, or the
+// account's own (U1AccountSend). False: nothing was sent, and the send goes on over the LAN.
+static bool run_snapmaker_cloud(std::shared_ptr<Prepared> p, Sink& sink, json& result, U1SendGate::Hold& hold)
 {
-    std::shared_ptr<SnapmakerCloudRoute::Storage> storage;
-    auto stored = std::make_shared<std::shared_ptr<SnapmakerCloudRoute::Storage>>();
-    if (on_main([stored]() { *stored = SnapmakerCloudRoute::live_storage(); })) storage = *stored;
-    if (!storage || !p->cloud_session || p->mode != "print") {
+    std::shared_ptr<SnapmakerCloudRoute::Storage> storage = p->cloud_storage;
+    if (!storage) {
+        auto stored = std::make_shared<std::shared_ptr<SnapmakerCloudRoute::Storage>>();
+        if (on_main([stored]() { *stored = SnapmakerCloudRoute::live_storage(); })) storage = *stored;
+    }
+    if (!storage || !p->cloud_session || (p->mode != "print" && !p->cloud_storage)) {
         sink.done(false, !storage ? "nobody is signed in to the Snapmaker account on the Device tab, so nothing was sent" : "the Snapmaker cloud route only starts prints",
                   result);
-        return;
+        return true;
     }
     SnapmakerCloudRoute::Job job;
     job.serial         = p->cloud_serial;
@@ -2796,24 +2799,43 @@ static void run_snapmaker_cloud(std::shared_ptr<Prepared> p, Sink& sink, json& r
     job.path           = p->upload.source_path.string();
     job.filename       = p->lan_filename;
     job.mapping_script = result.value("mapping_script", std::string());
-    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: sending a Work List job through the Snapmaker cloud session";
+    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: sending " << (p->cloud_storage ? "a plate through the Snapmaker account" : "a Work List job through the Snapmaker cloud session");
+    SnapmakerCloudRoute::Limits  limits;
+    SnapmakerCloudRoute::Options options;
+    std::string                  refusal;
+    options.start            = p->mode == "print";
+    options.cancelled        = p->cancelled;
+    options.look_after_start = p->cloud_storage != nullptr;
+    if (p->lan_is_back)
+        options.another_way = [&]() { return p->lan_is_back(refusal) || !refusal.empty(); };
+    if (p->cloud_storage)
+        limits.follow_ms = p->look_every_ms;
     const SnapmakerCloudRoute::Outcome out = SnapmakerCloudRoute::run_print(
         job, *p->cloud_session, *storage, [&sink](int pct, const std::string& text) { sink.progress(pct, text); },
-        [&]() { archive_sent(p, job.path, result); });
+        [&]() { archive_sent(p, job.path, result); }, limits, options);
+    if (out.another_way) {
+        if (refusal.empty())
+            return false;
+        sink.done(false, refusal, result);
+        return true;
+    }
+    // A start nobody confirmed, or one that was accepted and not seen printing yet: it may still be about to.
+    if (out.start_in_doubt || (out.ok && options.start && out.printer_state != "printing" && out.printer_state != "paused"))
+        hold.linger();
     // Only once the start went out: a job that comes back to Waiting is sent again.
-    if (out.ok || out.start_in_doubt) deduct_spoolman(p, result);
+    if (options.start && (out.ok || out.start_in_doubt)) deduct_spoolman(p, result);
     if (!out.filename.empty()) result["filename"] = out.filename; // the job is followed by the printer's own name for it
     if (!out.printer_state.empty()) result["printer_state"] = out.printer_state;
     result["file_on_printer"] = out.on_printer;
     if (out.start_in_doubt) result["start_in_doubt"] = true;
     if (out.returned) result["returned"] = true;
-    if (out.ok) {
-        result["uploaded"] = true;
-        if (!p->history_uid.empty())
-            PlateHistoryRecorder::upgrade(p->plate, p->history_uid, PlateHistory::Action::SentAndStarted);
-    }
-    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: Snapmaker cloud send " << (out.ok ? "started" : out.returned ? "went back to Waiting" : out.start_in_doubt ? "is in doubt" : "failed");
+    if (out.ok || (p->cloud_storage && out.on_printer)) result["uploaded"] = true;
+    result["left"] = out.left;
+    if (out.ok && options.start && !p->history_uid.empty())
+        PlateHistoryRecorder::upgrade(p->plate, p->history_uid, PlateHistory::Action::SentAndStarted);
+    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: Snapmaker cloud send " << (out.ok ? options.start ? "started" : "uploaded" : out.cancelled ? "cancelled" : out.returned ? "went back to Waiting" : out.start_in_doubt ? "is in doubt" : "failed");
     sink.done(out.ok, out.error, result);
+    return true;
 }
 
 // A Snapmaker on the LAN: upload with print=false, then - for a print - the toolhead mapping and
@@ -2865,8 +2887,14 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
         return;
     }
     if (p->cloud) {
-        run_snapmaker_cloud(p, sink, result);
-        return;
+        if (run_snapmaker_cloud(p, sink, result, *hold))
+            return;
+        // The printer answers at its address: from here on a LAN send like any other, under the same gate.
+        BOOST_LOG_TRIVIAL(warning) << "RemoteSend: the printer answers on the LAN, so the file goes there";
+        p->cloud              = false;
+        p->history_connection = "snapmaker_lan";
+        result["route"]       = "lan";
+        result["url"]         = SnapmakerLan::base_url(p->lan);
     }
     std::string error;
     // The send was decided on a status up to a few seconds old: ask once more, uncached, before a
