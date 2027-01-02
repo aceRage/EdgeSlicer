@@ -109,6 +109,7 @@
 #include "libslic3r/Format/AMF.hpp"
 //#include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/SharedProjectCopy.hpp"
 #include "libslic3r/ProjectSwapGuard.hpp"
 #include "ProjectStrip.hpp"
 #include "libslic3r/CustomModels.hpp"
@@ -30588,6 +30589,96 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     picking_thumbnails.clear();
 
     return ret;
+}
+
+bool Plater::write_shared_project_copy(const boost::filesystem::path& output_path, const boost::filesystem::path& work_folder, std::string& error)
+{
+    error.clear();
+    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
+    if (preset_bundle == nullptr || is_loading_project()) {
+        error = "EdgeSlicer is still loading a project";
+        return false;
+    }
+    if (inside_snapshot_capture()) {
+        error = "EdgeSlicer is changing the project; try again";
+        return false;
+    }
+    if (only_gcode_mode()) {
+        error = "a G-code file is open, not a project";
+        return false;
+    }
+    if (!OpenGLManager::get_gl_info().is_detected()) { // the pictures of the plates come from it
+        error = "export_3mf_copy() needs the 3D view, which is not ready yet"; // OrcaSlicer's text
+        return false;
+    }
+
+    // What the copy must not contain, wherever somebody typed it: in start G-code, in notes, in a name.
+    SharedProjectCopy::PrivateValues values;
+    values.add_home(into_u8(wxGetHomeDir()));
+    values.add_app_config(*wxGetApp().app_config);
+    for (const Preset& printer : preset_bundle->printers())
+        values.add_config(printer.config);
+    values.add_config(preset_bundle->printers.get_edited_preset().config);
+    values.add_config(preset_bundle->project_config);
+    for (const PhysicalPrinter& printer : preset_bundle->physical_printers)
+        values.add_config(printer.config);
+    if (DeviceManager* devices = wxGetApp().getDeviceManager()) {
+        // All of them, also the ones that are off or not bound now.
+        for (const auto* list : {&devices->userMachineList, &devices->localMachineList})
+            for (const auto& [id, machine] : *list) {
+                values.add(id);
+                if (machine != nullptr) {
+                    values.add_address(machine->dev_ip);
+                    values.add(machine->get_access_code());
+                }
+            }
+    }
+    if (NetworkAgent* agent = wxGetApp().getAgent(); agent != nullptr && agent->is_user_login())
+        values.add(agent->get_user_id());
+
+    wxBusyCursor wait;
+
+    // Pictures of their own: the plates keep theirs.
+    const int                  plate_count = p->partplate_list.get_plate_count();
+    std::vector<ThumbnailData> pictures(size_t(plate_count) * 4);
+    SharedProjectCopy::Params  params;
+    for (int i = 0; i < plate_count; ++i) {
+        ThumbnailData*         own = &pictures[size_t(i) * 4];
+        const ThumbnailsParams with_bed{{}, false, true, true, true, i};
+        const ThumbnailsParams without_bed{{}, false, true, false, true, i};
+        const unsigned int     w = THUMBNAIL_SIZE_3MF.first, h = THUMBNAIL_SIZE_3MF.second;
+        p->generate_thumbnail(own[0], w, h, with_bed, Camera::EType::Ortho);
+        p->generate_thumbnail(own[1], w, h, with_bed, Camera::EType::Ortho, false, false, true);
+        p->generate_thumbnail(own[2], w, h, without_bed, Camera::EType::Ortho, true, false);
+        p->generate_thumbnail(own[3], w, h, without_bed, Camera::EType::Ortho, true, true);
+        params.thumbnails.push_back(&own[0]);
+        params.no_light_thumbnails.push_back(&own[1]);
+        params.top_thumbnails.push_back(&own[2]);
+        params.pick_thumbnails.push_back(&own[3]);
+    }
+
+    const DynamicPrintConfig config = preset_bundle->full_config_secure();
+    std::vector<Preset*>     project_presets = preset_bundle->get_current_project_embedded_presets();
+    ScopeGuard               release([&]() {
+        for (Preset* preset : project_presets)
+            delete preset;
+        release_PlateData_list(params.plates);
+    });
+    p->partplate_list.store_to_3mf_structure(params.plates, false);
+    const std::string printer_model_id = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+    const std::string nozzle_diameters = config.has("nozzle_diameter") ? ConfigOptionFloats(effective_nozzle_diameters(config)).serialize() :
+                                                                         std::string();
+    for (PlateData* plate : params.plates) {
+        plate->printer_model_id = printer_model_id;
+        plate->nozzle_diameters = nozzle_diameters;
+    }
+
+    params.model  = &p->model;
+    params.config = &config;
+    params.project_presets.assign(project_presets.begin(), project_presets.end());
+    params.path        = into_u8(from_path(output_path));
+    params.work_folder = into_u8(from_path(work_folder));
+    return SharedProjectCopy::store(params, values, error);
 }
 
 void Plater::publish_project()

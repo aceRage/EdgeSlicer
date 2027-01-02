@@ -3,6 +3,16 @@
 Advertised as `orca.api_version` / `k_orca_api_version`. Plugins declare
 `requires-orca-api` in PEP 723 metadata; a requirement newer than this build is refused.
 
+## Calls that differ from OrcaSlicer
+
+- `orca.host.plater().export_3mf_copy(path)` (Windows): same signature, `None` on success, `ValueError`
+  for a path that does not end in `.3mf`, `RuntimeError` when the copy cannot be written. In EdgeSlicer
+  the user is asked first (`PermissionError` on a no, while the plugin loads and in a slicing step), and
+  the copy has no printer logins, addresses, serial numbers, account ids, local folders, print history or
+  attached files. Save it in `orca.host.plugin.storage()` or the temp folder; there it is removed
+  when the helper stops. Read it before the plugin ends, or rename it to keep it. On macOS and Linux the
+  call raises `PermissionError`. See "Copies of the open project" in docs/HLSD/plugin-permissions.md.
+
 ## Edge extensions (not part of the advertised version)
 
 Feature-test these with `hasattr`, not `orca.api_version`:

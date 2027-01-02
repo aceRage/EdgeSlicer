@@ -311,6 +311,8 @@ public:
 		}
 	}
 
+	// Every section with its keys and values.
+	const std::map<std::string, std::map<std::string, std::string>>& sections() const { return m_storage; }
 	bool                has_section(const std::string &section) const
 		{ return m_storage.find(section) != m_storage.end(); }
 	const std::map<std::string, std::string>& get_section(const std::string &section) const

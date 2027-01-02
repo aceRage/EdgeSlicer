@@ -78,6 +78,38 @@ TEST_CASE("The printer identity keys are real settings and banned from the G-cod
     CHECK(print_config_def.get("hub_token") == nullptr);
 }
 
+// A project copy for a plugin (Format/SharedProjectCopy.hpp) also leaves out what belongs to this computer.
+TEST_CASE("Every setting that looks like a path, a command or a plugin stays out of shared project copies", "[Config][PrinterIdentity]")
+{
+    // The names look like one of them, the values are not: how a tool moves, a picture's size and so on.
+    const std::set<std::string> plain{};
+    size_t found = 0;
+    for (const auto &[key, def] : print_config_def.options) {
+        bool looks = false;
+        for (const char *part : {"_path", "path_", "script", "post_process", "plugin", "url", "bed_custom", "folder", "directory"})
+            looks = looks || key.find(part) != std::string::npos;
+        if (!looks || (def.type != coString && def.type != coStrings))
+            continue;
+        ++found;
+        INFO(key << ": add it to shared_copy_excluded_keys(), or to plain here when it names nothing of this computer");
+        CHECK(is_shared_copy_excluded_key(key) != (plain.count(key) != 0));
+    }
+    CHECK(found >= 6);
+    for (const std::string &key : shared_copy_excluded_keys()) {
+        INFO(key);
+        CHECK(print_config_def.get(key) != nullptr);
+    }
+    for (const std::string &key : printer_identity_keys()) {
+        INFO(key);
+        CHECK(is_secret_config_key(key));
+        CHECK(is_shared_copy_excluded_key(key));
+    }
+    for (const char *key : {"layer_height", "machine_start_gcode", "filament_notes", "printer_model"}) {
+        INFO(key);
+        CHECK_FALSE(is_shared_copy_excluded_key(key));
+    }
+}
+
 TEST_CASE("The G-code settings block carries no printer identity", "[Config][PrinterIdentity][gcode_dump]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();

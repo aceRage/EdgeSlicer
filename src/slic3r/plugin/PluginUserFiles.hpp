@@ -10,6 +10,10 @@
 //    that can write this one file and nothing else.
 //  - The sliced files of the open project (Orca plugins look for them in %TEMP%/orcaslicer_model),
 //    read only, handed over the same way.
+//  - A copy of the open project as a 3MF (orca.host.plater().export_3mf_copy()), after the user said yes
+//    for this plugin. EdgeSlicer makes it in its own folder, without printer logins and the like
+//    (libslic3r/Format/SharedProjectCopy.hpp), and hands over a handle that can only read it. Where the
+//    bytes go then is subject to the same rules as any other file the plugin writes.
 //
 // Everything is decided here, on the EdgeSlicer side, from EdgeSlicer's own records: the helper only
 // names a path. Windows only; elsewhere every call is refused and the helper does not make any.
@@ -21,6 +25,7 @@
 
 #include <boost/filesystem/path.hpp>
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -34,6 +39,7 @@ inline constexpr const char* k_method_remove     = "host.files.remove";
 inline constexpr const char* k_method_stat       = "host.files.stat";
 inline constexpr const char* k_method_slice_list = "host.files.slice_list";
 inline constexpr const char* k_method_slice_open = "host.files.slice_open";
+inline constexpr const char* k_method_project    = "host.files.project_copy";
 bool is_files_method(const std::string& method);
 // True when the call may end in a question, so the helper waits for the person.
 bool may_ask(const std::string& method);
@@ -66,6 +72,12 @@ struct FolderQuestion
     bool        once       = true;  // false: "Allow once" would change nothing (the call is over)
 };
 
+struct ProjectQuestion
+{
+    std::string plugin_key;
+    std::string plugin_name;
+};
+
 enum class FolderAnswer { Deny, Once, Always };
 
 // Called on the worker thread that serves the plugin; implementations marshal to the UI themselves.
@@ -81,6 +93,15 @@ public:
     virtual std::string slice_folder()                                                              = 0;
     // Tells the user, without waiting, that a folder they allowed cannot be opened to the sandbox.
     virtual void report_left_out(const std::string& plugin_name, const std::vector<std::string>& folders) = 0;
+    // May the plugin have copies of the open project?
+    virtual FolderAnswer ask_project(const ProjectQuestion&) { return FolderAnswer::Deny; }
+    // Writes the copy to path (UTF-8); work_folder is a name for a folder it may use meanwhile. False with
+    // the reason for the plugin, and no file, when there is no project to copy now.
+    virtual bool write_project_copy(const std::string& /*path*/, const std::string& /*work_folder*/, std::string& error)
+    {
+        error = "EdgeSlicer runs without its window";
+        return false;
+    }
 };
 FilesUi& gui_files_ui();
 void     set_files_ui_for_testing(FilesUi* ui);
@@ -116,7 +137,11 @@ struct FilesOutcome
 //   permissions reach the path and the helper opens it itself.
 // make_folder: {path}; rename: {path, to, replace}; remove: {path}; stat: {path};
 // slice_list: {} -> {files: [{name, size, mtime}]}; slice_open: {name} -> {handle}.
+// project_copy: {} -> {handle, size}. The file is gone when the last handle to it is closed.
 FilesOutcome run_files_call(const FilesCall& call);
+
+// The largest project copy that is handed over, 0 for the normal limit.
+void set_project_copy_limit_for_testing(std::uint64_t bytes);
 
 // ---- what is remembered ----------------------------------------------------------------------------
 

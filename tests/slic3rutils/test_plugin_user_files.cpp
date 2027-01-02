@@ -11,6 +11,7 @@
 #include <slic3r/plugin/HostedPluginImport.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
+#include <slic3r/plugin/PluginImportStaging.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginPreferences.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
@@ -48,6 +49,9 @@ TEST_CASE("Plugin user files: refused where the mode is not built", "[PluginUser
     call.args   = {{"path", "/tmp/x"}, {"mode", "w"}};
     CHECK_FALSE(pf::run_files_call(call).ok);
     CHECK(pf::user_folders().folders.empty());
+    call.method = pf::k_method_project;
+    call.args   = nlohmann::json::object();
+    CHECK(pf::run_files_call(call).error.find("on Windows only") != std::string::npos);
 }
 
 #else
@@ -83,6 +87,9 @@ struct FakeUi : pf::FilesUi
     std::function<void(pf::FolderAnswer)>      later_done;
     std::string                                slices;
     Strings                                    left_out;
+    std::vector<pf::ProjectQuestion>           project_asked;
+    std::string                                project_bytes = "PK a made up 3mf", project_error;
+    int                                        written = 0;
 
     bool             can_ask() override { return window; }
     pf::FolderAnswer ask(const pf::FolderQuestion& q) override
@@ -104,6 +111,19 @@ struct FakeUi : pf::FilesUi
     {
         std::lock_guard<std::mutex> lock(mutex);
         left_out = folders;
+    }
+    pf::FolderAnswer ask_project(const pf::ProjectQuestion& q) override
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        project_asked.push_back(q);
+        return answer;
+    }
+    bool write_project_copy(const std::string& path, const std::string&, std::string& error) override
+    {
+        write_bytes(path, project_error.empty() ? project_bytes : "half a file");
+        error = project_error;
+        ++written;
+        return error.empty();
     }
 };
 
@@ -594,6 +614,12 @@ try:
 except Exception as e:
     AT_LOAD["save"] = type(e).__name__
 
+try:
+    orca.host.plater().export_3mf_copy(os.path.join(orca.host.plugin.storage(), "at_load.3mf"))
+    AT_LOAD["copy"] = "saved"
+except Exception as e:
+    AT_LOAD["copy"] = type(e).__name__
+
 orca.request_permissions(fs_read=[os.path.join(tempfile.gettempdir(), "orcaslicer_model", "*")])
 
 class FilesProbe(orca.script.ScriptPluginCapabilityBase):
@@ -710,7 +736,7 @@ TEST_CASE("Plugin user files: a sandboxed plugin saves in Downloads with plain P
                        "r = [os.path.isdir(D), os.path.exists(D + r'\\theirs.txt'), pathlib.Path(D).is_dir()]",
                        "r = os.path.expanduser('~')"});
     INFO(out.dump());
-    CHECK(out[0] == json{{"save", "PermissionError"}});
+    CHECK(out[0]["save"] == "PermissionError");
     CHECK(out[1] == "PermissionError");
     CHECK(out[2] == "PermissionError");
     CHECK(out[3] == json::array({true, false, true}));
@@ -929,6 +955,215 @@ TEST_CASE("Plugin user files: without the sandbox nothing is asked, and orcaslic
     for (int i = 0; i < 100 && fs::exists(copy.parent_path().parent_path()); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     CHECK_FALSE(fs::exists(copy.parent_path().parent_path()));
+}
+
+// ---- copies of the open project --------------------------------------------------------------------
+
+TEST_CASE("Plugin project copy: a question, a handle that only reads, and nothing left behind", "[PluginUserFiles][PluginProjectCopy]")
+{
+    ScopedDataDir data("projectcopy-answers");
+    UserFolders   user("projectcopy-answers");
+    static int    section = 0; // questions and copies of the last minute are counted per plugin
+    Caller        plugin("ProjectCopy_" + std::to_string(++section));
+    const auto    copy = [&] { return plugin.run(pf::k_method_project, json::object()); };
+    const auto    left = [&] {
+        std::size_t n = 0;
+        if (fs::exists(plugin_import::staging_root()))
+            for (const auto& e : fs::directory_iterator(plugin_import::staging_root()))
+                n += e.path().filename().string().rfind("copy-", 0) == 0;
+        return n;
+    };
+
+    SECTION("once holds for the run, and the file goes with the handle")
+    {
+        user.ui.answer             = pf::FolderAnswer::Once;
+        const pf::FilesOutcome one = copy();
+        INFO(one.error);
+        REQUIRE(one.ok);
+        REQUIRE(user.ui.project_asked.size() == 1);
+        CHECK(user.ui.project_asked[0].plugin_name == "Probe " + plugin.key);
+        CHECK(one.value["size"] == user.ui.project_bytes.size());
+        const HANDLE h = handle_of(one);
+        REQUIRE(h != nullptr);
+        std::string text(64, '\0');
+        DWORD       got = 0;
+        CHECK(::ReadFile(h, text.data(), DWORD(text.size()), &got, nullptr));
+        CHECK(text.substr(0, got) == user.ui.project_bytes);
+        CHECK_FALSE(::WriteFile(h, "x", 1, &got, nullptr));
+        ::CloseHandle(h);
+        CHECK(left() == 0);
+
+        const pf::FilesOutcome two = copy();
+        CHECK(two.ok);
+        ::CloseHandle(handle_of(two));
+        CHECK(user.ui.project_asked.size() == 1);
+
+        pf::begin_run(plugin.key);
+        user.ui.answer = pf::FolderAnswer::Deny;
+        CHECK(refused(copy().error));
+        CHECK(user.ui.project_asked.size() == 2);
+        CHECK(refused(copy().error)); // the No holds for the run
+        CHECK(user.ui.project_asked.size() == 2);
+        CHECK(user.ui.written == 2);
+    }
+    SECTION("no question while loading, in a slicing step, without a window, or while another is open")
+    {
+        user.ui.answer          = pf::FolderAnswer::Once;
+        plugin.call.during_load = true;
+        CHECK(refused(copy().error));
+        plugin.call.during_load     = false;
+        plugin.call.may_block_on_ui = false;
+        const std::string why       = copy().error;
+        CHECK(refused(why));
+        CHECK(why.find("slicing step") != std::string::npos);
+        plugin.call.may_block_on_ui = true;
+        user.ui.window              = false;
+        CHECK(refused(copy().error));
+        user.ui.window = true;
+        CHECK(user.ui.project_asked.empty());
+
+        // From the folder question of the same plugin.
+        std::string inner;
+        user.ui.while_open = [&] { inner = copy().error; };
+        CHECK(plugin.save(user.downloads / "a.stl", "x") == "");
+        CHECK(refused(inner));
+        CHECK(user.ui.project_asked.empty());
+        CHECK(user.ui.written == 0);
+    }
+    SECTION("the questions count together with the ones about folders")
+    {
+        for (int i = 0; i < 3; ++i) {
+            fs::create_directories(user.downloads / std::to_string(i));
+            CHECK(refused(plugin.save(user.downloads / std::to_string(i) / "a.stl", "x")));
+        }
+        CHECK(refused(copy().error));
+        CHECK(user.ui.project_asked.empty());
+    }
+    SECTION("without the sandbox there is no question, and the other refusals stay")
+    {
+        plugin.call.unconfined     = true;
+        const pf::FilesOutcome one = copy();
+        CHECK(one.ok);
+        ::CloseHandle(handle_of(one));
+        plugin.call.may_block_on_ui = false;
+        CHECK(refused(copy().error));
+        CHECK(user.ui.project_asked.empty());
+    }
+    SECTION("a copy that could not be made is an error with its reason, and leaves no file")
+    {
+        user.ui.answer        = pf::FolderAnswer::Once;
+        user.ui.project_error = "a G-code file is open, not a project";
+        const pf::FilesOutcome o = copy();
+        CHECK_FALSE(o.ok);
+        CHECK(o.error == user.ui.project_error);
+        CHECK(left() == 0);
+        user.ui.project_error.clear();
+        pf::set_project_copy_limit_for_testing(4);
+        const pf::FilesOutcome big = copy();
+        pf::set_project_copy_limit_for_testing(0);
+        CHECK_FALSE(big.ok);
+        CHECK(big.error == "the project is too large to hand over");
+        CHECK(left() == 0);
+    }
+    SECTION("so many copies in a minute, also over runs and a new helper")
+    {
+        plugin.call.unconfined = true;
+        int made               = 0;
+        for (int i = 0; i < 25; ++i) {
+            const pf::FilesOutcome o = copy();
+            made += o.ok;
+            if (o.ok)
+                ::CloseHandle(handle_of(o));
+            pf::begin_run(plugin.key);
+            pf::forget(plugin.key);
+        }
+        CHECK(made == 20);
+        CHECK(refused(copy().error));
+    }
+}
+
+TEST_CASE("Plugin project copy: a sandboxed plugin exports and reads the 3MF with the calls of published plugins",
+          "[PluginUserFiles][PluginProjectCopy][PluginIpc][Python][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    HostedFixture fx("projectcopy");
+    if (!fx.plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    fx.user.ui.project_bytes = std::string(3 * 1024 * 1024 + 7, 'm') + "end"; // more than one piece
+    const std::string size   = std::to_string(fx.user.ui.project_bytes.size());
+    REQUIRE(fx.load());
+
+    const std::string ask = "orca.host.plater().export_3mf_copy(ST + r'\\p.3mf')";
+    json              out = fx.run({"r = AT_LOAD['copy']", ask, "r = os.path.exists(ST + r'\\p.3mf')", ask});
+    INFO(out.dump());
+    CHECK(out[0] == "PermissionError"); // while it loads
+    CHECK(out[1] == "PermissionError"); // the answer is No
+    CHECK(out[2] == false);
+    CHECK(out[3] == "PermissionError");
+    CHECK(fx.user.ui.project_asked.size() == 1);
+
+    fx.user.ui.answer = pf::FolderAnswer::Once;
+    out               = fx.run({
+        "r = orca.host.plater().export_3mf_copy(ST + r'\\p.3mf') is None and os.path.getsize(ST + r'\\p.3mf')",
+        "r = open(ST + r'\\p.3mf', 'rb').read()[-3:].decode()",
+        "orca.host.plater().export_3mf_copy(path=os.path.join(tempfile.mkdtemp(), 'T.3MF')); r = 'temp'",
+        "orca.host.plater().export_3mf_copy(ST + r'\\p.zip')",
+        "orca.host.plater().export_3mf_copy('')",
+        "orca.host.plater().export_3mf_copy(ST + r'\\missing\\p.3mf')",
+        "orca.host.plater().export_3mf_copy(r'C:\\Windows\\p.3mf')",
+        "orca.host.plater().export_3mf_copy(ST + r'\\kept.3mf'); os.rename(ST + r'\\kept.3mf', ST + r'\\mine.3mf'); r = 1",
+        "orca.host.plater().export_3mf_copy(ST + r'\\edited.3mf'); r = open(ST + r'\\edited.3mf', 'ab').write(b'x')",
+        "r = orca.host.plater().export_3mf_copy(D + r'\\down.3mf')",
+        "try:\n    orca.host.plater().export_3mf_copy(ST + r'\\p.zip')\nexcept ValueError as e:\n    r = str(e)"});
+    INFO(out.dump());
+    CHECK(out[0].dump() == size);
+    CHECK(out[1] == "end");
+    CHECK(out[2] == "temp");
+    CHECK(out[3] == "ValueError");
+    CHECK(out[4] == "ValueError");
+    CHECK(out[5] == "RuntimeError");
+    CHECK(out[6] == "PermissionError");
+    CHECK(out[7] == 1);
+    CHECK(out[8] == 1);
+    CHECK(out[9].is_null());
+    CHECK(out[10] == "export_3mf_copy() needs a path ending in .3mf");
+    CHECK(fx.user.ui.project_asked.size() == 2);
+    CHECK(fx.user.ui.asked.size() == 1); // Downloads, by the rules for any file
+    CHECK(fs::file_size(fx.user.downloads / "down.3mf") == fx.user.ui.project_bytes.size());
+    CHECK_FALSE(fx.permissions().project_copy);
+
+    // A reason from EdgeSlicer arrives as OrcaSlicer's kind of error; its own text about the 3D view as it is.
+    fx.user.ui.answer        = pf::FolderAnswer::Always;
+    fx.user.ui.project_error = "export_3mf_copy() needs the 3D view, which is not ready yet";
+    const std::string catches = "try:\n    " + ask + "\nexcept RuntimeError as e:\n    r = str(e)";
+    out                       = fx.run({catches});
+    CHECK(out[0] == fx.user.ui.project_error);
+    fx.user.ui.project_error = "a G-code file is open, not a project";
+    out                      = fx.run({catches});
+    CHECK(out[0].get<std::string>().rfind("Failed to write ", 0) == 0);
+    CHECK(out[0].get<std::string>().find(fx.user.ui.project_error) != std::string::npos);
+    fx.user.ui.project_error.clear();
+    CHECK(fx.permissions().project_copy);
+    CHECK(fx.user.ui.project_asked.size() == 3); // Always: not asked again
+
+    // The helper stops: its copies go, what the plugin made of them stays.
+    const fs::path storage = fx.storage();
+    CHECK(fs::exists(storage / "p.3mf"));
+    PluginManager::instance().unload_plugin(k_plugin);
+    plugin_ipc::PluginHostClient::instance().shutdown();
+    for (int i = 0; i < 100 && fs::exists(storage / "p.3mf"); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK_FALSE(fs::exists(storage / "p.3mf"));
+    CHECK(fs::exists(storage / "mine.3mf"));
+    CHECK(fs::exists(storage / "edited.3mf"));
+    CHECK(fs::exists(fx.user.downloads / "down.3mf"));
+
+    // Taken back on the Permissions page.
+    PluginPermissionMutation take;
+    take.project_copy = false;
+    REQUIRE(PluginManager::instance().mutate_plugin_permissions(k_plugin, take));
+    CHECK_FALSE(fx.permissions().project_copy);
 }
 
 #endif // _WIN32

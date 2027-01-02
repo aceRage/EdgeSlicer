@@ -104,8 +104,9 @@ nlohmann::json build_permissions_payload(const PluginPermissions& permissions)
     payload["full_access"]    = permissions.full_access;
     payload["network_public_https"] = permissions.network_public_https;
 #ifdef _WIN32 // what they allow is not built elsewhere (PluginUserFiles.hpp); without the key the dialog has no row
-    payload["fs_save"]     = permissions.fs_save;
-    payload["slice_files"] = permissions.slice_files;
+    payload["fs_save"]      = permissions.fs_save;
+    payload["slice_files"]  = permissions.slice_files;
+    payload["project_copy"] = permissions.project_copy;
 #endif
     return payload;
 }
@@ -173,7 +174,8 @@ PermissionMutationParse parse_permission_mutation(const nlohmann::json& payload,
     const std::vector<std::string>* entries = nullptr;
     const PluginPermissionCategory  bucket  = category_from_name(category, entries, stored);
 
-    if (category == "full_access" || category == "threading" || category == "network_public_https" || category == "slice_files") {
+    if (category == "full_access" || category == "threading" || category == "network_public_https" || category == "slice_files" ||
+        category == "project_copy") {
         if (operation != "set" || !payload.contains("value") || !payload.at("value").is_boolean()) {
             result.error = _L("Invalid permission save request.");
             return result;
@@ -186,6 +188,8 @@ PermissionMutationParse parse_permission_mutation(const nlohmann::json& payload,
             result.mutation.threading = enabled;
         } else if (category == "slice_files") {
             result.mutation.slice_files = enabled;
+        } else if (category == "project_copy") {
+            result.mutation.project_copy = enabled;
         } else {
             result.mutation.network_public_https = enabled;
         }

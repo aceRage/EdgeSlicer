@@ -135,8 +135,9 @@ execute worker, so they cannot pop a permission dialog off the UI thread.
   lifecycle events (256 per plugin, the oldest page message dropped first) and go only to the
   helper process that opened the window; when that helper is gone its windows are closed.
 - Not bridged: `host.preset_bundle` (and the `orca.host.preset.*` write API, which is not in
-  this Edge build at all), `Plater.export_3mf_copy`, `gl_info`, `selected_printer`. They raise in
-  the helper as before. `host.model` is a snapshot: names, sizes, parts and copies, no meshes or
+  this Edge build at all), `gl_info`, `selected_printer`. They raise in
+  the helper as before. `Plater.export_3mf_copy` goes through the file broker (`host.files.project_copy`),
+  see "Copies of the open project" in docs/HLSD/plugin-permissions.md. `host.model` is a snapshot: names, sizes, parts and copies, no meshes or
   per-object settings.
 - Printer-agent hooks stay unwired. No catalog and no pages.
 

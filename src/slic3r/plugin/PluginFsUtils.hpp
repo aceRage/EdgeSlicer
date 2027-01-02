@@ -47,6 +47,8 @@ struct PluginPermissions
     // The sliced files of the open project, read only (what Orca plugins read in
     // %TEMP%/orcaslicer_model). A JSON boolean; anything else reads as false.
     bool slice_files = false;
+    // Copies of the open project as a 3MF (PluginUserFiles.hpp).
+    bool project_copy = false;
     // Turns auditing off for the whole plugin: every audited event is allowed without a grant or
     // prompt, except the unconditional denied paths (the install-state sidecar, the app config,
     // EdgeSlicer's {data_dir}/plugins UltraNet folder), which stay blocked. Stored as a JSON

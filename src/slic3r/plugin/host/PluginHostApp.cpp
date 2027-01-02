@@ -18,12 +18,16 @@
 #include <slic3r/plugin/PluginImportApi.hpp>
 #include <slic3r/plugin/PluginJsonPy.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/PluginUserFiles.hpp>
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
 #include <slic3r/GUI/OpenGLManager.hpp>
 #include <slic3r/GUI/Plater.hpp>
 
+#include <boost/algorithm/string/predicate.hpp>
+
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -240,9 +244,89 @@ struct PlaterHandle
 // In edge-plugin-host: the plater's state, asked from EdgeSlicer (UI bridge).
 nlohmann::json hosted_plater_state() { return plugin_ipc::call_host("host.plater.state"); }
 
-void export_3mf_copy(PlaterHandle&, const std::string&)
+// EdgeSlicer hands over an open file; its bytes go to the plugin's path with plain Python, so the rules for
+// any file a plugin writes hold for this one (its own folder, the temp folder, a question for Downloads ...).
+constexpr const char* k_save_project_copy = R"PY(
+def save(handle, path):
+    import builtins, os, shutil
+    import _edge_files as host
+    with builtins.open(host.adopt(handle, False, True), "rb") as copy:
+        made = False
+        try:
+            with builtins.open(path, "wb") as out:
+                made = True
+                shutil.copyfileobj(copy, out, 1 << 20)
+        except BaseException:
+            if made:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            raise
+    host.project_copied(os.path.abspath(path))
+)PY";
+
+// orca.host.plater().export_3mf_copy(path), as OrcaSlicer has it: writes the open project to path and
+// returns None; the project keeps its name and its unsaved changes. ValueError for a path without .3mf,
+// PermissionError when the plugin may not have the project or not write there, else RuntimeError.
+void export_3mf_copy(const PlaterHandle&, const std::string& path)
 {
-    throw edge_plugin_api_unavailable("orca.host.Plater.export_3mf_copy");
+    if (!boost::algorithm::iends_with(path, ".3mf"))
+        throw py::value_error("export_3mf_copy() needs a path ending in .3mf");
+
+    nlohmann::json value;
+    std::string    error;
+    if (plugin_ipc::in_child_process()) {
+        try {
+            // call_host's round trip releases the GIL while EdgeSlicer asks the user and writes.
+            value = plugin_ipc::call_host(plugin_files::k_method_project, nlohmann::json::object());
+        } catch (const std::runtime_error& e) {
+            error = e.what();
+        }
+    } else {
+        const std::string plugin_key = PluginAuditManager::instance().current_plugin();
+        if (plugin_key.empty())
+            throw std::runtime_error("export_3mf_copy must be called from a plugin callback");
+        PluginDescriptor descriptor;
+        if (!PluginManager::instance().try_get_plugin_descriptor(plugin_key, descriptor))
+            throw std::runtime_error("plugin is not registered");
+        plugin_files::FilesCall call;
+        call.method          = plugin_files::k_method_project;
+        call.plugin_key      = plugin_key;
+        call.plugin_name     = descriptor.name;
+        call.args            = nlohmann::json::object();
+        call.may_block_on_ui = !plugin_import::ScopedSlicingStep::active();
+        call.during_load     = PluginManager::instance().is_plugin_load_in_progress(plugin_key);
+        call.helper_process  = reinterpret_cast<void*>(std::intptr_t(-1)); // this process (GetCurrentProcess())
+        plugin_files::FilesOutcome outcome;
+        {
+            plugin_host::ScopedGilReleaseIfHeld nogil;
+            outcome = plugin_files::run_files_call(call);
+        }
+        value = std::move(outcome.value);
+        error = outcome.ok ? std::string() : outcome.error;
+    }
+
+    const std::string refused = plugin_files::k_refused_prefix;
+    if (error.compare(0, refused.size(), refused) == 0) {
+        PyErr_SetString(PyExc_PermissionError, ("EdgeSlicer: " + error.substr(refused.size())).c_str());
+        throw py::error_already_set();
+    }
+    if (error.rfind("export_3mf_copy() ", 0) == 0)
+        throw std::runtime_error(error);
+    if (!error.empty() || !value.contains("handle"))
+        throw std::runtime_error("Failed to write " + path + (error.empty() ? "" : ": " + error));
+
+    py::dict scope;
+    scope["__builtins__"] = py::module_::import("builtins");
+    py::exec(k_save_project_copy, scope);
+    try {
+        scope["save"](value["handle"].get<std::uint64_t>(), path);
+    } catch (py::error_already_set& e) {
+        if (e.matches(PyExc_OSError) && !e.matches(PyExc_PermissionError))
+            throw std::runtime_error("Failed to write " + path + ": " + e.what());
+        throw;
+    }
 }
 
 // Raises the outcome of an import refusal as PermissionError, a bad call as ValueError.
@@ -417,7 +501,9 @@ void host_bindings::register_app(py::module_& host)
             });
         })
         .def("export_3mf_copy", &export_3mf_copy, py::arg("path"),
-             "Not available in this Edge build (needs the 3D view thumbnail path).")
+             "Write a copy of the open project to path (a .3mf file). The project keeps its name and its unsaved changes. "
+             "EdgeSlicer asks the user first, and leaves printer logins, addresses, serial numbers, account ids, local folders, "
+             "print history and attached files out of the copy.")
         .def("import_files", &import_files, py::arg("paths"), py::arg("title") = py::none(), py::arg("source") = py::none(),
              "Edge extension: add files from the plugin's storage folder (see orca.host.plugin.downloads_dir()) to the plate. "
              "EdgeSlicer checks them, copies them out and asks the user first. Returns a dict with \"imported\" (names), "

@@ -41,6 +41,8 @@ public:
         const std::string& get_vendor() const;
         const std::string& get_renderer() const;
 
+        // True once init_gl() has asked the context; never queries GL by itself.
+        bool is_detected() const { return m_detected; }
         bool is_mesa() const;
         // True for a core-profile context (no wide lines, no fixed-function state, a VAO must be
         // bound to draw). init_glcontext() asks for the highest forward-compatible core profile first

@@ -1,6 +1,7 @@
-// The GUI side of plugin/PluginUserFiles.hpp: "may this plugin save files in this folder?", the folder of
-// the open project's sliced files, and the note about a folder Windows keeps the sandbox out of. Only
-// built with EDGE_PYTHON_PLUGINS. What may be asked at all is decided before these run.
+// The GUI side of plugin/PluginUserFiles.hpp: "may this plugin save files in this folder?", "may it have a
+// copy of the project?", that copy, the folder of the open project's sliced files, and the note about a
+// folder Windows keeps the sandbox out of. Only built with EDGE_PYTHON_PLUGINS. What may be asked at all
+// is decided before these run.
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -17,6 +18,8 @@
 #include <slic3r/plugin/host/PluginHostUiMarshal.hpp>
 
 #include <boost/log/trivial.hpp>
+
+#include <utility>
 
 #include <wx/sizer.h>
 #include <wx/stattext.h>
@@ -42,11 +45,52 @@ wxString in_lines(const wxString& path, std::size_t width)
 }
 
 // "Don't allow" has the focus, and closing the window means the same.
-class PluginFolderDialog : public MsgDialog
+class PluginQuestionDialog : public MsgDialog
+{
+protected:
+    PluginQuestionDialog(wxWindow* parent, const wxString& title) : MsgDialog(parent, title, wxEmptyString, wxICON_WARNING) {}
+
+    void add_answers(bool once, const wxString& always)
+    {
+        content_sizer->AddSpacer(FromDIP(8));
+        if (once)
+            add_button(wxID_YES, false, _L("Allow once"));
+        add_button(wxID_APPLY, false, always);
+        add_button(wxID_NO, true, _L("Don't allow"));
+        SetEscapeId(wxID_NO);
+        GetSizer()->SetSizeHints(this);
+        Layout();
+        finalize();
+    }
+
+    pf::FolderAnswer answer(bool once)
+    {
+        const int result = ShowModal();
+        return result == wxID_APPLY ? pf::FolderAnswer::Always : result == wxID_YES && once ? pf::FolderAnswer::Once : pf::FolderAnswer::Deny;
+    }
+
+    void add_text(const wxString& text)
+    {
+        auto* t = new wxStaticText(this, wxID_ANY, wxEmptyString);
+        t->SetFont(::Label::Body_13);
+        t->SetLabelText(text); // a name with "&" shows as it is
+        t->Wrap(FromDIP(460));
+        content_sizer->Add(t, 0, wxBOTTOM, FromDIP(8));
+    }
+
+    void add_path(const wxString& path)
+    {
+        auto* t = new wxStaticText(this, wxID_ANY, wxEmptyString);
+        t->SetFont(wxGetApp().code_font());
+        t->SetLabelText(in_lines(path, 52));
+        content_sizer->Add(t, 0, wxBOTTOM | wxLEFT | wxRIGHT, FromDIP(8));
+    }
+};
+
+class PluginFolderDialog : public PluginQuestionDialog
 {
 public:
-    PluginFolderDialog(wxWindow* parent, const pf::FolderQuestion& q)
-        : MsgDialog(parent, _L("A plugin wants to save a file"), wxEmptyString, wxICON_WARNING)
+    PluginFolderDialog(wxWindow* parent, const pf::FolderQuestion& q) : PluginQuestionDialog(parent, _L("A plugin wants to save a file"))
     {
         const wxString plugin = from_u8(q.plugin_name);
         add_text(wxString::Format(q.new_folder ? _L("The plugin \"%s\" wants to make this folder and save files in it:") :
@@ -65,44 +109,29 @@ public:
                                        "Home > Plugins.") :
                            "\n\n" + _L("The plugin can save there the next time it runs. You can remove the folder on the plugin's card in "
                                        "Home > Plugins.")));
-        content_sizer->AddSpacer(FromDIP(8));
-
-        if (q.once)
-            add_button(wxID_YES, false, _L("Allow once"));
-        add_button(wxID_APPLY, false, _L("Always for this folder"));
-        add_button(wxID_NO, true, _L("Don't allow"));
-        SetEscapeId(wxID_NO);
-        GetSizer()->SetSizeHints(this);
-        Layout();
-        finalize();
+        add_answers(q.once, _L("Always for this folder"));
     }
 
     static pf::FolderAnswer ask(wxWindow* parent, const pf::FolderQuestion& q)
     {
-        PluginFolderDialog dlg(parent, q);
-        const int          result = dlg.ShowModal();
-        return result == wxID_APPLY ? pf::FolderAnswer::Always :
-               result == wxID_YES && q.once ? pf::FolderAnswer::Once :
-                                              pf::FolderAnswer::Deny;
+        return PluginFolderDialog(parent, q).answer(q.once);
+    }
+};
+
+class PluginProjectDialog : public PluginQuestionDialog
+{
+public:
+    PluginProjectDialog(wxWindow* parent, const pf::ProjectQuestion& q) : PluginQuestionDialog(parent, _L("A plugin wants a copy of the project"))
+    {
+        add_text(wxString::Format(_L("The plugin \"%s\" wants a copy of the project that is open, as a 3MF file."), from_u8(q.plugin_name)));
+        add_text(_L("The copy has all models, filaments and print settings in it, and your notes and custom G-code."));
+        add_text(_L("EdgeSlicer leaves out printer logins, access codes, addresses and serial numbers, account numbers, the folders on this "
+                    "computer, the print history, and files attached to the project. The open project stays as it is."));
+        add_text(_L("Allow once: until the plugin is run again. Always: until you turn it off on the plugin's card in Home > Plugins."));
+        add_answers(true, _L("Always for this plugin"));
     }
 
-private:
-    void add_text(const wxString& text)
-    {
-        auto* t = new wxStaticText(this, wxID_ANY, wxEmptyString);
-        t->SetFont(::Label::Body_13);
-        t->SetLabelText(text); // a name with "&" shows as it is
-        t->Wrap(FromDIP(460));
-        content_sizer->Add(t, 0, wxBOTTOM, FromDIP(8));
-    }
-
-    void add_path(const wxString& path)
-    {
-        auto* t = new wxStaticText(this, wxID_ANY, wxEmptyString);
-        t->SetFont(wxGetApp().code_font());
-        t->SetLabelText(in_lines(path, 52));
-        content_sizer->Add(t, 0, wxBOTTOM | wxLEFT | wxRIGHT, FromDIP(8));
-    }
+    static pf::FolderAnswer ask(wxWindow* parent, const pf::ProjectQuestion& q) { return PluginProjectDialog(parent, q).answer(true); }
 };
 
 wxWindow* question_parent()
@@ -151,6 +180,45 @@ public:
             const bool       shown = frame != nullptr && frame->IsShown() && !wxGetApp().is_closing();
             done(shown ? PluginFolderDialog::ask(question_parent(), question) : pf::FolderAnswer::Deny);
         });
+    }
+
+    pf::FolderAnswer ask_project(const pf::ProjectQuestion& question) override
+    {
+        try {
+            return plugin_host::run_on_ui_blocking([question]() {
+                const MainFrame* frame = wxGetApp().mainframe;
+                if (frame == nullptr || !frame->IsShown() || wxGetApp().is_closing())
+                    return pf::FolderAnswer::Deny;
+                return PluginProjectDialog::ask(question_parent(), question);
+            });
+        } catch (const std::exception& ex) {
+            BOOST_LOG_TRIVIAL(warning) << "plugin project question not shown: " << ex.what();
+            return pf::FolderAnswer::Deny;
+        }
+    }
+
+    bool write_project_copy(const std::string& path, const std::string& work_folder, std::string& error) override
+    {
+        error = "EdgeSlicer's window is not open";
+        if (wxTheApp == nullptr)
+            return false;
+        try {
+            const std::pair<bool, std::string> result = plugin_host::run_on_ui_blocking([path, work_folder]() {
+                const MainFrame* frame  = wxGetApp().mainframe;
+                Plater*          plater = wxGetApp().plater();
+                if (frame == nullptr || !frame->IsShown() || wxGetApp().is_closing() || plater == nullptr)
+                    return std::make_pair(false, std::string("EdgeSlicer's window is not open"));
+                std::string why;
+                const bool  ok = plater->write_shared_project_copy(into_path(from_u8(path)), into_path(from_u8(work_folder)), why);
+                return std::make_pair(ok, why);
+            });
+            error = result.second;
+            return result.first;
+        } catch (const std::exception& ex) {
+            BOOST_LOG_TRIVIAL(warning) << "plugin project copy: " << ex.what();
+            error = "EdgeSlicer is busy; try again";
+            return false;
+        }
     }
 
     std::string slice_folder() override

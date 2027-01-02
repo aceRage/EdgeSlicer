@@ -1634,6 +1634,17 @@ const std::vector<std::string>& printer_identity_keys();
 bool is_printer_identity_key(const std::string &key);
 void erase_printer_identity(DynamicPrintConfig &config);
 
+// A setting that must never leave EdgeSlicer: printer_identity_keys(), and every key whose name says password, API key,
+// token, secret or access code. A plugin reads no such setting and gets no file with one in it.
+bool is_secret_config_key(const std::string &key);
+
+// What a project copy handed to a plugin (Format/SharedProjectCopy.hpp) leaves out besides the secret keys: settings that
+// hold a path or a command of this computer, and what the user typed into the settings of plugins. A new setting of that
+// kind belongs in this list; tests/libslic3r/test_printer_identity_keys.cpp fails for a name that looks like one.
+const std::vector<std::string>& shared_copy_excluded_keys();
+// True for a secret key, a key of the list above and every setting that names a plugin (ConfigOptionDef::is_plugin_backed()).
+bool is_shared_copy_excluded_key(const std::string &key);
+
 // Keys GCode::append_full_config omits from the G-code config block (printer_identity_keys(),
 // compatible_* lists, filament_colour_type). PluginHostClient::config_snapshot
 // uses the same list. Visual-only keys are banned too via is_gcode_full_config_banned().

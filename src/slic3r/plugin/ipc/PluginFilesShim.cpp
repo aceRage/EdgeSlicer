@@ -8,6 +8,8 @@
 //   orcaslicer_model   Orca plugins look for the sliced G-code in <temp>/orcaslicer_model, in a folder and
 //                      a file named after their own process number. A look there copies the sliced files
 //                      of the open project into such a folder below the helper's temp folder.
+//   export_3mf_copy()  Its file in the plugin's storage is removed when the helper stops, unless the plugin
+//                      changed, moved or replaced it.
 //
 // Nothing here is trusted: EdgeSlicer checks every call again, and without this shim the sandbox refuses
 // the same paths. In an unconfined helper only orcaslicer_model is looked after; files are its own business.
@@ -91,6 +93,70 @@ struct SliceCopies
 };
 std::mutex                         g_slices_mutex;
 std::map<std::string, SliceCopies> g_slices; // under g_slices_mutex
+
+// Copies of the open project the plugin wrote into its storage (orca.host.plater().export_3mf_copy()).
+struct ProjectCopy
+{
+    fs::path                   path;
+    BY_HANDLE_FILE_INFORMATION info{};
+};
+std::mutex               g_copies_mutex;
+std::vector<ProjectCopy> g_copies; // under g_copies_mutex
+fs::path                 g_storage;
+constexpr std::size_t    k_max_project_copies = 1024;
+
+bool file_info(const fs::path& path, DWORD access, HANDLE& h, BY_HANDLE_FILE_INFORMATION& info)
+{
+    h = ::CreateFileW(path.c_str(), access | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                      FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    if (::GetFileInformationByHandle(h, &info) && !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+        return true;
+    ::CloseHandle(h);
+    return false;
+}
+
+void project_copied(const std::string& path)
+{
+    const fs::path file = fs::path(boost::nowide::widen(path)).lexically_normal().make_preferred();
+    if (g_storage.empty())
+        return; // not sandboxed: the plugin's own business
+    const std::wstring folder = g_storage.lexically_normal().make_preferred().wstring() + L"\\";
+    const std::wstring name   = file.wstring();
+    if (name.size() <= folder.size() || ::CompareStringOrdinal(name.c_str(), int(folder.size()), folder.c_str(), int(folder.size()), TRUE) != CSTR_EQUAL)
+        return; // a folder the user allowed: the file is the user's
+    ProjectCopy copy;
+    HANDLE      h = INVALID_HANDLE_VALUE;
+    if (!file_info(file, 0, h, copy.info))
+        return;
+    ::CloseHandle(h);
+    copy.path = file;
+    std::lock_guard<std::mutex> lock(g_copies_mutex);
+    g_copies.erase(std::remove_if(g_copies.begin(), g_copies.end(), [&](const ProjectCopy& c) { return c.path == file; }), g_copies.end());
+    if (g_copies.size() >= k_max_project_copies)
+        g_copies.erase(g_copies.begin());
+    g_copies.push_back(std::move(copy));
+}
+
+void remove_project_copies()
+{
+    std::lock_guard<std::mutex> lock(g_copies_mutex);
+    for (const ProjectCopy& c : g_copies) {
+        HANDLE                     h = INVALID_HANDLE_VALUE;
+        BY_HANDLE_FILE_INFORMATION now{};
+        if (!file_info(c.path, DELETE, h, now))
+            continue;
+        if (now.nFileIndexHigh == c.info.nFileIndexHigh && now.nFileIndexLow == c.info.nFileIndexLow &&
+            now.dwVolumeSerialNumber == c.info.dwVolumeSerialNumber && now.nFileSizeHigh == c.info.nFileSizeHigh &&
+            now.nFileSizeLow == c.info.nFileSizeLow && ::CompareFileTime(&now.ftLastWriteTime, &c.info.ftLastWriteTime) == 0) {
+            FILE_DISPOSITION_INFO gone{TRUE};
+            ::SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof(gone));
+        }
+        ::CloseHandle(h);
+    }
+    g_copies.clear();
+}
 
 std::string random_name()
 {
@@ -557,7 +623,8 @@ void prepare_helper_folders(const SandboxSpec& spec)
     for (const SandboxPath& p : spec.extra_paths) {
         if (!p.own_storage || !p.write)
             continue;
-        const fs::path parent = fs::path(boost::nowide::widen(p.path)) / ".edge-tmp";
+        g_storage             = fs::path(boost::nowide::widen(p.path));
+        const fs::path parent = g_storage / ".edge-tmp";
         ::CreateDirectoryW(parent.c_str(), nullptr);
         const DWORD a = ::GetFileAttributesW(parent.c_str());
         if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT))
@@ -581,6 +648,7 @@ void remove_helper_folders()
 {
     std::size_t removed = 0;
     std::string error;
+    remove_project_copies();
     {
         std::lock_guard<std::mutex> lock(g_slices_mutex);
         for (const auto& [name, s] : g_slices) {
@@ -680,5 +748,6 @@ PYBIND11_EMBEDDED_MODULE(_edge_files, m)
     m.def("call", &Slic3r::plugin_ipc::py_call, py::arg("method"), py::arg("args"));
     m.def("adopt", &Slic3r::plugin_ipc::adopt, py::arg("handle"), py::arg("append"), py::arg("read_only"));
     m.def("slices", &Slic3r::plugin_ipc::refresh_slices, py::arg("name"));
+    m.def("project_copied", &Slic3r::plugin_ipc::project_copied, py::arg("path"));
 }
 #endif

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 21:16-0600\n"
+"POT-Creation-Date: 2027-01-01 22:28-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -62849,6 +62849,9 @@ msgstr ""
 msgid "The print was not started"
 msgstr ""
 
+msgid "Allow once"
+msgstr ""
+
 msgid "A plugin wants to save a file"
 msgstr ""
 
@@ -62881,10 +62884,34 @@ msgid ""
 "on the plugin's card in Home > Plugins."
 msgstr ""
 
-msgid "Allow once"
+msgid "Always for this folder"
 msgstr ""
 
-msgid "Always for this folder"
+msgid "A plugin wants a copy of the project"
+msgstr ""
+
+#, c-format
+msgid ""
+"The plugin \"%s\" wants a copy of the project that is open, as a 3MF file."
+msgstr ""
+
+msgid ""
+"The copy has all models, filaments and print settings in it, and your notes "
+"and custom G-code."
+msgstr ""
+
+msgid ""
+"EdgeSlicer leaves out printer logins, access codes, addresses and serial "
+"numbers, account numbers, the folders on this computer, the print history, "
+"and files attached to the project. The open project stays as it is."
+msgstr ""
+
+msgid ""
+"Allow once: until the plugin is run again. Always: until you turn it off on "
+"the plugin's card in Home > Plugins."
+msgstr ""
+
+msgid "Always for this plugin"
 msgstr ""
 
 #, c-format

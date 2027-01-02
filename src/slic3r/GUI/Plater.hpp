@@ -813,6 +813,13 @@ public:
     int export_3mf(const boost::filesystem::path& output_path = boost::filesystem::path(), SaveStrategy strategy = SaveStrategy::Default, int export_plate_idx = -1, Export3mfProgressFn proFn = nullptr,
                    BambuExport::Report* bambu_report = nullptr);
 
+    // Writes a copy of the open project for a plugin (Format/SharedProjectCopy.hpp): without printer logins, addresses and
+    // serial numbers, account ids, paths of this computer, print history and attached files. The open project stays exactly
+    // as it is: no new name, no change of its unsaved state, its undo steps or its backup. work_folder must not exist yet.
+    // False with a reason in error when there is no project to copy or the file could not be written; then there is no file.
+    // Main thread only.
+    bool write_shared_project_copy(const boost::filesystem::path& output_path, const boost::filesystem::path& work_folder, std::string& error);
+
     //BBS
     void publish_project();
 
