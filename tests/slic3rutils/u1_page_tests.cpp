@@ -365,7 +365,9 @@ TEST_CASE("U1 page: only to the printer that was added, and once", "[U1Page]")
     }
     SECTION("a printer that does not say who it is, or whose serial number is not known") {
         link->answers["machine.system_info"] = Answer::good(json::object());
-        CHECK_FALSE(refusal_of(session, link, "command", yes(home)).empty());
+        CHECK_THAT(refusal_of(session, link, "command", yes(home)), Contains("serial number is not known"));
+        link->answers["machine.system_info"] = Answer::bad(Answer::Kind::Refused, "Unauthorized");
+        CHECK_THAT(refusal_of(session, link, "command", yes(home)), Contains("Unauthorized"));
         link->answers.clear();
         link->m_serial.clear();
         link->answers_as.clear();
@@ -596,4 +598,8 @@ TEST_CASE("The phone's and the Printers tab's commands go only to the LAN Snapma
     CHECK_THAT(other.second, Contains("Another printer"));
     CHECK_FALSE(pause("http://192.0.2.9").first); // composed for an address it no longer has
     CHECK(server.actions().size() == 1);
+    // One that gives no serial number is taken at its address.
+    server.change([](FakeU1Server::Setup& s) { s.serial.clear(); });
+    CHECK(pause().first);
+    CHECK(server.actions().size() == 2);
 }

@@ -118,11 +118,16 @@ Identity identity(Link& link, std::string& why)
     const Answer a = link.request("machine.system_info", json::object(), ASK_S);
     if (!a.ok()) {
         why = why_of(a, link.name());
-        return Identity::Silent;
+        return a.kind == Answer::Kind::Silent ? Identity::Silent : Identity::Unknown;
     }
     const json& info    = at(a.result, "system_info").is_object() ? at(a.result, "system_info") : a.result;
     const json& product = at(info, "product_info").is_object() ? at(info, "product_info") : info;
-    if (!link.serial().empty() && text(at(product, "serial_number")) == link.serial())
+    const std::string serial = text(at(product, "serial_number"));
+    if (serial.empty() || link.serial().empty()) {
+        why = Slic3r::format(_u8L("%1% cannot be told from another printer: its serial number is not known. Nothing is sent to it."), link.name());
+        return Identity::Unknown;
+    }
+    if (serial == link.serial())
         return Identity::Same;
     why = Slic3r::format(_u8L("Another printer answers in the place of %1%, so nothing is sent to it. Add the printer again at its current address."),
                          link.name());

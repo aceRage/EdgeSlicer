@@ -1908,11 +1908,8 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
     sink.done(true, "", result);
 }
 
-// A Snapmaker over Moonraker. The HTTP API the printer serves is the path both a connected printer
-// and one the PC has never connected to can use, so it is tried first; a printer reached only over
-// the Device tab's MQTT socket falls back to that socket's own printer.print.* method.
-// The last thing before a command goes to a Snapmaker on the LAN: the printer at that address says it is the one the
-// command is for. One without a serial number of its own cannot be told apart and is taken at its address, as before.
+// The last thing before a command goes to a Snapmaker on the LAN: no other printer answers at its address. One that gives
+// no serial number cannot be told apart and is taken at its address.
 static bool still_that_printer(const Prepared& p, std::string& error)
 {
     SnapmakerLan::Device d;
@@ -1921,9 +1918,15 @@ static bool still_that_printer(const Prepared& p, std::string& error)
         return false;
     }
     U1LanLink link(d);
-    return link.serial().empty() || U1Page::identity(link, error) == U1Page::Identity::Same;
+    if (link.serial().empty())
+        return true;
+    const U1Page::Identity who = U1Page::identity(link, error);
+    return who == U1Page::Identity::Same || who == U1Page::Identity::Unknown;
 }
 
+// A Snapmaker over Moonraker. The HTTP API the printer serves is the path both a connected printer
+// and one the PC has never connected to can use, so it is tried first; a printer reached only over
+// the Device tab's MQTT socket falls back to that socket's own printer.print.* method.
 static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
 {
     json result;

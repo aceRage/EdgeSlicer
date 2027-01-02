@@ -84,7 +84,12 @@ public:
 };
 
 // Whether the printer that answers is the one `serial` names.
-enum class Identity { Same, Other, Silent };
+enum class Identity {
+    Same,
+    Other,
+    Unknown, // it answers, but gives no serial number, or none is known to compare with
+    Silent,
+};
 Identity identity(Link& link, std::string& why);
 
 // ---- what it has ----
