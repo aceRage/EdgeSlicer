@@ -471,7 +471,9 @@ function drawTask(caps, r, answer) {
   if (answer.name) $('u1-name').textContent = answer.name;
   const message = r ? (r.message === r.said ? '' : r.message) : answer.error;
   $('u1-message').hidden = !message;
-  $('u1-message').textContent = message || '';
+  // Of a printer that does not answer the first line; the connection's own words are in its tip.
+  $('u1-message').textContent = r ? message : (message || '').split('\n')[0];
+  $('u1-message').title = message || '';
   $('u1-message').className = r ? 'quiet' : 'error';
   $('u1-info').classList.toggle('none', !job);
   $('u1-file').textContent = job ? r.file : t('N/A');

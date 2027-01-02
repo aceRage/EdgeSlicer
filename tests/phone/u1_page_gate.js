@@ -77,7 +77,7 @@ function shim() {
     if (new URLSearchParams(location.search).has('words')) M.words = Object.assign({}, marked);
     const answers = {
         texts: () => M.words,
-        read: () => (M.state === 'offline' ? { online: false, name: 'Workshop U1', said: 'Offline', error: 'Workshop U1 does not answer.', caps: null, reading: null }
+        read: () => (M.state === 'offline' ? { online: false, name: 'Workshop U1', said: 'Offline', error: 'Workshop U1 does not answer.\ncurl: timed out', caps: null, reading: null }
             : { online: true, name: 'Workshop U1', said: states[M.state].said, error: '', caps, reading: states[M.state] }),
         command: a => {
             if (M.fail) throw new Error(M.fail);
@@ -320,7 +320,7 @@ async function main() {
         await asks('resume', () => click('#u1-pause'), { action: 'resume' });
         await js("window.__mock.state = 'offline'");
         await sleep(3000);
-        check('offline: said', /does not answer/.test(await text('u1-message')), await text('u1-state') + ' ' + await text('u1-message'));
+        check('offline: said', await text('u1-message') === 'Workshop U1 does not answer.', await text('u1-state') + ' ' + await text('u1-message'));
         check('offline: every control off', await text('u1-state') === 'Offline' &&
             await js("[...document.querySelectorAll('.dv-control, #u1-pause, #u1-stop')].every(n => n.disabled)"));
         check('offline: the camera is off', !await shown('u1-camera-img'));
