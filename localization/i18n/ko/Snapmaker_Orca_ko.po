@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 21:24-0600\n"
+"POT-Creation-Date: 2027-01-01 22:27-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -53872,6 +53872,177 @@ msgstr "삼각형: %llu"
 msgid "Triangles: %llu -> about %llu"
 msgstr "삼각형: %llu -> 약 %llu"
 
+msgid "This printer cannot do that from here."
+msgstr ""
+
+msgid "The printer is printing: the axes and the extruder cannot be moved now."
+msgstr ""
+
+msgid "There is a print on the printer: its toolheads cannot be changed now."
+msgstr ""
+
+msgid ""
+"Before you go on, look at the printer: the bed and the space around the "
+"toolhead should be clear, and nobody's hands near it."
+msgstr ""
+
+#, boost-format
+msgid "%1% does not answer."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% cannot be told from another printer: its serial number is not known. "
+"Nothing is sent to it."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Another printer answers in the place of %1%, so nothing is sent to it. Add "
+"the printer again at its current address."
+msgstr ""
+
+msgid "The printer does not know this filament."
+msgstr ""
+
+#, boost-format
+msgid "Set %1% to %2% on %3%?"
+msgstr ""
+
+msgid "The printer is not printing, so there is nothing to pause."
+msgstr ""
+
+#, boost-format
+msgid "Pause the print on %1%?"
+msgstr ""
+
+msgid "The printer has no paused print to resume."
+msgstr ""
+
+#, boost-format
+msgid "Resume the print on %1%?"
+msgstr ""
+
+msgid "The printer is not printing, so there is nothing to stop."
+msgstr ""
+
+msgid "A temperature below 0 °C cannot be set."
+msgstr ""
+
+#, boost-format
+msgid "Move %1% by %2% mm on %3%?"
+msgstr ""
+
+msgid ""
+"This axis is not homed: the printer does not know where it stands and may "
+"move past its end. Home it first."
+msgstr ""
+
+#, boost-format
+msgid "Home X and Y on %1%?"
+msgstr ""
+
+#, boost-format
+msgid "Home all axes on %1%?"
+msgstr ""
+
+msgid "Park Extruder"
+msgstr ""
+
+#, boost-format
+msgid "Put toolhead %1% back on %2%?"
+msgstr ""
+
+msgid "Pick Extruder"
+msgstr ""
+
+#, boost-format
+msgid "Pick up toolhead %1% on %2%?"
+msgstr ""
+
+msgid "Current filament not loaded, please load filament first"
+msgstr ""
+
+msgid ""
+"The printer has read this spool itself: what it holds is not changed from "
+"here."
+msgstr ""
+
+#, boost-format
+msgid "Push %1% mm of filament through the nozzle on %2%?"
+msgstr ""
+
+#, boost-format
+msgid "Draw %1% mm of filament back from the nozzle on %2%?"
+msgstr ""
+
+msgid "All files"
+msgstr "모든 파일"
+
+msgid "Heated Bed"
+msgstr ""
+
+msgid "Printing Task"
+msgstr ""
+
+msgid "Sent to the printer."
+msgstr ""
+
+msgid "The film could not be played here."
+msgstr ""
+
+msgid "Toolheads"
+msgstr ""
+
+msgid "Try again"
+msgstr "다시 시도"
+
+msgid "This printer's firmware does not offer its camera on the local network."
+msgstr ""
+
+msgid "The printer could not start its camera."
+msgstr ""
+
+msgid "The printer named no camera picture that can be shown here."
+msgstr ""
+
+msgid "The camera is not running."
+msgstr ""
+
+msgid "The printer's camera sends the same picture again and again."
+msgstr ""
+
+msgid "The printer's camera sent no picture."
+msgstr ""
+
+msgid "This printer is not in the list any more."
+msgstr "이 프린터는 더 이상 목록에 없습니다."
+
+msgid "The printer did not report its print state (is Klipper running?)."
+msgstr "프린터가 출력 상태를 보고하지 않았습니다(Klipper가 실행 중입니까?)."
+
+msgid "The printer is still busy with the command before this one."
+msgstr ""
+
+msgid ""
+"The printer did not answer in time. The command may still run: look at the "
+"printer before you send it again."
+msgstr ""
+
+#, boost-format
+msgid "The printer refused the command: %1%"
+msgstr ""
+
+msgid ""
+"This printer's firmware does not offer its time-lapses on the local network."
+msgstr ""
+
+msgid "The printer did not list its time-lapses."
+msgstr ""
+
+msgid "The printer's answer could not be read."
+msgstr ""
+
 msgid "Round all edges"
 msgstr "모든 가장자리 둥글게"
 
@@ -56724,9 +56895,6 @@ msgstr ""
 "다른 백그라운드 작업이 실행 중입니다. 끝날 때까지 기다린 다음 다시 시도하세"
 "요."
 
-msgid "Try again"
-msgstr "다시 시도"
-
 #, boost-format
 msgid "The exact shape could not be recovered from the STEP file (%1%)."
 msgstr "STEP 파일에서 정확한 형상을 복원할 수 없습니다(%1%)."
@@ -58269,9 +58437,6 @@ msgstr "Gcode 또는 3MF 파일 선택"
 msgid "G-code/3MF files"
 msgstr "Gcode/3MF 파일"
 
-msgid "All files"
-msgstr "모든 파일"
-
 msgid "Failed to load the selected file."
 msgstr "선택한 파일을 불러오지 못했습니다."
 
@@ -59683,9 +59848,6 @@ msgstr "스태빌라이저 메시가 비어 있습니다"
 msgid "That printer is not on the list any more."
 msgstr "해당 프린터는 더 이상 목록에 없습니다."
 
-msgid "This printer is not in the list any more."
-msgstr "이 프린터는 더 이상 목록에 없습니다."
-
 msgid ""
 "The printing task exceeds the limit, supporting a maximum of 6 printers."
 msgstr "출력 작업이 한도를 초과했습니다. 최대 6대의 프린터까지 지원합니다."
@@ -59908,9 +60070,6 @@ msgstr "이 프린터의 응답은 Moonraker 파일 목록이 아닙니다."
 
 msgid "The printer's state is not JSON."
 msgstr "프린터의 상태가 JSON이 아닙니다."
-
-msgid "The printer did not report its print state (is Klipper running?)."
-msgstr "프린터가 출력 상태를 보고하지 않았습니다(Klipper가 실행 중입니까?)."
 
 msgid "theme.json is not a JSON object"
 msgstr "theme.json이 JSON 객체가 아닙니다"
