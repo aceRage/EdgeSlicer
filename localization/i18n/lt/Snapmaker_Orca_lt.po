@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:13-0600\n"
+"POT-Creation-Date: 2027-01-02 00:19-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -62935,11 +62935,6 @@ msgstr ""
 
 #, boost-format
 msgid "The signed-in Snapmaker account does not list \"%1%\"."
-msgstr ""
-
-msgid ""
-"This plate uses more filaments than the Snapmaker account can send. It needs "
-"the printer on your network."
 msgstr ""
 
 msgid "Nothing was sent."
