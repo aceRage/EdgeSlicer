@@ -95,6 +95,7 @@ public:
 protected:
     wxArrayString device_labels() const override;
     void     add_below_devices() override;
+    void     add_below_device_note() override;
     void     add_print_options() override;
     void     refresh_device_status() override;
     int      preselect_slot(const SendPlateFilament& f) const override;

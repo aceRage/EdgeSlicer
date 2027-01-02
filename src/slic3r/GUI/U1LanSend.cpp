@@ -306,6 +306,10 @@ void U1LanSendDialog::add_below_devices()
     m_combo_devices->Show(pick);
     m_way_line = new wxStaticText(this, wxID_ANY, wxEmptyString);
     content_sizer->Add(m_way_line, 0, wxBOTTOM, VERT_SPACING);
+}
+
+void U1LanSendDialog::add_below_device_note()
+{
     m_retry = new Button(this, _L("Try again"));
     m_retry->SetStyle(ButtonStyle::Regular, ButtonType::Window);
     m_retry->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { refresh_device_status(); });
@@ -335,6 +339,12 @@ void U1LanSendDialog::add_print_options()
 
 void U1LanSendDialog::EndModal(int ret)
 {
+    // The printer the list names is the one that was read, or nothing goes out.
+    if (ret != wxID_CANCEL && m_combo_devices->GetSelection() != m_device_sel) {
+        m_device_sel = m_combo_devices->GetSelection();
+        refresh_device_status();
+        return;
+    }
     const U1Printers::Row* row = picked();
     if (ret == wxID_OK && row != nullptr && U1SendGate::held(row->serial)) {
         MessageDialog(this, from_u8(U1LanSend::gate_text(row->name)), _L("Nothing was sent."), wxOK | wxICON_WARNING).ShowModal();
@@ -433,7 +443,7 @@ void U1LanSendDialog::show_look(U1LanSend::Look look)
     m_filaments                  = std::move(look.filaments);
     m_heads                      = std::move(look.heads);
     m_auto                       = std::move(look.mapping);
-    m_device_status.probed       = true;
+    m_device_status.probed       = m_answered; // else the reason stands alone, without "Status: unknown"
     m_device_status.online       = m_answered && look.status.online;
     m_device_status.state        = look.status.state;
     m_device_status.note         = look.refusal;

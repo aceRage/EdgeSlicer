@@ -125,9 +125,10 @@ protected:
     // the file name, so the target is the first thing read and the first thing tabbed to.
     void build_device_ui();
     // For a dialog with a list of its own (U1LanSendDialog): the rows' texts (empty: name and address), what it adds
-    // right under the list, and its print options, added beside "Unload filaments after print".
+    // right under the list and under what the printer said, and its print options, added beside "Unload filaments after print".
     virtual wxArrayString device_labels() const { return {}; }
     virtual void          add_below_devices() {}
+    virtual void          add_below_device_note() {}
     virtual void          add_print_options() {}
     // Asks the picked device what is loaded and rebuilds the mapping table. Every host but
     // CrealityPrint: blocking, with a busy cursor and a short timeout - the same shape as the

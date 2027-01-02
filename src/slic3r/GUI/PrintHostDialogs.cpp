@@ -661,6 +661,7 @@ void PrintHostSendDialog::build_device_ui()
     m_device_note = new wxStaticText(this, wxID_ANY, wxEmptyString);
     m_device_note->Wrap(note_wrap_width());
     content_sizer->Add(m_device_note, 0, wxBOTTOM, VERT_SPACING);
+    add_below_device_note();
 
     m_mapping_panel = new wxPanel(this, wxID_ANY);
     m_mapping_sizer = new wxBoxSizer(wxVERTICAL);
