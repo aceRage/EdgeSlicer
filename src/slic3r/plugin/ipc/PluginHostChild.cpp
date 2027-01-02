@@ -12,6 +12,7 @@
 #include <slic3r/plugin/PluginImportApi.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
+#include <slic3r/plugin/PluginUserFiles.hpp>
 #include <slic3r/plugin/PyPluginTrampoline.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
@@ -628,7 +629,7 @@ nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
     // An import waits on the person too (the import question, then the load).
     // A preset change waits on the person too (the consent question, an unsaved-changes dialog).
     const bool waits_on_person = method == "host.ui.message" || method == "host.plater.import_files" ||
-                                 method == "host.preset.begin_update" || method == "host.preset.commit";
+                                 method == "host.preset.begin_update" || method == "host.preset.commit" || plugin_files::may_ask(method);
     return call_host(method, args, waits_on_person ? k_blocking_ui_timeout_ms : k_default_timeout_ms);
 }
 
@@ -811,6 +812,7 @@ int run_child(Channel& channel)
     child_diag("python_home " + spec.python_home);
     child_diag("plugin_root " + spec.plugin_root);
 
+    prepare_helper_folders(spec);
     child_diag("Py init start");
     if (!PluginManager::instance().initialize(/*install_hooks=*/false)) {
         const std::string py_err = PythonInterpreter::instance().last_error();
@@ -896,6 +898,11 @@ int run_child(Channel& channel)
             child_diag("open shim installed");
         else
             child_diag("open shim not installed: " + shim_error);
+    }
+    {
+        std::string shim_error;
+        if (!install_files_shim(spec, shim_error))
+            child_diag("files shim not installed: " + shim_error);
     }
 
     nlohmann::json hello_ok = {{"type", k_type_hello_ok},
@@ -1109,6 +1116,7 @@ int run_child(Channel& channel)
     PluginManager::instance().shutdown();
     g_handoff = nullptr;
     remove_handoff_program();
+    remove_helper_folders();
     g_mux = nullptr;
     mux.stop();
     handoff.join(); // a call in progress has failed by now: the channel is closed

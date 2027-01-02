@@ -30,6 +30,8 @@ Permissions are stored per plugin key. A plugin can hold:
 | `process` | target list | Process creation and process replacement: `os.system`, `subprocess.Popen`, `os.spawn*`, `os.exec*`, `pty.spawn`, `_winapi.CreateProcess`, and similar. Targets match the audited value verbatim. |
 | `threading` | boolean | Permission to start a Python thread with `_thread.start_new_thread`. |
 | `events` | target list | Audited events that expose no target, keyed as `<Category>:<event>`, for example `Socket:socket.__new__`. Matched verbatim. |
+| `fs_save` | folder list | Folders of the user where EdgeSlicer saves files for the plugin (the folder and what is below it). Real paths, no `*`. Writing only: it grants no read, and the sandbox is not opened. See "Saving into the user's folders". |
+| `slice_files` | boolean | Permission to read the sliced files of the project that is open. See "Sliced files of the open project". |
 | `full_access` | boolean | Turns off the permission decision for the plugin. See "Full access". |
 
 Filesystem create and delete events (`os.mkdir`, `os.symlink`, `tempfile.mkstemp`,
@@ -233,6 +235,78 @@ with its question, limits and refusals:
   plugin starts that send the message themselves, and OrcaSlicer's D-Bus (Linux) and
   notification (macOS) routes.
 
+### Saving into the user's folders
+
+Windows, sandboxed helper (`plugin/PluginUserFiles.hpp`). A plugin that writes to Downloads,
+Documents, Desktop, Pictures, Music or Videos, or to a folder below one, is not refused at
+once: EdgeSlicer asks the user.
+
+- The question names the plugin, the folder and the file, and says when a file of that name is
+  there. Answers: **Allow once** (until the plugin is run again or its helper stops), **Always for
+  this folder** (stored in `fs_save`, listed and removable in the Plugins inspector), **Don't
+  allow** (the default; kept for the run, also for the folders below). An answer covers the folder
+  and everything below it.
+- No nagging: after three refusals a run gets no more questions, at most six questions a minute,
+  one at a time. No question while the plugin loads or while EdgeSlicer's window is hidden. In a
+  slicing step the write is refused and the question comes up afterwards, for the next time.
+- How it works: the sandbox is not widened and the helper is not restarted. The helper's Python
+  file functions send the path to EdgeSlicer, which opens the file itself and passes a handle to
+  the helper. The handle writes this one file. It cannot delete, rename or mark it, and it reads
+  only what the plugin wrote.
+- EdgeSlicer goes from the user's folder to the file one folder at a time, relative to the open
+  parent and never through a link, and decides on the path of what is open, not on the text it was
+  given. After the question everything is looked at again.
+- Never offered, whatever is asked: EdgeSlicer's data and program folders, other plugins' folders,
+  Windows, Program Files, ProgramData, AppData, the Start menu and startup folders, a drive's
+  root, the profile folder itself, hidden and system folders, network paths, links, PowerShell's
+  folders in Documents, and everything under "Denied paths". These, and a folder that does not
+  exist, get the same answer without a question.
+- Refused names: programs, scripts, shortcuts, disk images, Office files with macros, themes,
+  `desktop.ini`, `autorun.inf`, alternate streams, device names, and characters that hide or turn
+  around a part of the name.
+- Saving does not include reading. Reading needs `fs_read`, as before. Without it the plugin sees
+  that Downloads exists; after a yes it also sees whether a file it names exists, its size and its
+  time. It cannot list the folder. Files it saved itself it can open again, rename and remove (and
+  give to `import_files`) until its helper stops; EdgeSlicer recognises them by file identity. A
+  file of somebody else can be replaced or added to, not read, renamed or removed. One with a
+  second hard link, or marked read-only, cannot be replaced.
+- Covered in Python: `open`, `io.open`, `os.open`, `os.mkdir`, `os.rename`, `os.replace`,
+  `os.remove`, `os.stat`, `os.path.exists` / `isfile` / `isdir`, and what is built on them
+  (`pathlib`, `shutil.copy*`, `shutil.move`, `zipfile`). Not covered: libraries that open files in
+  C (`sqlite3`, numpy's `tofile`, OpenCV); they can write to the plugin's storage or the temp
+  folder, and the plugin can copy the file from there.
+- Without the sandbox nothing changes: no question, the plugin uses the disk directly. With full
+  access in the sandbox the question is skipped; the places above stay closed.
+
+A read-and-write permission (`fs_readwrite`) on a folder whose permissions the user may not change
+(Modify only) cannot be given to the sandbox. The helper then starts without it, EdgeSlicer
+saves the plugin's files there in the way described above, and a notification says that the plugin
+cannot list or open what was there before.
+
+### Temp folder
+
+In the sandbox `TEMP` and `TMP` name a new folder below the plugin's storage
+(`.edge-tmp/<random>`), so `tempfile` works. EdgeSlicer removes it when the helper stops; what
+was still in use then is removed at the next start. `USERPROFILE` names the user's profile folder, so
+`os.path.expanduser("~/Downloads")` is right; no access comes with it.
+
+### Sliced files of the open project
+
+OrcaSlicer plugins read the G-code of the open project from
+`%TEMP%/orcaslicer_model/<day>/<time>#<process>#<id>/Metadata/.<process>.<n>.gcode` and compare the
+process number with their own. In EdgeSlicer (Windows):
+
+- A permission request for a path with `orcaslicer_model` (or `snapmaker_orca_model`) below the temp
+  folder or the plugin's storage becomes the `slice_files` question. The real folder is never
+  granted: it also holds other sessions and the project's settings.
+- When the plugin looks at `<temp>/orcaslicer_model`, the helper asks EdgeSlicer for the sliced
+  files and copies them into a folder of that shape, with the helper's process number in both
+  names. Only `.gcode` and `.3mf` files this EdgeSlicer made for the project that is open now, at
+  most 32 files and 2 GiB, refreshed at most once a second. Changes to the copies go nowhere.
+- Without the sandbox no permission is needed; the copies are made below the real temp folder and
+  removed when the helper stops.
+- Not in a slicing step: a post-process plugin gets its file as `ctx.gcode_path`.
+
 ### Denied paths
 
 The following are denied before any allowed root or full-access check:
@@ -262,7 +336,7 @@ The following are denied before any allowed root or full-access check:
 
 Grants and install state live in `.install_state.json` in the plugin root. The
 `permissions` object stores `fs_read`, `fs_readwrite`, `network_http`,
-`network_socket`, `process`, `threading`, `events`, and `full_access`. The file is
+`network_socket`, `process`, `threading`, `events`, `fs_save`, `slice_files`, and `full_access`. The file is
 written by `write_install_state`, the single writer for the sidecar schema. In-process
 reads and read-modify-write operations are synchronized. Writes prepare a complete
 replacement in the plugin directory and replace the sidecar only after the write succeeds.

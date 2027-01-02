@@ -78,6 +78,13 @@ const char* file_kind_label(FileKind kind); // "STL", "3MF", "STEP", "OBJ", "ZIP
 // fine, else the reason.
 std::string lexical_source_refusal(const boost::filesystem::path& storage_dir, const boost::filesystem::path& path);
 
+#ifdef _WIN32
+// Where an open file or folder really is ("C:\\x", long names); empty on another computer.
+std::wstring opened_file_path(void* handle);
+// The path's drive is one of this computer.
+bool on_local_drive(const boost::filesystem::path& path);
+#endif
+
 // ---- staging --------------------------------------------------------------------------------------
 
 struct StagedFile

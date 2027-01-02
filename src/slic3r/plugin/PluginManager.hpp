@@ -131,6 +131,7 @@ enum class PluginPermissionCategory {
     NetworkSocket,
     Process,
     Events,
+    FsSave,
 };
 
 // A granular edit of a plugin's stored permissions, applied to the latest sidecar contents.
@@ -149,6 +150,7 @@ struct PluginPermissionMutation
     std::optional<bool> threading;
     std::optional<bool> full_access;
     std::optional<bool> network_public_https;
+    std::optional<bool> slice_files;
 };
 
 class PluginManager

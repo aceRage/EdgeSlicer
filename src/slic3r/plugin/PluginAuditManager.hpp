@@ -64,6 +64,9 @@ enum class AuditEventCategory {
 // than authorizing the destination a write through it would create.
 bool is_inside_allowed_root(const boost::filesystem::path& candidate, const boost::filesystem::path& allowed_root);
 
+// Refreshes an open Plugins inspector after a permission was stored. Any thread.
+void post_permission_changed_notification(const std::string& plugin_key);
+
 class PluginAuditManager
 {
 public:
@@ -201,6 +204,8 @@ public:
     // grant covers `path` and it is not a denied path. EdgeSlicer's own allowed roots (data_dir(),
     // the plugin's storage folder) do not count here.
     bool saved_grant_covers_path(const boost::filesystem::path& path) const;
+    // The same for one kind of access: a write permission does not cover reading, nor the reverse.
+    bool saved_grant_covers_path(const boost::filesystem::path& path, bool is_write) const;
     // The PermissionError reason of that denial; it names orca.host.plugin.storage().
     static const std::string& hosted_write_outside_storage_reason();
 

@@ -251,9 +251,12 @@ A `full_access` Python audit grant does **not** widen the OS sandbox.
   inside the tree keeps its label. The grant-time is the earliest stamp for
   that package SID / session and is not restamped on a later prepare.
   Copy-replace is never used to apply or restore a
-  user folder's label. If `WRITE_OWNER` is missing, spawn fail-closes for
-  that **user** `fs_readwrite` root with a clear error rather than leaving it
-  read-only. Edge-owned work dirs (`plugin_host`, `plugin_data`, `write_root`)
+  user folder's label. If `WRITE_OWNER` is missing on a **user** `fs_readwrite`
+  root but the user may change its permissions, the parent gives itself
+  `WRITE_OWNER` for the moment the label takes and takes it away again. If the
+  user may not change them (Modify only), that root is left out of the grants
+  (`sandbox_ungranted_folders`), the helper starts without it, and EdgeSlicer
+  saves the plugin's files there itself (`plugin/PluginUserFiles.hpp`). Edge-owned work dirs (`plugin_host`, `plugin_data`, `write_root`)
   log a warning and continue so a Modify-only tree (no `WRITE_OWNER`) can still
   run hosted plugins. Changing a
   mandatory label on helper-created files still needs `WRITE_OWNER`; when

@@ -818,6 +818,8 @@ bool other_edgeslicer_holds(const std::wstring& profile)
 }
 
 WinState     g_win;
+// Folders the user granted for writing that this start could not open to the helper (sandbox_ungranted_folders).
+std::vector<std::string> g_ungranted_folders;
 std::wstring g_last_package_sid; // last prepare SID; not cleared on close (tests)
 bool         g_low_label_used_copy_replace = false;
 
@@ -1374,6 +1376,87 @@ bool set_label_sddl(const std::string& path, const std::wstring& sddl)
     return true;
 }
 
+// The right to change the label (WRITE_OWNER) for as long as this lives. An owner does not get it by
+// default, only the right to change the permissions: in a folder with "Modify" alone a label fails
+// without this. One entry of its own, not inherited, for the user only, added after the "deny" entries
+// (a folder that denies WRITE_OWNER stays closed) and taken out again. ok() is false when the user may
+// not change the folder's permissions either.
+class TemporaryWriteOwner
+{
+public:
+    explicit TemporaryWriteOwner(const std::string& path) : m_path(path) { m_ok = token_user_sid(m_user_buf, m_user) && change(true); }
+    ~TemporaryWriteOwner()
+    {
+        if (m_ok && !change(false))
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer: the temporary WRITE_OWNER entry is still on " << m_path;
+    }
+    TemporaryWriteOwner(const TemporaryWriteOwner&)            = delete;
+    TemporaryWriteOwner& operator=(const TemporaryWriteOwner&) = delete;
+    bool ok() const { return m_ok; }
+
+private:
+    static bool is_ours(const ACE_HEADER* ace, PSID user)
+    {
+        if (ace->AceType != ACCESS_ALLOWED_ACE_TYPE || ace->AceFlags != 0)
+            return false;
+        const auto* allowed = reinterpret_cast<const ACCESS_ALLOWED_ACE*>(ace);
+        return allowed->Mask == WRITE_OWNER && ::EqualSid(reinterpret_cast<PSID>(const_cast<DWORD*>(&allowed->SidStart)), user);
+    }
+
+    bool change(bool add)
+    {
+        const AclEditLock lock;
+        if (!lock.ok())
+            return false;
+        const std::wstring wide = boost::nowide::widen(m_path);
+        HANDLE h = ::CreateFileW(wide.c_str(), READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (h == INVALID_HANDLE_VALUE)
+            return false;
+        PACL                 dacl = nullptr;
+        PSECURITY_DESCRIPTOR sd   = nullptr;
+        bool                 done = false;
+        if (::GetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &sd) == ERROR_SUCCESS &&
+            dacl != nullptr) {
+            std::vector<BYTE> buf(dacl->AclSize + sizeof(ACCESS_ALLOWED_ACE) + ::GetLengthSid(m_user));
+            PACL              neu = reinterpret_cast<PACL>(buf.data());
+            bool              ok  = ::InitializeAcl(neu, static_cast<DWORD>(buf.size()), dacl->AclRevision) != FALSE;
+            bool              put = !add;
+            bool              cut = add;
+            for (DWORD i = 0; ok && i < dacl->AceCount; ++i) {
+                ACE_HEADER* ace = nullptr;
+                if (!::GetAce(dacl, i, reinterpret_cast<void**>(&ace))) {
+                    ok = false;
+                    break;
+                }
+                if (!cut && is_ours(ace, m_user)) {
+                    cut = true;
+                    continue;
+                }
+                const bool explicit_deny = (ace->AceFlags & INHERITED_ACE) == 0 &&
+                                           (ace->AceType == ACCESS_DENIED_ACE_TYPE || ace->AceType == ACCESS_DENIED_OBJECT_ACE_TYPE);
+                if (!put && !explicit_deny) {
+                    ok  = ::AddAccessAllowedAceEx(neu, dacl->AclRevision, 0, WRITE_OWNER, m_user) != FALSE;
+                    put = true;
+                }
+                ok = ok && ::AddAce(neu, dacl->AclRevision, MAXDWORD, ace, ace->AceSize) != FALSE;
+            }
+            if (ok && !put)
+                ok = ::AddAccessAllowedAceEx(neu, dacl->AclRevision, 0, WRITE_OWNER, m_user) != FALSE;
+            done = ok && ::SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, neu, nullptr) == ERROR_SUCCESS;
+        }
+        if (sd)
+            ::LocalFree(sd);
+        ::CloseHandle(h);
+        return done;
+    }
+
+    std::string       m_path;
+    std::vector<BYTE> m_user_buf;
+    PSID              m_user = nullptr;
+    bool              m_ok   = false;
+};
+
 bool restore_label_sddl(const std::string& path, const std::wstring& sddl, bool allow_copy_replace = true)
 {
     const bool labelled = path_has_low_integrity_label(path);
@@ -1381,6 +1464,12 @@ bool restore_label_sddl(const std::string& path, const std::wstring& sddl, bool 
         return true;
     if (set_label_sddl(path, sddl) && (sddl.empty() ? !path_has_low_integrity_label(path) : true))
         return true;
+    // A folder that got its label with the temporary right below needs it for the way back too.
+    if (boost::system::error_code ec; !allow_copy_replace && boost::filesystem::is_directory(path, ec)) {
+        const TemporaryWriteOwner right(path);
+        if (right.ok() && set_label_sddl(path, sddl) && (sddl.empty() ? !path_has_low_integrity_label(path) : true))
+            return true;
+    }
     if (allow_copy_replace && sddl.empty() && labelled && copy_replace_file_as_user(path) && !path_has_low_integrity_label(path))
         return true;
     BOOST_LOG_TRIVIAL(error) << "AppContainer Low-IL label still present on " << path;
@@ -2708,6 +2797,7 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error, 
         error = "AppContainer APIs are not available; refusing to start the plugin host unsandboxed";
         return false;
     }
+    g_ungranted_folders.clear();
     // FAT32 / exFAT keep no file permissions, so none of the grants below would confine the helper
     // there: the data folder (secret stores, other plugins' storage), the helper's own folder and the
     // bundled Python (code EdgeSlicer itself loads) would all be writable from inside the sandbox. A
@@ -2891,6 +2981,8 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error, 
         std::optional<AclEditLock>     whole;
         FolderBaseline                 baseline;
         bool                           add_low = false;
+        bool                           known   = false; // it had a baseline before this start
+        bool                           changed = false; // something on the folder was changed
         if (write) {
             journal_lock.emplace(g_win.journal_path);
             if (journal_lock->ok())
@@ -2899,7 +2991,7 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error, 
                 error = "AppContainer ACL lock failed for " + path;
                 return false;
             }
-            const bool known   = read_folder_baseline(path, baseline);
+            known              = read_folder_baseline(path, baseline);
             const bool is_low  = path_has_low_integrity_label(path);
             add_low            = apply_low && !is_low;
             if (!known) {
@@ -2942,7 +3034,8 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error, 
                     baseline.dacl.clear();
                     write_folder_baseline(path, baseline);
                 }
-            }
+            } else
+                changed = true;
         } else {
             add_session_grant(grant);
             if (!persist_acl_journal(sid)) {
@@ -2950,19 +3043,57 @@ static bool open_win_grant_session(const SandboxSpec& spec, std::string& error, 
                 return false;
             }
         }
+        // A folder the user granted whose permissions this user may not change ("Modify" on a folder that
+        // belongs to someone else): the helper starts without it, and no part of the grant stays behind.
+        const auto without = [&]() {
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer: the plugin helper starts without the granted folder " << path
+                                       << " (this user may not change its permissions)";
+            if (changed) {
+                if (add_low) { // the label was not set
+                    grant.low_label = false;
+                    if (!known) {
+                        baseline.low_label = false;
+                        write_folder_baseline(path, baseline);
+                    }
+                }
+                whole.reset(); // revoke_one_grant takes it itself
+                if (!revoke_one_grant(sid, grant, GrantActionSource::Live)) {
+                    error = "AppContainer ACL grant failed for " + path + " and could not be taken back";
+                    return false;
+                }
+            } else if (!known)
+                delete_folder_baseline(path);
+            g_win.grants.erase(std::remove_if(g_win.grants.begin(), g_win.grants.end(), [&](const DirGrant& g) { return g.path == path; }),
+                               g_win.grants.end());
+            if (!persist_acl_journal(sid)) {
+                error = "AppContainer ACL journal failed for " + path;
+                return false;
+            }
+            g_ungranted_folders.push_back(path);
+            return true;
+        };
         if (!apply_dir_acl(sid, path, perms, k_acl_inherit, SET_ACCESS)) {
+            if (fail_closed_low)
+                return without();
             error = "AppContainer ACL grant failed for " + path;
             return false;
         }
-        // Low IL is required for AppContainer writes (no-write-up). User fs_readwrite
-        // fail-closes when WRITE_OWNER is missing rather than leaving the root read-only.
+        changed = true;
+        // Low IL is required for AppContainer writes (no-write-up). A user fs_readwrite folder without the
+        // label would be read-only to the helper: it is left out instead. Setting a label needs WRITE_OWNER,
+        // which "Modify" does not include; an owner may add it for the moment.
         // Edge work dirs warn and continue (r22). Do not copy-replace the folder to apply a label.
-        if (add_low && !label_low_integrity(path)) {
-            if (fail_closed_low) {
-                error = "AppContainer Low-IL label failed for " + path +
-                        " (WRITE_OWNER is required to make this folder writable to the helper)";
+        const auto label = [&]() {
+            if (label_low_integrity(path))
+                return true;
+            if (!fail_closed_low)
                 return false;
-            }
+            const TemporaryWriteOwner right(path);
+            return right.ok() && label_low_integrity(path);
+        };
+        if (add_low && !label()) {
+            if (fail_closed_low)
+                return without();
             BOOST_LOG_TRIVIAL(warning) << "AppContainer low-IL label skipped for " << path;
             baseline.low_label = false;
             write_folder_baseline(path, baseline);
@@ -3612,6 +3743,8 @@ void win_set_acl_edit_mutex_name_for_testing(const std::wstring& name)
 std::wstring win_acl_journal_mutex_name_for_testing(const std::string& journal) { return journal_mutex_name(journal); }
 
 void win_set_acl_wait_for_testing(unsigned ms) { g_acl_wait_for_testing_ms.store(ms, std::memory_order_release); }
+
+std::vector<std::string> sandbox_ungranted_folders() { return g_ungranted_folders; }
 
 bool win_path_has_low_integrity_label(const std::string& path) { return path_has_low_integrity_label(path); }
 

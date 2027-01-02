@@ -1,6 +1,7 @@
 #include "PluginHostClient.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
+#include "PluginHostChild.hpp"
 #include "PluginHostProcess.hpp"
 #include "PluginHostRpc.hpp"
 #include "PluginIpcChannel.hpp"
@@ -20,6 +21,7 @@
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/PluginPrivatePackages.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
+#include <slic3r/plugin/PluginUserFiles.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/host/PluginPages.hpp>
 #include <slic3r/plugin/OrcaApiVersion.hpp>
@@ -229,6 +231,8 @@ struct PluginHostClient::Impl
         std::chrono::steady_clock::time_point last_used{};
         // What EdgeSlicer saw of this helper's token at its start (observe_host_confinement).
         HostConfinement                 confinement{HostConfinement::Unknown};
+        // Folders the user allowed that Windows could not open to this helper's sandbox.
+        std::vector<std::string>        left_out;
     };
     // Per plugin, the live helper's sandbox as EdgeSlicer confirmed it (helper_sandbox_status), under
     // status_mutex (never io_mutex, which a request holds for its whole run).
@@ -876,6 +880,11 @@ struct PluginHostClient::Impl
         }
         // A new helper is a new session of the plugin: a No given to the last one is asked again.
         plugin_net::PromptGate::instance().forget(spec.plugin_key);
+        plugin_files::forget(spec.plugin_key);
+        const std::vector<std::string> left_before = std::move(cur->left_out);
+        cur->left_out = spec.unconfined ? std::vector<std::string>() : sandbox_ungranted_folders();
+        if (!cur->left_out.empty() && cur->left_out != left_before)
+            plugin_files::report_left_out(spec.plugin_key, cur->left_out);
         g_spawn_count.fetch_add(1, std::memory_order_relaxed);
         cur->generation = g_next_generation.fetch_add(1, std::memory_order_relaxed);
         live_pid.store(cur->host.pid, std::memory_order_release);
@@ -895,9 +904,11 @@ struct PluginHostClient::Impl
             return false;
         }
 
+        SandboxSpec told = spec;
+        told.user_folders.insert(told.user_folders.end(), cur->left_out.begin(), cur->left_out.end());
         nlohmann::json hello = {
             {"type", k_type_hello},           {"protocol_version", k_protocol_version}, {"data_dir", cur->data_dir},
-            {"resources_dir", cur->resources_dir}, {"sandbox", sandbox_spec_to_json(spec)},
+            {"resources_dir", cur->resources_dir}, {"sandbox", sandbox_spec_to_json(told)},
         };
         if (!cur->host.channel.write_json(hello, k_handshake_timeout_ms, error)) {
             enrich_host_error(cur->host, error);
@@ -971,6 +982,7 @@ struct PluginHostClient::Impl
         clear_status_locked(*cur);
         const bool was_unconfined = cur->host.valid() && cur->sandbox_spec.unconfined;
         if (cur->host.valid()) {
+            const std::int64_t ended_pid = cur->host.pid;
             kill_host(cur->host);
             // A parked helper's grants were already handed on, and an unconfined helper never held
             // any: leave the live session alone.
@@ -978,6 +990,7 @@ struct PluginHostClient::Impl
                 close_host(cur->host);
             else
                 close_host_keep_grants(cur->host);
+            remove_helper_leftovers(cur->sandbox_spec, ended_pid);
         }
         if (granted == cur)
             granted = nullptr;
@@ -1111,6 +1124,10 @@ struct PluginHostClient::Impl
             call.may_block_on_ui      = job_may_block_on_ui;
             // From this side's spec of the helper, never from its message.
             call.unconfined           = slot.sandbox_spec.unconfined;
+#ifdef _WIN32
+            call.helper_process       = slot.host.process;
+#endif
+            call.left_out             = slot.left_out;
             const HostResult hr       = handle_host_call(call);
             nlohmann::json   reply    = {{"type", k_type_host_result}, {"id", id}, {"ok", hr.ok}};
             if (hr.ok) {
@@ -1730,6 +1747,9 @@ struct PluginHostClient::Impl
             fail_job(job, "cancelled", true);
             return;
         }
+
+        if (job.kind == Job::Kind::Script)
+            plugin_files::begin_run(job.plugin_key);
 
         // Post-process G-code goes by file: a copy in the plugin's storage folder (plugin_data,
         // already the helper's read-write grant), never inside the IPC message. Grant that

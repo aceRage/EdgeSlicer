@@ -13,6 +13,7 @@
 #include <slic3r/plugin/PluginOpenApi.hpp>
 #include <slic3r/plugin/PluginPresetWriteApi.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
+#include <slic3r/plugin/PluginUserFiles.hpp>
 #include <slic3r/plugin/host/PluginHostBindings.hpp>
 #include <slic3r/plugin/host/PluginHostSnapshot.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
@@ -46,6 +47,13 @@ const std::unordered_set<std::string>& allowed_methods()
         plugin_open::k_method_reveal_path,
         plugin_preset::k_method_begin,
         plugin_preset::k_method_commit,
+        plugin_files::k_method_open,
+        plugin_files::k_method_folder,
+        plugin_files::k_method_rename,
+        plugin_files::k_method_remove,
+        plugin_files::k_method_stat,
+        plugin_files::k_method_slice_list,
+        plugin_files::k_method_slice_open,
         k_method_capability_config,
         k_method_request_permissions,
         k_method_localhost_http,
@@ -118,7 +126,9 @@ plugin_import::ImportCall import_call(const HostCall& call, const PluginDescript
     if (call.unconfined)
         ic.may_read = [](const boost::filesystem::path& p) { return !PluginAuditManager::instance().is_denied_path(p); };
     else
-        ic.may_read = [](const boost::filesystem::path& p) { return PluginAuditManager::instance().saved_grant_covers_path(p); };
+        ic.may_read = [key = call.plugin_key](const boost::filesystem::path& p) {
+            return PluginAuditManager::instance().saved_grant_covers_path(p) || plugin_files::saved_by_plugin(key, p);
+        };
     return ic;
 }
 
@@ -246,7 +256,9 @@ HostResult handle_host_call(const HostCall& call)
             if (call.unconfined)
                 oc.grant_covers = [](const boost::filesystem::path& p) { return !PluginAuditManager::instance().is_denied_path(p); };
             else
-                oc.grant_covers = [](const boost::filesystem::path& p) { return PluginAuditManager::instance().saved_grant_covers_path(p); };
+                oc.grant_covers = [key = call.plugin_key](const boost::filesystem::path& p) {
+                    return PluginAuditManager::instance().saved_grant_covers_path(p) || plugin_files::saved_by_plugin(key, p);
+                };
             oc.import_files    = [&call, &descriptor](const nlohmann::json& args, nlohmann::json& value, std::string& error) {
                 if (!import_allowed_now(call, error))
                     return false;
@@ -256,6 +268,30 @@ HostResult handle_host_call(const HostCall& call)
                 return outcome.ok;
             };
             const plugin_open::OpenOutcome outcome = plugin_open::run_open(oc);
+            if (!outcome.ok)
+                return deny(outcome.error);
+            ok.value = outcome.value;
+            return ok;
+        }
+        if (plugin_files::is_files_method(call.method)) {
+            // Files in the user's folders and the sliced files (PluginUserFiles.hpp): checked, asked
+            // about and opened here; the helper gets a handle that reaches that one file.
+            PluginDescriptor descriptor;
+            if (!PluginManager::instance().try_get_plugin_descriptor(call.plugin_key, descriptor))
+                return deny("plugin is not registered");
+            if (std::string off; !import_allowed_now(call, off))
+                return deny(off);
+            plugin_files::FilesCall fc;
+            fc.method          = call.method;
+            fc.plugin_key      = call.plugin_key;
+            fc.plugin_name     = descriptor.name;
+            fc.args            = call.args;
+            fc.may_block_on_ui = call.may_block_on_ui;
+            fc.during_load     = call.during_load;
+            fc.unconfined      = call.unconfined;
+            fc.helper_process  = call.helper_process;
+            fc.left_out        = call.left_out;
+            const plugin_files::FilesOutcome outcome = plugin_files::run_files_call(fc);
             if (!outcome.ok)
                 return deny(outcome.error);
             ok.value = outcome.value;

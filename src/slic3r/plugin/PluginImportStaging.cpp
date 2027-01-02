@@ -517,6 +517,11 @@ std::string& stored_install_id()
 
 } // namespace
 
+#ifdef _WIN32
+std::wstring opened_file_path(void* handle) { return final_path_of(handle); }
+bool         on_local_drive(const boost::filesystem::path& path) { return is_local_drive(path); }
+#endif
+
 const Limits& limits()
 {
     std::lock_guard<std::mutex> lock(settings_mutex());

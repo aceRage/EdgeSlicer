@@ -40,6 +40,10 @@ struct HostCall
     // message: the user chose "Run without the sandbox" for this plugin. Consent questions are then
     // treated as answered (design 2.5); explicit "turned off" choices and content checks stay.
     bool                  unconfined      = false;
+    // The helper process that asked (HANDLE, owned by the client; nullptr off Windows) and the folders
+    // the user allowed but Windows could not open to its sandbox. Both from this side's records.
+    void*                    helper_process = nullptr;
+    std::vector<std::string> left_out;
 };
 
 struct HostResult

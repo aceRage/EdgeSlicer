@@ -14,6 +14,7 @@
 #include <slic3r/plugin/PluginConfig.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/PluginUserFiles.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <slic3r/plugin/ipc/PluginHostClient.hpp>
 #include <slic3r/plugin/ipc/PluginSandbox.hpp>
@@ -58,6 +59,10 @@ PluginPermissionCategory category_from_name(const std::string& category, const s
         entries = &stored.events;
         return PluginPermissionCategory::Events;
     }
+    if (category == "fs_save") {
+        entries = &stored.fs_save;
+        return PluginPermissionCategory::FsSave;
+    }
     entries = nullptr;
     return PluginPermissionCategory::FsRead;
 }
@@ -98,6 +103,10 @@ nlohmann::json build_permissions_payload(const PluginPermissions& permissions)
     payload["events"]         = permissions.events;
     payload["full_access"]    = permissions.full_access;
     payload["network_public_https"] = permissions.network_public_https;
+#ifdef _WIN32 // what they allow is not built elsewhere (PluginUserFiles.hpp); without the key the dialog has no row
+    payload["fs_save"]     = permissions.fs_save;
+    payload["slice_files"] = permissions.slice_files;
+#endif
     return payload;
 }
 
@@ -164,7 +173,7 @@ PermissionMutationParse parse_permission_mutation(const nlohmann::json& payload,
     const std::vector<std::string>* entries = nullptr;
     const PluginPermissionCategory  bucket  = category_from_name(category, entries, stored);
 
-    if (category == "full_access" || category == "threading" || category == "network_public_https") {
+    if (category == "full_access" || category == "threading" || category == "network_public_https" || category == "slice_files") {
         if (operation != "set" || !payload.contains("value") || !payload.at("value").is_boolean()) {
             result.error = _L("Invalid permission save request.");
             return result;
@@ -175,6 +184,8 @@ PermissionMutationParse parse_permission_mutation(const nlohmann::json& payload,
             result.mutation.full_access      = enabled;
         } else if (category == "threading") {
             result.mutation.threading = enabled;
+        } else if (category == "slice_files") {
+            result.mutation.slice_files = enabled;
         } else {
             result.mutation.network_public_https = enabled;
         }
@@ -208,6 +219,12 @@ PermissionMutationParse parse_permission_mutation(const nlohmann::json& payload,
             valid = normalize_network_permission(value, normalized, reason);
         else if (valid && category == "network_socket")
             valid = normalize_socket_permission(value, normalized, reason);
+        else if (valid && category == "fs_save") {
+            valid = plugin_files::save_folder_refusal(result.plugin_key, value, normalized).empty();
+            if (!valid)
+                reason = _L("Plugins can save only in folders like Downloads, Documents, Desktop, Pictures, Music or Videos and the folders "
+                            "inside them. The folder must exist and must not be hidden or a link.");
+        }
         if (valid && (category == "fs_read" || category == "fs_readwrite") && filesystem_grant_is_ultranet(normalized)) {
             valid  = false;
             reason = _L("Python plugins cannot be granted access to EdgeSlicer's network plug-in folder.");
