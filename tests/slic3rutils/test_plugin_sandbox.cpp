@@ -1759,6 +1759,30 @@ bool restrict_dacl_to_modify(const std::string& path)
     return rc == ERROR_SUCCESS;
 }
 
+// Modify for the user, and READ_CONTROL for the owner: nobody here may change the permissions.
+bool restrict_dacl_to_modify_also_for_the_owner(const std::string& path)
+{
+    HANDLE token = nullptr;
+    if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+    BYTE       buf[512] = {};
+    DWORD      used     = 0;
+    LPWSTR     sid      = nullptr;
+    const bool got      = ::GetTokenInformation(token, TokenUser, buf, sizeof(buf), &used) &&
+                     ::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf)->User.Sid, &sid);
+    ::CloseHandle(token);
+    if (!got)
+        return false;
+    const std::wstring sddl = L"D:P(A;OICI;0x1301bf;;;" + std::wstring(sid) + L")(A;OICI;RC;;;OW)";
+    ::LocalFree(sid);
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &sd, nullptr))
+        return false;
+    const BOOL set = ::SetFileSecurityW(boost::nowide::widen(path).c_str(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd);
+    ::LocalFree(sd);
+    return set != 0;
+}
+
 bool restrict_dacl_dac_without_write_owner(const std::string& path)
 {
     HANDLE token = nullptr;
@@ -2349,7 +2373,8 @@ TEST_CASE("AppContainer crash sweep restores an fs_readwrite root", "[PluginSand
     CHECK(path_dacl_sddl(user_rw.string()) == original_dacl);
 }
 
-TEST_CASE("AppContainer fail-closes fs_readwrite when WRITE_OWNER is missing", "[PluginSandbox][windows][acl]")
+TEST_CASE("AppContainer grants fs_readwrite where the user has no WRITE_OWNER, and leaves out a folder it may not change",
+          "[PluginSandbox][windows][acl]")
 {
     const auto probe = plugin_ipc::probe_os_sandbox();
     if (!probe.appcontainer)
@@ -2371,8 +2396,14 @@ TEST_CASE("AppContainer fail-closes fs_readwrite when WRITE_OWNER is missing", "
     } cleanup{user_rw};
     CloseSandbox close_guard;
 
-    REQUIRE(restrict_dacl_dac_without_write_owner(user_rw.string()));
+    // An owner has the right to change the permissions whatever they say, unless they name the owner.
+    const bool may_change = GENERATE(true, false);
+    if (may_change)
+        REQUIRE(restrict_dacl_dac_without_write_owner(user_rw.string()));
+    else
+        REQUIRE(restrict_dacl_to_modify_also_for_the_owner(user_rw.string()));
     CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label(user_rw.string()));
+    const std::string original_dacl = path_dacl_sddl(user_rw.string());
 
     plugin_ipc::SandboxSpec spec;
     spec.plugin_key        = unique_test_plugin_key("FsRw_NoWO");
@@ -2382,9 +2413,19 @@ TEST_CASE("AppContainer fail-closes fs_readwrite when WRITE_OWNER is missing", "
     std::string error;
     const bool  ok = plugin_ipc::prepare_parent_sandbox(spec, error);
     INFO("prepare error: " << error);
-    REQUIRE_FALSE(ok);
-    CHECK(error.find("WRITE_OWNER") != std::string::npos);
+    REQUIRE(ok);
+    const std::vector<std::string> left_out = plugin_ipc::sandbox_ungranted_folders();
+    if (may_change) {
+        CHECK(left_out.empty());
+        CHECK(plugin_ipc::win_path_has_low_integrity_label(user_rw.string()));
+    } else {
+        REQUIRE(left_out.size() == 1);
+        CHECK(fs::equivalent(left_out[0], user_rw));
+        CHECK(path_dacl_sddl(user_rw.string()) == original_dacl);
+    }
+    plugin_ipc::close_parent_sandbox();
     CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label(user_rw.string()));
+    CHECK(path_dacl_sddl(user_rw.string()) == original_dacl);
 }
 
 TEST_CASE("AppContainer hosted run succeeds when data_dir has no WRITE_OWNER", "[PluginSandbox][windows][acl][Python]")

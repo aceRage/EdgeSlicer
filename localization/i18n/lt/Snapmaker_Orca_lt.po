@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:30-0600\n"
+"POT-Creation-Date: 2027-01-01 19:12-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -46875,6 +46875,12 @@ msgid "Invalid permission save request."
 msgstr "Netinkama leidimų išsaugojimo užklausa."
 
 msgid ""
+"Plugins can save only in folders like Downloads, Documents, Desktop, "
+"Pictures, Music or Videos and the folders inside them. The folder must exist "
+"and must not be hidden or a link."
+msgstr ""
+
+msgid ""
 "Python plugins cannot be granted access to EdgeSlicer's network plug-in "
 "folder."
 msgstr ""
@@ -47173,6 +47179,14 @@ msgstr[2] ""
 
 msgid "Plugin operation denied"
 msgstr "Papildinio operacija atmesta"
+
+#, c-format
+msgid ""
+"Plugin \"%s\" wants to read the sliced files (G-code) of the project that is "
+"open in EdgeSlicer.\n"
+"\n"
+"Allow it?"
+msgstr ""
 
 #, c-format
 msgid ""
@@ -62617,6 +62631,51 @@ msgid ""
 msgstr ""
 "Naudojant sklandų pakadrinį vaizdo įrašą įrankių keitimai neparuošiami "
 "užpilde, nes jam reikia valymo bokšto."
+
+msgid "A plugin wants to save a file"
+msgstr ""
+
+#, c-format
+msgid "The plugin \"%s\" wants to make this folder and save files in it:"
+msgstr ""
+
+#, c-format
+msgid "The plugin \"%s\" wants to save files in this folder:"
+msgstr ""
+
+msgid "File it wants to save now:"
+msgstr ""
+
+msgid "A file with this name is already there. The plugin may replace it."
+msgstr ""
+
+msgid ""
+"If you allow it, the plugin can create and replace files in this folder and "
+"in the folders inside it. It cannot open the files that are already there."
+msgstr ""
+
+msgid ""
+"Allow once: until the plugin is run again. Always: until you remove the "
+"folder on the plugin's card in Home > Plugins."
+msgstr ""
+
+msgid ""
+"The plugin can save there the next time it runs. You can remove the folder "
+"on the plugin's card in Home > Plugins."
+msgstr ""
+
+msgid "Allow once"
+msgstr ""
+
+msgid "Always for this folder"
+msgstr ""
+
+#, c-format
+msgid ""
+"The plugin \"%s\" can save files in the folder below, but it cannot list or "
+"open what is already there: Windows does not let you change who may use this "
+"folder."
+msgstr ""
 
 #. hint:Precise wall
 msgid ""

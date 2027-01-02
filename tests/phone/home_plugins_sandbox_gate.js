@@ -170,7 +170,7 @@ async function main() {
             // ---- the inspector
             await S('Page.navigate', { url: base + '/dialog/PluginsInspector/index.html?tab=permissions' });
             for (let i = 0; i < 50; i++) { if (await evalJs('!!window.HandleStudio && document.readyState === "complete"').catch(() => false)) break; await sleep(100); }
-            const perms = { fs_read: [], fs_readwrite: [], network_http: [], network_socket: [], process: [], threading: false, events: [], full_access: false, network_public_https: false };
+            const perms = { fs_read: [], fs_readwrite: [], network_http: [], network_socket: [], process: [], threading: false, events: [], full_access: false, network_public_https: false, fs_save: [], slice_files: false };
             const text = { title: 'Sandbox', badge: 'No sandbox', badge_unavailable: 'Sandbox unavailable (Run anyway)', run: 'Run without the sandbox...', back: 'Use the sandbox again',
                 help_offer: 'This plugin runs in the sandbox: it reaches only its own folder and what you allow here.',
                 help_chosen: 'This plugin runs without the sandbox. It can read and change any of your files and use the network, like any program you run. The permissions below do not limit it.' };

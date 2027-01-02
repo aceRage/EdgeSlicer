@@ -483,3 +483,4 @@ src/slic3r/GUI/SettingsPageTabs.cpp
 src/libslic3r/PrimeIntoModel.cpp
 src/slic3r/GUI/PluginPageTabs.cpp
 src/slic3r/plugin/host/PluginHostUi.cpp
+src/slic3r/GUI/PluginFolderDialog.cpp

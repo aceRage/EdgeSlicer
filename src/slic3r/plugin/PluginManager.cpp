@@ -76,6 +76,7 @@ std::vector<std::string>* permission_bucket(PluginPermissions& permissions, Plug
     case PluginPermissionCategory::NetworkSocket: return &permissions.network_socket;
     case PluginPermissionCategory::Process: return &permissions.process;
     case PluginPermissionCategory::Events: return &permissions.events;
+    case PluginPermissionCategory::FsSave: return &permissions.fs_save;
     }
     return nullptr;
 }
@@ -1583,6 +1584,8 @@ bool PluginManager::mutate_plugin_permissions(const std::string&              pl
         state.permissions.full_access = *mutation.full_access;
     if (mutation.network_public_https)
         state.permissions.network_public_https = *mutation.network_public_https;
+    if (mutation.slice_files)
+        state.permissions.slice_files = *mutation.slice_files;
 
     if (!write_install_state(root, state)) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": Failed to write install state for " << plugin_key;

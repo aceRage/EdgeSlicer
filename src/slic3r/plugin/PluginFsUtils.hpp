@@ -40,6 +40,13 @@ struct PluginPermissions
     // another port, the local network or this computer (plugin_net::public_https_allows). Stored
     // as a JSON boolean; a missing or non-boolean value reads as false.
     bool network_public_https = false;
+    // Folders of the user ("always" on the save question, PluginUserFiles.hpp): EdgeSlicer saves files
+    // there, and in the folders below, for the plugin. Real paths, no wildcard. Not a sandbox grant:
+    // the helper itself never reaches them, and it says nothing about reading.
+    std::vector<std::string> fs_save;
+    // The sliced files of the open project, read only (what Orca plugins read in
+    // %TEMP%/orcaslicer_model). A JSON boolean; anything else reads as false.
+    bool slice_files = false;
     // Turns auditing off for the whole plugin: every audited event is allowed without a grant or
     // prompt, except the unconditional denied paths (the install-state sidecar, the app config,
     // EdgeSlicer's {data_dir}/plugins UltraNet folder), which stay blocked. Stored as a JSON

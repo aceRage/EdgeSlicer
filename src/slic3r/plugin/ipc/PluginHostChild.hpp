@@ -33,6 +33,17 @@ int run_child(Channel& channel);
 // os.startfile of it with model files (to import_files) and a shutil.which for it that finds nothing;
 // webbrowser, other files and other commands are left to the OS.
 bool install_open_shim(std::string& error, bool slicer_only = false);
+// Files outside the plugin's storage (PluginFilesShim.cpp, PluginUserFiles.hpp). Windows.
+// A new empty temp folder in the plugin's own storage becomes this process's TEMP and TMP, leftovers of
+// helpers that did not end cleanly are removed, and USERPROFILE names the user's profile folder (no
+// access comes with the name). Before Python starts. Does nothing without the sandbox.
+struct SandboxSpec;
+void prepare_helper_folders(const SandboxSpec& spec);
+// Removes the temp folder and the copies of sliced files. After Python has ended.
+void remove_helper_folders();
+// Routes Python's file functions: paths in the user's folders go to EdgeSlicer, and a look at
+// orcaslicer_model in the temp folder brings in the sliced files of the open project.
+bool install_files_shim(const SandboxSpec& spec, std::string& error);
 // Hands over what the plugin has sent to the helper's window so far (PluginHandoffWindow.hpp) and
 // waits for the answer; nothing when there is no window. Not with the GIL held.
 void flush_handoff_window();

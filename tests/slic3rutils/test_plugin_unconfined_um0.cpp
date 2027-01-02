@@ -76,6 +76,13 @@ TEST_CASE("UM-0: the host RPC method set is pinned and none of it changes trust 
     const std::vector<std::string> expected = {
         "host.app_info",
         "host.capability.config",     // the caller's own capability config only
+        "host.files.make_folder",     // the user's folders: a question first, checked again (PluginUserFiles)
+        "host.files.open",
+        "host.files.remove",
+        "host.files.rename",
+        "host.files.slice_list",      // the open project's sliced files, read only, with the permission
+        "host.files.slice_open",
+        "host.files.stat",
         "host.gl_info",
         "host.model",
         "host.model.mesh",

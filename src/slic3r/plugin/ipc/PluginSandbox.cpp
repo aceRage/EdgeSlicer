@@ -19,6 +19,7 @@
 #include <slic3r/plugin/PluginPreferences.hpp>
 #include <slic3r/plugin/PluginPrivatePackages.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
+#include <slic3r/plugin/PluginUserFiles.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 
 #include <boost/filesystem/operations.hpp>
@@ -170,6 +171,8 @@ nlohmann::json sandbox_spec_to_json(const SandboxSpec& spec)
         {"relay_hosts", spec.relay_hosts},
         {"unconfined", spec.unconfined},
         {"private_packages", spec.unconfined ? spec.private_packages : std::string()},
+        {"user_home", spec.user_home},
+        {"user_folders", spec.user_folders},
     };
 }
 
@@ -203,6 +206,12 @@ bool sandbox_spec_from_json(const nlohmann::json& json, SandboxSpec& spec, std::
         if (spec.unconfined && own != json.end() && own->is_string())
             spec.private_packages = own->get<std::string>();
     }
+    if (const auto home = json.find("user_home"); home != json.end() && home->is_string())
+        spec.user_home = home->get<std::string>();
+    if (const auto folders = json.find("user_folders"); folders != json.end() && folders->is_array())
+        for (const auto& item : *folders)
+            if (item.is_string())
+                spec.user_folders.push_back(item.get<std::string>());
     if (json.contains("extra_paths") && json["extra_paths"].is_array()) {
         for (const auto& item : json["extra_paths"]) {
             if (!item.is_object() || !item.contains("path") || !item["path"].is_string())
@@ -667,7 +676,8 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
     for (const std::string& path : permissions.fs_readwrite) {
         // Audit is the plugin-visible policy: exact path vs <dir>/*. OS matches that split so
         // a bare directory is not a tree grant. Tree roots get package-SID modify plus Low
-        // (AppContainer cannot write up). Missing WRITE_OWNER fail-closes that user root.
+        // (AppContainer cannot write up). A root whose permissions this user may not change is left
+        // out of the grants (sandbox_ungranted_folders).
         // Edge work dirs (plugin_host, plugin_data, write_root) warn and continue instead.
         if (is_tree_wildcard(path)) {
             const std::string stripped = strip_tree_wildcard(path);
@@ -706,6 +716,10 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
         spec.allow_localhost  = false;
         spec.localhost_wanted = false;
         spec.relay_hosts.clear();
+    } else {
+        const plugin_files::UserFolders user = plugin_files::user_folders();
+        spec.user_home    = user.home;
+        spec.user_folders = user.folders;
     }
     return spec;
 }
@@ -865,6 +879,10 @@ bool apply_os_sandbox(const SandboxSpec& spec, SandboxReport& report, std::strin
     return false;
 #endif
 }
+
+#ifndef _WIN32
+std::vector<std::string> sandbox_ungranted_folders() { return {}; }
+#endif
 
 bool prepare_parent_sandbox(const SandboxSpec& spec, std::string& error, const std::string& running_profile)
 {

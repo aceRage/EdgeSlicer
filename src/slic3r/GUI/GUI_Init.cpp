@@ -27,6 +27,11 @@
 #include <boost/nowide/iostream.hpp>
 #include <boost/nowide/convert.hpp>
 #include <cstdlib>
+#ifdef EDGE_PYTHON_PLUGINS
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/split.hpp>
+#include "slic3r/plugin/PluginUserFiles.hpp"
+#endif
 
 #ifdef _WIN32
     #include <Windows.h>
@@ -94,6 +99,16 @@ int GUI_Run(GUI_InitParams &params)
             }
 #endif
         }
+#ifdef EDGE_PYTHON_PLUGINS
+        // Test copies only: the folders a plugin may ask to save in, ';' between them, instead of the
+        // tester's own Downloads, Documents, ...
+        if (const char* folders = boost::nowide::getenv("EDGESLICER_PLUGIN_USER_FOLDERS");
+            folders != nullptr && *folders != '\0' && (GUI::RemoteHub::no_hub() || Slic3r::AgentTestMode::enabled())) {
+            std::vector<std::string> list;
+            boost::split(list, folders, boost::is_any_of(";"), boost::token_compress_on);
+            plugin_files::set_user_folders_for_testing(list);
+        }
+#endif
         GUI::GUI_App* gui = new GUI::GUI_App();
         //if (gui->get_app_mode() != GUI::GUI_App::EAppMode::GCodeViewer) {
             // G-code viewer is currently not performing instance check, a new G-code viewer is started every time.

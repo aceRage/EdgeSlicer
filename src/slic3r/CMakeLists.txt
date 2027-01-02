@@ -1491,6 +1491,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginImportApi.hpp
         plugin/PluginOpenApi.cpp
         plugin/PluginOpenApi.hpp
+        plugin/PluginUserFiles.cpp
+        plugin/PluginUserFiles.hpp
         plugin/PluginPresetWriteApi.cpp
         plugin/PluginPresetWriteApi.hpp
         plugin/PluginTrust.cpp
@@ -1572,6 +1574,7 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/ipc/PluginHostChild.hpp
         plugin/ipc/PluginHostChild.cpp
         plugin/ipc/PluginSandbox.hpp
+        plugin/ipc/PluginFilesShim.cpp
         plugin/ipc/PluginSandbox.cpp
         plugin/ipc/PluginSandboxPriv.hpp
         plugin/ipc/PluginSandboxLinux.cpp
@@ -1583,6 +1586,7 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/PluginImportDialog.cpp
         GUI/PluginImportDialog.hpp
         GUI/PluginOpenDialog.cpp
+        GUI/PluginFolderDialog.cpp
         GUI/PluginPresetWriteDialog.cpp
         GUI/PluginSandboxDialog.cpp
         GUI/PluginSandboxDialog.hpp
@@ -1675,6 +1679,9 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginImportStaging.cpp                # windows.h with WIN32_LEAN_AND_MEAN before anything else
     plugin/PluginImportApi.cpp                    # file-local helpers next to PluginImportStaging.cpp's
     GUI/PluginImportDialog.cpp                    # namespace alias pi and file-local helpers
+    plugin/PluginUserFiles.cpp                    # windows.h and winternl.h before anything else
+    plugin/ipc/PluginFilesShim.cpp                # file-local helpers like PluginOpenShim.cpp's
+    GUI/PluginFolderDialog.cpp                    # question_parent() like PluginOpenDialog.cpp
     GUI/PluginOpenDialog.cpp                      # namespace alias po and file-local helpers; windows.h
     plugin/PluginOpenApi.cpp                      # file-local utf8_of / lower like PluginImportStaging.cpp
     plugin/PluginPresetWriteApi.cpp               # file-local g_mutex / take_rate_slot like PluginOpenApi.cpp

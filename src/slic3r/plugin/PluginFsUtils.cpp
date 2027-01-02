@@ -1035,6 +1035,7 @@ InstallStateReadStatus read_install_state_status(const boost::filesystem::path& 
             read_string_list("network_socket", parsed.permissions.network_socket);
             read_string_list("process", parsed.permissions.process);
             read_string_list("events", parsed.permissions.events);
+            read_string_list("fs_save", parsed.permissions.fs_save);
 
             // Threading is a boolean grant. Newer sidecars store the boolean directly; the older
             // array form stored an empty list when denied and a nonempty one when granted. By
@@ -1057,6 +1058,8 @@ InstallStateReadStatus read_install_state_status(const boost::filesystem::path& 
                 parsed.permissions.full_access = permissions["full_access"].get<bool>();
             if (permissions.contains("network_public_https") && permissions["network_public_https"].is_boolean())
                 parsed.permissions.network_public_https = permissions["network_public_https"].get<bool>();
+            if (permissions.contains("slice_files") && permissions["slice_files"].is_boolean())
+                parsed.permissions.slice_files = permissions["slice_files"].get<bool>();
         }
 
         if (state.contains("enabled") && state["enabled"].is_boolean())
@@ -1211,6 +1214,8 @@ bool write_install_state(const boost::filesystem::path& plugin_dir, const Plugin
         {"events", state.permissions.events},
         {"full_access", state.permissions.full_access},
         {"network_public_https", state.permissions.network_public_https},
+        {"fs_save", state.permissions.fs_save},
+        {"slice_files", state.permissions.slice_files},
     };
 
     nlohmann::json capabilities = nlohmann::json::array();

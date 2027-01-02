@@ -37,7 +37,8 @@ struct SandboxPath
     // host-log, write_root, and user fs_readwrite). Skip if the path is already Low; restore
     // only a label this process added.
     bool low_label = false;
-    // User fs_readwrite only: spawn fails if the Low label cannot be set (no WRITE_OWNER).
+    // User fs_readwrite only: the path is left out (sandbox_ungranted_folders) if its permissions or
+    // the Low label cannot be set, also not with a WRITE_OWNER the owner adds for the moment.
     // Edge work dirs (plugin_host, plugin_data, write_root) warn and continue.
     bool fail_closed_low = false;
     // The plugin's own storage folder (plugin_data/<key>). Windows: everything already in it gets
@@ -105,6 +106,12 @@ struct SandboxSpec
     // puts it on sys.path instead of the shared one and never works it out itself. It is in no path list
     // of a sandboxed spec.
     std::string private_packages;
+    // Windows, sandboxed: the user's profile folder (the helper's USERPROFILE) and the folders whose files
+    // EdgeSlicer opens for the plugin after a question (PluginUserFiles.hpp). Names only, no access; the
+    // helper's shim sends calls for them to EdgeSlicer. Not part of the equality: a stale list only
+    // means a refusal.
+    std::string              user_home;
+    std::vector<std::string> user_folders;
     // Not sent: the tree hash the choice was found for (what the watch compares with trust.json).
     std::string unconfined_sha256;
 };
@@ -319,6 +326,10 @@ bool apply_os_sandbox(const SandboxSpec& spec, SandboxReport& report, std::strin
 // `running_profile`: the profile a running helper was started under (SpawnedHost::sandbox_profile), when
 // it gets its grants back. Empty for a new helper, which gets the first profile no other EdgeSlicer uses.
 bool  prepare_parent_sandbox(const SandboxSpec& spec, std::string& error, const std::string& running_profile = {});
+// Windows: folders and files of fs_readwrite grants the last prepare_parent_sandbox had to leave out because
+// this user may not change their permissions. The helper cannot reach them itself; EdgeSlicer writes there
+// for the plugin (PluginUserFiles.hpp). Same thread as prepare_parent_sandbox. Empty elsewhere.
+std::vector<std::string> sandbox_ungranted_folders();
 // Windows: marks the profile of the session just prepared as this EdgeSlicer's until the release, and
 // returns its name. The journal cannot say that: a parked helper has no grants and so no entry there. While
 // it is held no other EdgeSlicer starts a helper under it or deletes it. `share` makes it last as long as
@@ -344,7 +355,7 @@ void  close_parent_sandbox();
 // copy, test binary vs GUI). Hosted `fs_readwrite` trees (`<dir>/*`) get package-SID
 // modify and a Low label when needed for writes; a bare directory is an exact grant
 // (audit policy) and is not an OS tree grant. Close/sweep restore only a label this
-// process added (WRITE_OWNER failure fail-closes that user root). Edge work dirs
+// process added (a user root that cannot be labelled is left out of the grants). Edge work dirs
 // warn and continue if the Low label cannot be set. Close/sweep skip
 // the grant root unless this process added the label, and apply grant-time
 // (the earliest stamp for that SID/session) before any label removal. Copy-replace of

@@ -36,6 +36,7 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/PluginPrivatePackages.hpp>
+#include <slic3r/plugin/PluginUserFiles.hpp>
 #include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
 #include <slic3r/plugin/ipc/PluginLocalhostRelay.hpp>
 #include <string>
@@ -2942,6 +2943,11 @@ bool PluginAuditManager::saved_grant_covers_path(const boost::filesystem::path& 
     return sidecar_covers_path(path, /*is_write=*/false) || sidecar_covers_path(path, /*is_write=*/true);
 }
 
+bool PluginAuditManager::saved_grant_covers_path(const boost::filesystem::path& path, bool is_write) const
+{
+    return !path.empty() && !is_denied_path(path) && sidecar_covers_path(path, is_write);
+}
+
 const std::string& PluginAuditManager::hosted_write_outside_storage_reason()
 {
     static const std::string k = "EdgeSlicer lets a plugin write only inside its own storage folder, orca.host.plugin.storage() "
@@ -2987,8 +2993,9 @@ AuditDecision PluginAuditManager::check_hosted_path_access(const boost::filesyst
     return d;
 }
 
-bool PluginAuditManager::request_permissions(const std::string& plugin_key, const PluginPermissions& requested)
+bool PluginAuditManager::request_permissions(const std::string& plugin_key, const PluginPermissions& asked)
 {
+    PluginPermissions requested = asked;
     if (plugin_key.empty())
         return true;
 
@@ -3050,6 +3057,13 @@ bool PluginAuditManager::request_permissions(const std::string& plugin_key, cons
         }
     }
 
+    bool wants_slices = false;
+    try {
+        const boost::filesystem::path storage(PluginManager::instance().get_storage_dir(plugin_key));
+        wants_slices = plugin_files::take_slice_targets(storage, requested.fs_read);
+        wants_slices = plugin_files::take_slice_targets(storage, requested.fs_readwrite) || wants_slices;
+    } catch (...) {}
+
     // Per bucket, keep only the targets that no earlier grant already covers. Dropping these
     // before prompting keeps a repeated declaration from asking again for what is on disk.
     struct MissingBucket
@@ -3104,11 +3118,14 @@ bool PluginAuditManager::request_permissions(const std::string& plugin_key, cons
     // sentinel gives the prompt a target even though thread creation exposes none.
     if (requested.threading && !state.permissions.threading)
         missing_buckets.push_back({AuditEventCategory::Threading, {kThreadPermissionTarget}});
+    // Orca's folder of sliced files: never the folder (other sessions are in it), only this session's
+    // files, read only, whatever kind of access was asked for (PluginUserFiles.hpp).
+    const bool ask_slices = wants_slices && !state.permissions.slice_files;
 
-    if (missing_buckets.empty())
+    if (missing_buckets.empty() && !ask_slices)
         return true;
 
-    const auto build_message = [](const std::string& plugin_name, const std::vector<MissingBucket>& buckets) {
+    const auto build_message = [ask_slices](const std::string& plugin_name, const std::vector<MissingBucket>& buckets) {
         PermissionMessage message;
         for (const MissingBucket& bucket : buckets) {
             wxString targets;
@@ -3122,6 +3139,13 @@ bool PluginAuditManager::request_permissions(const std::string& plugin_key, cons
             for (const auto& range : part.targets)
                 message.targets.emplace_back(message.text.length() + range.first, range.second);
             message.text += part.text;
+        }
+        if (ask_slices) {
+            if (!message.text.IsEmpty())
+                message.text += "\n\n";
+            message.text += wxString::Format(_L("Plugin \"%s\" wants to read the sliced files (G-code) of the project that is open in "
+                                                "EdgeSlicer.\n\nAllow it?"),
+                                             wxString::FromUTF8(plugin_name.c_str()));
         }
         return message;
     };
@@ -3166,6 +3190,8 @@ bool PluginAuditManager::request_permissions(const std::string& plugin_key, cons
 
         PluginAuditDetail::seed_install_metadata(descriptor, state);
 
+        if (ask_slices)
+            state.permissions.slice_files = true;
         for (const MissingBucket& bucket : missing_buckets) {
             if (bucket.category == AuditEventCategory::Threading) {
                 state.permissions.threading = true;

@@ -985,7 +985,8 @@ TEST_CASE("UM-1: a sandboxed plugin next to an unsandboxed one keeps its confine
     CHECK(first.value("localappdata", "") != real_local);
     CHECK(other.value("localappdata", "") == real_local);
     // L3: the user's environment; EdgeSlicer's own entries stay out of both.
-    CHECK(first.value("userprofile", "") == "");
+    // The name of the profile folder (Downloads is found with it), no access to it.
+    CHECK(first.value("userprofile", "") == (boost::nowide::getenv("USERPROFILE") ? boost::nowide::getenv("USERPROFILE") : ""));
     CHECK(other.value("userprofile", "") == std::string(boost::nowide::getenv("USERPROFILE") ? boost::nowide::getenv("USERPROFILE") : ""));
     // M2: the certificates are where no package install goes, for the sandboxed helper only.
     CHECK(fs::path(first.value("ca", "")).parent_path().filename() == "ca");

@@ -19,7 +19,16 @@ Feature-test these with `hasattr`, not `orca.api_version`:
   `shutil.which("orca-slicer")` finds with model files. Both are `import_files` with its
   question; no program is started. See "Hand-off as to OrcaSlicer" there.
 - Hosted plugins: writes outside the storage folder (and user grants) raise
-  `PermissionError` naming `orca.host.plugin.storage()`; save downloads there.
+  `PermissionError`; save downloads in `orca.host.plugin.storage()`. Exception (Windows): a write to
+  Downloads, Documents, Desktop, Pictures, Music, Videos or a folder below them asks the user
+  first and then works with Python's usual file functions. A no, a program or script name, and a
+  write while the plugin loads raise `PermissionError`. Reading and listing there still need
+  `fs_read`. See "Saving into the user's folders" in docs/HLSD/plugin-permissions.md.
+- Hosted plugins (Windows): `tempfile` works; the temp folder is below the plugin's storage and
+  is removed when the helper stops. `USERPROFILE` is set.
+- `%TEMP%/orcaslicer_model` (Windows): has the sliced files of the open project, read only and as
+  copies, under the plugin's own process number. Ask with
+  `orca.request_permissions(fs_read=[os.path.join(tempfile.gettempdir(), "orcaslicer_model", "*")])`.
 
 ## 1.1.0
 
