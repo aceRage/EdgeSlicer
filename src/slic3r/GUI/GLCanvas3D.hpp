@@ -33,6 +33,7 @@
 #include "slic3r/GUI/3DBed.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/RealisticRenderSettings.hpp"
+#include "libslic3r/SidebarSections.hpp"
 
 #include <float.h>
 
@@ -691,6 +692,8 @@ private:
     SettingsPageTabs m_page_tabs;
     float            m_toolbars_top{ 0.f };
     float            m_panels_below{ 0.f }; // what Preview's panels leave free at the lower edge, for columns at the bottom
+    SidebarSections::PreviewPanels m_preview_panels; // the legend and the layers slider, in the view's client pixels
+    float            m_plate_list_right{ 0.f };      // in the last frame; 0: not shown
     Vec4f            m_assemble_control{ Vec4f::Zero() }; // Edge: left, top, right, bottom of "Assemble Control" in the last frame
 
     //BBS: add canvas type for assemble view usage
@@ -1649,6 +1652,11 @@ private:
     // Edge: m_toolbars_top, for toolbars `height` high that want `enough` of the width (at a display scaling of 100 %); in
     // Preview m_panels_below too.
     void _place_toolbars(float enough, float height);
+    // Edge: m_preview_panels, with m_toolbars_top and m_panels_below for what is beside them. Before anything is drawn.
+    void _place_preview_panels();
+    bool  _preview_panels_beside() const { return !m_preview_panels.fits; }
+    float _layers_slider_right() const;
+    float _moves_slider_right() const;
     void _render_overlays();
     void _render_style_editor();
     void _render_volumes_for_picking(const Camera& camera) const;
