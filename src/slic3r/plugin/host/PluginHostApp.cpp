@@ -6,6 +6,7 @@
 
 #include "slic3r/plugin/EdgePythonInclude.hpp"
 #include <pybind11/cast.h>
+#include <pybind11/eval.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
 
