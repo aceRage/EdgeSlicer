@@ -356,7 +356,7 @@ TEST_CASE("Writing a shared project copy changes nothing of the open project", "
     const auto               picture  = object.volumes[0]->texture_displacement_layers[0].image_data;
     const size_t             bytes    = picture->size();
     const auto               model_id = project.model.id();
-    const auto               stamp    = object.config.timestamp();
+    const auto               stamp    = static_cast<const ModelConfig &>(object.config).timestamp();
     const std::string        backup   = project.model.get_backup_path();
     const auto               listing  = [&] {
         std::vector<std::string> names;
@@ -382,7 +382,7 @@ TEST_CASE("Writing a shared project copy changes nothing of the open project", "
     CHECK(object.name == "part " + known_text());
     CHECK(object.input_file == "C:\\" + k_place + "\\object.stl");
     CHECK(object.config.get() == settings);
-    CHECK(object.config.timestamp() == stamp);
+    CHECK(static_cast<const ModelConfig &>(object.config).timestamp() == stamp);
     CHECK(object.layer_config_ranges.begin()->second.get() == ranges);
     CHECK(object.volumes[0]->source.input_file == "C:\\" + k_place + "\\volume.stl");
     CHECK(object.volumes[0]->texture_displacement_layers[0].image_data == picture);
