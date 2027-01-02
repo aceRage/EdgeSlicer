@@ -167,7 +167,7 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
         Error       ec;
         const auto  address = asio::ip::make_address(host, ec);
         const bool  literal = !ec;
-        if (port == 0 || (!literal && !plain_host(host)) || AgentTestMode::refuse_host(host, "connecting to a printer account's broker"))
+        if (port == 0 || (!literal && !plain_host(host)))
             return Fault::Address;
         SSL_CTX* ctx = tls.native_handle();
         if (SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) != 1)
@@ -286,6 +286,10 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
 
     void resolve()
     {
+        if (AgentTestMode::refuse_host(host, "connecting to a printer account's broker")) {
+            end(Fault::Address);
+            return;
+        }
         auto self = shared_from_this();
         resolver.async_resolve(host, std::to_string(port), tcp::resolver::numeric_service, [self](const Error& ec, tcp::resolver::results_type found) {
             if (ec || self->ended())
