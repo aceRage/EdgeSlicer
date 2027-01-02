@@ -103,7 +103,7 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
         if (evt.IsShown())
             release_startup_hold("the Device tab was opened");
         // The shared device page polls only while it is on screen.
-        set_device_page_active(evt.IsShown());
+        set_device_page_active(evt.IsShown() && m_view == View::Page);
         // The CANVAS card reads the printer when the tab is opened (at most every 10 s).
         if (evt.IsShown() && m_canvas && m_canvas->has_target())
             m_canvas->refresh(true);
@@ -491,6 +491,7 @@ void PrinterWebView::show_view(View view)
         m_preflight->Show(view == View::Preflight);
     if (m_browser)
         m_browser->Show(view == View::Page);
+    set_device_page_active(view == View::Page && IsShownOnScreen());
     update_bar();
     Layout();
     if (m_storage_shown && m_storage)
@@ -827,6 +828,8 @@ void PrinterWebView::OnLoaded(wxWebViewEvent &evt)
         m_retry_count = 0;
     }
     SendAPIKey();
+    // A page loaded behind another tab waits until it is looked at.
+    set_device_page_active(m_view == View::Page && IsShownOnScreen());
 }
 
 wxString PrinterWebView::shared_device_page_url(const PrintHostDevices::Device& device, const std::string& preset_model,

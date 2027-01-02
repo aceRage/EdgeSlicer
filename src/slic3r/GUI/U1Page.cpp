@@ -620,7 +620,7 @@ json texts()
     static const char* const words[] = {
         L("All files"), L("Back"), L("Bed"), L("Camera"), L("Cancel"), L("Close"), L("Color"), L("Confirm"), L("Connecting..."), L("Control"),
         L("Edit Filament"), L("Empty"), L("Extruder"), L("Fan"), L("Filament"), L("Files"), L("Go Home"), L("Heated Bed"), L("Info"), L("Lamp"), L("Layer"),
-        L("Loading file list..."), L("Loading..."), L("N/A"), L("No files"), L("Offline"), L("Offline, trying again..."), L("Park Extruder"), L("Pause"),
+        L("Loading file list..."), L("Loading..."), L("N/A"), L("No files"), L("Offline"), L("Park Extruder"), L("Pause"),
         L("Pick Extruder"), L("Play"), L("Printing Task"), L("Refresh"), L("Remaining Time"), L("Resume"), L("Sent to the printer."), L("Speed"),
         L("Step"), L("Stop"), L("The film could not be played here."), L("The printer's files could not be listed."),
         L("There are no G-code files on the printer."), L("Time-lapse"), L("Tool"), L("Toolheads"), L("Try again"), L("Vendor"),
