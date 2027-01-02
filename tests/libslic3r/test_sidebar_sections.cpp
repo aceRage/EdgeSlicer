@@ -1068,32 +1068,57 @@ TEST_CASE("The free part of an edge of the view", "[SidebarSections]")
 TEST_CASE("Preview's legend and slider stay at the edge while there is room, without jumping at the limit", "[SidebarSections]")
 {
     using Sides = std::array<std::vector<Covered>, 2>;
-    const auto place = [](int gap, bool left, const PreviewPanels &now) {
-        const std::vector<Covered> columns{{400, 0, 200}, {400, 200 + gap, 1000}};
-        return preview_panels(left ? Sides{{columns, {}}} : Sides{{{}, columns}}, left, 1200, 1000, 560, 320, 30, now);
+    const auto place = [](int gap, const PreviewPanels &now) {
+        return preview_panels(Sides{{{}, {{400, 0, 200}, {400, 200 + gap, 1000}}}}, false, 1200, 870, 1000, 560, 320, 30, now);
     };
-    for (const bool left : {false, true}) {
-        INFO("left " << left);
-        PreviewPanels now{left, false, {}};
-        now = place(319, left, now);
-        CHECK_FALSE(now.fits);
-        CHECK(now.span == Span{0, 1000});
-        now = place(320, left, now);
-        CHECK(now.fits);
-        CHECK(now.span == Span{200, 520});
-        now = place(290, left, now);
-        CHECK(now.fits);
-        now = place(289, left, now);
-        CHECK_FALSE(now.fits);
-        now = place(319, left, now);
-        CHECK_FALSE(now.fits);
-        CHECK(now.left == left);
-        // Room that was found at the other edge does not count.
-        CHECK_FALSE(place(300, left, PreviewPanels{!left, true, {}}).fits);
-    }
+    PreviewPanels now{false, false, {}};
+    now = place(319, now);
+    CHECK_FALSE(now.fits);
+    CHECK(now.span == Span{0, 1000});
+    now = place(320, now);
+    CHECK(now.fits);
+    CHECK(now.span == Span{200, 520});
+    now = place(290, now);
+    CHECK(now.fits);
+    now = place(289, now);
+    CHECK_FALSE(now.fits);
+    now = place(319, now);
+    CHECK_FALSE(now.fits);
+    // Room that was found at the other edge does not count.
+    CHECK_FALSE(place(300, PreviewPanels{true, true, {}}).fits);
+
     // No columns: the whole height, as shipped.
-    const PreviewPanels shipped = preview_panels({}, false, 700, 600, 560, 320, 30, {});
+    const PreviewPanels shipped = preview_panels({}, false, 700, 470, 600, 560, 320, 30, {});
     CHECK_FALSE(shipped.left);
     CHECK(shipped.fits);
     CHECK(shipped.span == Span{0, 600});
+}
+
+TEST_CASE("Preview's legend and slider at the left edge", "[SidebarSections]")
+{
+    using Sides = std::array<std::vector<Covered>, 2>;
+    const Sides columns{{{}, {{400, 0, 160}, {400, 490, 650}}}};
+    const auto  place = [&](int view_width, int left_bottom, const PreviewPanels &now) {
+        return preview_panels(columns, true, view_width, left_bottom, 650, 560, 320, 30, now);
+    };
+    // Above the view cube, whatever the columns at the other edge take.
+    PreviewPanels now = place(1200, 520, {});
+    CHECK(now.left);
+    CHECK(now.span == Span{0, 520});
+    // A narrow view: the columns are in the way, and too little is left above the cube. Then between them at the right.
+    now = place(750, 400, now);
+    CHECK_FALSE(now.left);
+    CHECK(now.fits);
+    CHECK(now.span == Span{160, 490});
+    // Without jumping: back when there is all the room, and away when more than the slack is missing.
+    CHECK_FALSE(place(1200, 319, now).left);
+    now = place(1200, 320, now);
+    CHECK(now.left);
+    now = place(1200, 290, now);
+    CHECK(now.left);
+    CHECK_FALSE(place(1200, 289, now).left);
+    // No room at either edge: at the right beside the columns.
+    now = preview_panels(Sides{{{}, {{400, 0, 300}, {400, 400, 650}}}}, true, 750, 400, 650, 560, 320, 30, {});
+    CHECK_FALSE(now.left);
+    CHECK_FALSE(now.fits);
 }

@@ -1654,7 +1654,7 @@ private:
     void _place_toolbars(float enough, float height);
     // Edge: m_preview_panels, with m_toolbars_top and m_panels_below for what is beside them. Before anything is drawn.
     void _place_preview_panels();
-    bool  _preview_panels_beside() const { return !m_preview_panels.left && !m_preview_panels.fits; }
+    bool  _preview_panels_beside() const { return !m_preview_panels.fits; }
     float _layers_slider_right() const;
     float _moves_slider_right() const;
     void _render_overlays();

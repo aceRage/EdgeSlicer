@@ -436,14 +436,16 @@ Span free_edge(const std::array<std::vector<Covered>, 2> &covered, Side side, in
     return best;
 }
 
-PreviewPanels preview_panels(const std::array<std::vector<Covered>, 2> &covered, bool left, int view_width, int bottom, int enough, int need, int slack,
+PreviewPanels preview_panels(const std::array<std::vector<Covered>, 2> &covered, bool left, int view_width, int left_bottom, int bottom, int enough, int need, int slack,
                              const PreviewPanels &now)
 {
-    PreviewPanels panels{left, true, free_edge(covered, left ? Side::Left : Side::Right, view_width, bottom, enough)};
-    panels.fits = panels.span.height() >= need - (now.fits && now.left == left ? slack : 0);
-    if (!panels.fits)
-        panels.span = {0, bottom};
-    return panels;
+    const auto fits = [&](bool at_left, const Span &span) { return span.height() >= need - (now.fits && now.left == at_left ? slack : 0); };
+    if (left)
+        if (const Span span = free_edge(covered, Side::Left, view_width, left_bottom, enough); fits(true, span))
+            return {true, true, span};
+    if (const Span span = free_edge(covered, Side::Right, view_width, bottom, enough); fits(false, span))
+        return {false, true, span};
+    return {false, false, {0, bottom}};
 }
 
 Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene)

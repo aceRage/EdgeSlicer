@@ -12261,24 +12261,24 @@ void GLCanvas3D::_place_preview_panels()
     const Size    size   = get_canvas_size();
     const wxSize  view(int(size.get_width() / sc), int(size.get_height() / sc));
     const auto    px     = [display](float length) { return int(length * display); };
-    // The plate list, the legend and the slider beside each other. And what is useful: at 320 the slider's track is about 130 long, above
-    // it and below it come the labels, and then two round buttons; the legend shows its selector and some ten lines, and scrolls.
-    const int enough = px(560.f), need = px(320.f), slack = px(30.f);
+    // The plate list, the legend and the slider beside each other. And what is useful: at 260 the slider's track is about 90 long, above
+    // it and below it come the labels, and then two round buttons; the legend shows its selector and some six lines, and scrolls. Columns
+    // of the shipped width with Printer and Filaments leave 300 in a window of 1280x720.
+    const int enough = px(560.f), need = px(260.f), slack = px(30.f);
 
     // With the legend and the slider at an edge only small things are left at the top, and the view cube and the moves slider below.
-    m_toolbars_top = float(plater->get_view_toolbars_top(view, int(get_collapse_toolbar_height() / sc), px(240.f))) * sc;
+    // The plate list needs the room that the legend leaves, so it begins below a column at the left that takes too much of it.
+    const float collapse  = get_collapse_toolbar_height();
+    const bool  list_fits = view.x - int(get_covered_left(0.f, collapse) / sc) >= enough;
+    m_toolbars_top = float(plater->get_view_toolbars_top(view, int(collapse / sc), list_fits ? px(240.f) : enough)) * sc;
     m_panels_below = float(view.y - plater->get_view_panels_bottom(view, view.y - px(128.f), enough)) * sc;
 
-    const bool left   = plater->preview_panels_left();
-    int        bottom = view.y;
-    if (left) {
-        float cube = 128.f * sc;
+    float cube = 128.f * sc;
 #ifdef WIN32
-        cube *= float(get_dpi_for_window(wxGetApp().GetTopWindow())) / float(DPI_DEFAULT);
+    cube *= float(get_dpi_for_window(wxGetApp().GetTopWindow())) / float(DPI_DEFAULT);
 #endif // WIN32
-        bottom = int((_cube_place(cube, 0.f, 0.f).bottom - cube) / sc) - 5;
-    }
-    m_preview_panels = plater->get_preview_panels(left, view.x, bottom, enough, need, slack, m_preview_panels);
+    const int above_cube = int((_cube_place(cube, 0.f, 0.f).bottom - cube) / sc) - 5;
+    m_preview_panels     = plater->get_preview_panels(view.x, above_cube, view.y, enough, need, slack, m_preview_panels);
     if (_preview_panels_beside()) {
         // Down to the lower edge, or to the columns at the bottom when it is too narrow beside them.
         _place_toolbars(560.f, float(size.get_height()));
