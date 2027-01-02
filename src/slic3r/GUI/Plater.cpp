@@ -2632,19 +2632,24 @@ static wxString nozzle_type_key_to_label(const std::string& key)
 // the spools loaded on multiACE instead (Sidebar::show_multiace_sync_dialog, docs/wiki/U1-multiACE.md).
 enum class FilamentSyncTarget { None, BambuAms, SnapmakerDialog, ElegooCanvas, CrealityCFS, MultiAce };
 
-// Where multiACE is, best first: the address used last time, the U1 the Device tab is connected to, the U1s on the LAN
-// list, this model's print-host devices, the preset's own print_host. The caller passes them through
-// MultiAce::address_candidates(sources, 1) (bare hosts - a print_host's :7125 is Moonraker's port, multiACE is on the web
-// port - except the typed address first, which keeps a port of its own; cloud brokers dropped). Shared by Send to
-// multiACE, Read from multiACE and the Device tab.
-static std::vector<std::string> multiace_address_sources(const std::vector<PrintHostDevices::Device>& model_devices,
-                                                         const DynamicPrintConfig* printer_config)
+// Where multiACE is, best first: the U1 added by IP address the Device tab is on, the address used last time, the U1
+// the Device tab is connected to, the U1s on the LAN list, this model's print-host devices, the preset's own print_host,
+// through MultiAce::address_candidates (bare hosts - a print_host's :7125 is Moonraker's port, multiACE is on the web
+// port - except the first two, which a person typed and which keep a port of their own; cloud brokers dropped). Shared by
+// Send to multiACE, Read from multiACE and the Device tab.
+static std::vector<std::string> multiace_addresses(const std::vector<PrintHostDevices::Device>& model_devices,
+                                                   const DynamicPrintConfig* printer_config)
 {
-    // The first entry is always the address the person typed last (empty when none): it keeps a port of its own.
-    std::vector<std::string> sources{ std::string() };
+    // The first two entries are the addresses a person typed (empty when none): they keep a port of their own.
+    std::vector<std::string> sources{ std::string(), std::string() };
     AppConfig*               app_cfg = wxGetApp().app_config;
+    try {
+        SnapmakerLan::Device picked;
+        if (SnapmakerLan::by_ip_find(SnapmakerLan::by_ip_pick(), picked))
+            sources[0] = SnapmakerLan::address_of(picked);
+    } catch (...) {}
     if (app_cfg != nullptr) {
-        sources.front() = app_cfg->get("multiace", "host");
+        sources[1] = app_cfg->get("multiace", "host");
         for (const DeviceInfo& d : app_cfg->get_devices())
             if (d.connected && (d.model_name.empty() || PrintHostDevices::is_snapmaker_u1_model(d.model_name)))
                 sources.push_back(d.ip);
@@ -2659,7 +2664,7 @@ static std::vector<std::string> multiace_address_sources(const std::vector<Print
     if (printer_config != nullptr)
         if (const auto* own_host = printer_config->option<ConfigOptionString>("print_host"))
             sources.push_back(own_host->value);
-    return sources;
+    return MultiAce::address_candidates(sources, 2);
 }
 
 // U1 multiACE step 4: multiACE's preflight page in the Device tab's multiACE preflight tab, with the Device tab brought
@@ -4905,6 +4910,19 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
         const auto& edit_preset = preset_bundle.printers.get_edited_preset();
 
         static bool is_sm_page = false;
+        // A U1 added by IP address (the Devices window): the one the Device tab is on, none for the Snapmaker account.
+        static std::string sm_page_pick; // what is_sm_page's page was loaded for
+        SnapmakerLan::Device by_ip;
+        std::string          by_ip_pick;
+        bool                 by_ip_picked = false;
+        if (is_snapmaker_u1) {
+            try {
+                by_ip_pick   = SnapmakerLan::by_ip_pick();
+                by_ip_picked = SnapmakerLan::by_ip_find(by_ip_pick, by_ip);
+            } catch (...) {}
+            if (!by_ip_picked)
+                by_ip_pick.clear();
+        }
 
         // A print-host preset gets the print-host row (the connection icon, the device list, Send)
         // whatever some *other* machine's connection did. Testing use_new_connection on its own
@@ -5015,10 +5033,33 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
             // The device picker belongs to the print-host row only: coming back from an Elegoo to a
             // U1 must not leave the Elegoo's devices listed above the Snapmaker page.
             if (p_mainframe->m_printer_view) {
-                p_mainframe->m_printer_view->set_devices(std::string(), {}, std::string());
+                // A U1 has a picker when a printer was added by IP address: those, then the Snapmaker account.
+                std::vector<PrintHostDevices::Device> u1_rows;
+                if (is_snapmaker_u1) {
+                    try {
+                        std::string account_printer;
+                        for (const DeviceInfo& d : appconfig->get_devices())
+                            if (d.connected)
+                                account_printer = d.dev_name;
+                        for (const SnapmakerLan::PickerRow& r : SnapmakerLan::picker_rows(SnapmakerLan::by_ip_devices(), account_printer)) {
+                            PrintHostDevices::Device d;
+                            d.id      = r.id;
+                            d.alias   = r.id == SnapmakerLan::ACCOUNT_ROW ? into_u8(_L("Snapmaker account")) : r.name;
+                            d.address = r.address;
+                            u1_rows.push_back(d);
+                        }
+                    } catch (...) { u1_rows.clear(); }
+                }
+                if (u1_rows.empty())
+                    p_mainframe->m_printer_view->set_devices(std::string(), {}, std::string());
+                else
+                    p_mainframe->m_printer_view->set_u1_devices(u1_rows, by_ip_picked ? by_ip_pick : SnapmakerLan::ACCOUNT_ROW);
                 // A U1's Storage tab lists the Snapmaker printers this PC knows on the LAN (Moonraker
                 // over HTTP, as SnapmakerLan reaches them); a page that is not a print host's has none.
-                if (is_snapmaker_u1)
+                if (by_ip_picked)
+                    p_mainframe->m_printer_view->set_storage_source(PrinterStoragePanel::fixed_source(
+                        PrinterStorage::target_for_snapmaker(by_ip.ip, by_ip.port, by_ip.name, by_ip_pick)));
+                else if (is_snapmaker_u1)
                     p_mainframe->m_printer_view->set_storage_source(PrinterStoragePanel::snapmaker_source());
                 else if (!takes_printhost_row)
                     p_mainframe->m_printer_view->set_storage_source(PrinterStoragePanel::Source());
@@ -5027,7 +5068,9 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
                 // Skip objects: the U1 page's printer (the Device tab's connect); nothing for any other
                 // page that is not a print host's (a print-host row keeps what it was given).
                 if (!takes_printhost_row) {
-                    if (is_snapmaker_u1)
+                    if (by_ip_picked)
+                        p_mainframe->m_printer_view->set_skip_lan(by_ip_pick, by_ip.name);
+                    else if (is_snapmaker_u1)
                         p_mainframe->m_printer_view->set_skip_snapmaker();
                     else
                         p_mainframe->m_printer_view->set_skip_none();
@@ -5045,22 +5088,28 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
                     }
                 }
 
-                if(hasOnlineMachine)
+                // The icon speaks of the account's connection, which is not the printer picked by IP address.
+                if (hasOnlineMachine && !by_ip_picked)
                     p->combo_printer->set_show_machine_connecting_button(true);
     
                 wxString url = wxString::FromUTF8(wxGetApp().page_url("/web/flutter_web/index.html?path=2"));
                 auto real_url = wxGetApp().get_international_url(url);
                 
-                if (!is_sm_page && reload_printer_view) {
-                    wxGetApp().mainframe->load_printer_url(real_url); 
-                    is_sm_page = true;
-                }                   
+                // load_printer_url() puts the picked printer's page in the place of Snapmaker's.
+                if ((!is_sm_page || sm_page_pick != by_ip_pick) && reload_printer_view) {
+                    wxGetApp().mainframe->load_printer_url(real_url);
+                    is_sm_page   = true;
+                    sm_page_pick = by_ip_pick;
+                }
             }
 
-            if (!p->combo_printer->get_show_machine_connecting_button() && !is_snapmaker_u1) {
+            // A U1 always: its Devices window adds printers by IP address beside the Snapmaker account's.
+            if (!p->combo_printer->get_show_machine_connecting_button() || is_snapmaker_u1) {
                 p->combo_printer->set_show_connection_button(true);
             }
         }
+        if (p_mainframe->m_printer_view)
+            p_mainframe->m_printer_view->set_browser_address(by_ip_picked ? SnapmakerLan::address_of(by_ip) : std::string());
     }
 
     // U1 multiACE (docs/wiki/U1-multiACE.md, steps 4-5): the Device tab's multiACE and multiACE preflight tabs, for a
@@ -5073,7 +5122,7 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
             try {
                 model_devices = PrintHostDevices::devices(PrintHostDevices::current_model_key(preset_bundle));
             } catch (...) {}
-            addresses = MultiAce::address_candidates(multiace_address_sources(model_devices, &cfg), 1);
+            addresses = multiace_addresses(model_devices, &cfg);
         }
         p_mainframe->m_printer_view->set_multiace(multiace, addresses);
     }
@@ -12355,7 +12404,7 @@ void Sidebar::show_multiace_sync_dialog()
     try {
         devices = PrintHostDevices::devices(PrintHostDevices::model_key_for(printer));
     } catch (...) {}
-    const std::vector<std::string> addresses = MultiAce::address_candidates(multiace_address_sources(devices, &printer.config), 1);
+    const std::vector<std::string> addresses = multiace_addresses(devices, &printer.config);
 
     // The presets a slot can get, as resolve_filament_preset() lists them.
     std::vector<Preset*>                      presets;
@@ -31157,7 +31206,6 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
     // dialog (plates on T0 - T3, or a printer without multiACE) and continues below as before. No other preset gets here.
     if (virtual_tools) {
         AppConfig* app_cfg = wxGetApp().app_config;
-        const std::vector<std::string> sources = multiace_address_sources(ph_devices, physical_printer_config);
 
         // The file name, as the other sends make it, but always G-code: multiACE reads the G-code, never a 3mf.
         const bool caller_use_3mf = use_3mf;
@@ -31178,7 +31226,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
         }
         default_output_file = prepare_upload_filename_for_dialog(std::move(default_output_file));
 
-        MultiAceSendDialog mdlg(this, MultiAce::address_candidates(sources, 1), default_output_file.filename().string(),
+        MultiAceSendDialog mdlg(this, multiace_addresses(ph_devices, physical_printer_config), default_output_file.filename().string(),
                                 plate_idx == PLATE_ALL_IDX);
         const int choice = mdlg.ShowModal();
         if (choice == wxID_CANCEL)
