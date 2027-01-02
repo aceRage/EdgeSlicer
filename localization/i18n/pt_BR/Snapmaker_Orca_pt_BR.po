@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:56-0600\n"
+"POT-Creation-Date: 2027-01-01 18:16-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -16708,6 +16708,12 @@ msgstr "Coluna própria à esquerda"
 
 msgid "Own column on the right"
 msgstr "Coluna própria à direita"
+
+msgid "Column at the top"
+msgstr "Coluna em cima"
+
+msgid "Column at the bottom"
+msgstr "Coluna embaixo"
 
 msgid "Back to the sidebar"
 msgstr "Voltar para a barra lateral"

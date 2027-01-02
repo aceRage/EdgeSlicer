@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:56-0600\n"
+"POT-Creation-Date: 2027-01-01 18:16-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -16147,6 +16147,12 @@ msgstr "왼쪽에 별도 열"
 
 msgid "Own column on the right"
 msgstr "오른쪽에 별도 열"
+
+msgid "Column at the top"
+msgstr "열을 위쪽에 배치"
+
+msgid "Column at the bottom"
+msgstr "열을 아래쪽에 배치"
 
 msgid "Back to the sidebar"
 msgstr "사이드바로 되돌리기"

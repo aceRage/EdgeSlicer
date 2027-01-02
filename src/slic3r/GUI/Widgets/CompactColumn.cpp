@@ -53,7 +53,7 @@ CompactColumn::CompactColumn(wxWindow *view, const wxString &name)
             m_width_from = GetClientSize().GetWidth() - m_edge_w;
             if (!HasCapture())
                 CaptureMouse();
-        } else if (at.y < m_grip_h)
+        } else if (at.y < grip_top() + m_grip_h)
             grip.press(this, ClientToScreen(at));
     };
     Bind(wxEVT_LEFT_DOWN, press);
@@ -87,10 +87,11 @@ void CompactColumn::stop_sizing()
         ReleaseMouse();
 }
 
-void CompactColumn::place(const wxRect &rect, bool at_right, int grip_h, int edge)
+void CompactColumn::place(const wxRect &rect, bool at_right, bool at_bottom, int grip_h, int edge)
 {
-    const bool other = at_right != m_at_right || grip_h != m_grip_h || edge != m_edge_w;
+    const bool other = at_right != m_at_right || at_bottom != m_at_bottom || grip_h != m_grip_h || edge != m_edge_w;
     m_at_right       = at_right;
+    m_at_bottom      = at_bottom;
     m_grip_h         = grip_h;
     m_edge_w         = edge;
     const wxRect window(at_right ? rect.x - edge : rect.x, rect.y, rect.width + edge, rect.height);
@@ -132,7 +133,7 @@ wxRect CompactColumn::column_rect() const
 bool CompactColumn::Layout()
 {
     const wxSize size = GetClientSize();
-    m_column->SetSize(m_at_right ? m_edge_w : 0, m_grip_h, std::max(0, size.x - m_edge_w), std::max(0, size.y - m_grip_h - m_edge_w));
+    m_column->SetSize(m_at_right ? m_edge_w : 0, grip_top() + m_grip_h, std::max(0, size.x - m_edge_w), std::max(0, size.y - m_grip_h - m_edge_w));
     return true;
 }
 
@@ -146,7 +147,7 @@ void CompactColumn::on_cursor(wxSetCursorEvent &event)
     const wxPoint at(event.GetX(), event.GetY());
     if (on_edge(at))
         event.SetCursor(wxCursor(wxCURSOR_SIZEWE));
-    else if (at.y < m_grip_h)
+    else if (at.y < grip_top() + m_grip_h)
         event.SetCursor(wxCursor(wxCURSOR_SIZING));
     else
         event.Skip();
@@ -159,7 +160,7 @@ void CompactColumn::on_paint(wxPaintEvent &)
     dc.SetPen(*wxTRANSPARENT_PEN);
     dc.SetBrush(wxBrush(edge_colour ? edge_colour() : GetBackgroundColour()));
     dc.DrawRectangle(wxPoint(0, 0), size);
-    draw_column_grip(dc, this, wxRect(m_at_right ? m_edge_w : 0, 0, size.x - m_edge_w, m_grip_h));
+    draw_column_grip(dc, this, wxRect(m_at_right ? m_edge_w : 0, grip_top(), size.x - m_edge_w, m_grip_h));
 }
 
 }} // namespace Slic3r::GUI

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:56-0600\n"
+"POT-Creation-Date: 2027-01-01 18:16-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -14628,6 +14628,12 @@ msgid "Own column on the left"
 msgstr ""
 
 msgid "Own column on the right"
+msgstr ""
+
+msgid "Column at the top"
+msgstr ""
+
+msgid "Column at the bottom"
 msgstr ""
 
 msgid "Back to the sidebar"

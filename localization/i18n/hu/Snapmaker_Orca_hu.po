@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:56-0600\n"
+"POT-Creation-Date: 2027-01-01 18:16-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -16663,6 +16663,12 @@ msgstr "Saját oszlop a bal oldalon"
 
 msgid "Own column on the right"
 msgstr "Saját oszlop a jobb oldalon"
+
+msgid "Column at the top"
+msgstr "Oszlop felül"
+
+msgid "Column at the bottom"
+msgstr "Oszlop alul"
 
 msgid "Back to the sidebar"
 msgstr "Vissza az oldalsávba"

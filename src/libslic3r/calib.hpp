@@ -280,7 +280,7 @@ public:
         CALI_RESULT_FAILED  = 2,
     };
     int         extruder_id = -1;
-    NozzleVolumeType nozzle_volume_type;
+    NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
     int         tray_id = 0;
     int         ams_id = 0;
     int         slot_id = 0;
@@ -297,7 +297,7 @@ public:
 struct PACalibIndexInfo
 {
     int         extruder_id = -1;
-    NozzleVolumeType nozzle_volume_type;
+    NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
     int         tray_id = 0;
     int         ams_id = 0;
     int         slot_id = 0;
@@ -305,6 +305,19 @@ struct PACalibIndexInfo
     float       nozzle_diameter;
     std::string filament_id;
 };
+
+// History Delete builds the printer command from this index. nozzle_volume_type has to
+// come from the saved result: command_delete_pa_calibration turns it into nozzle_id.
+inline PACalibIndexInfo pa_calib_index_for_delete(const PACalibResult &result)
+{
+    PACalibIndexInfo cali_info;
+    cali_info.tray_id            = result.tray_id;
+    cali_info.cali_idx           = result.cali_idx;
+    cali_info.nozzle_volume_type = result.nozzle_volume_type;
+    cali_info.nozzle_diameter    = result.nozzle_diameter;
+    cali_info.filament_id        = result.filament_id;
+    return cali_info;
+}
 
 struct PACalibExtruderInfo
 {

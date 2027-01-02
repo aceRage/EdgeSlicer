@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:56-0600\n"
+"POT-Creation-Date: 2027-01-01 18:16-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -16722,6 +16722,12 @@ msgstr "Отдельная колонка слева"
 
 msgid "Own column on the right"
 msgstr "Отдельная колонка справа"
+
+msgid "Column at the top"
+msgstr "Столбец сверху"
+
+msgid "Column at the bottom"
+msgstr "Столбец снизу"
 
 msgid "Back to the sidebar"
 msgstr "Вернуть на боковую панель"

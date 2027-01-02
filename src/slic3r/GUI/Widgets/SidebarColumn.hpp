@@ -10,8 +10,12 @@ class wxChildFocusEvent;
 class wxMouseEvent;
 class wxScrollBar;
 class wxScrollEvent;
+class wxSizer;
 
 namespace Slic3r { namespace GUI {
+
+// The width a row of controls needs: its fixed parts, and `giving` for each part that takes what is left.
+int row_min_width(const wxSizer &row, int giving);
 
 // One column of the Prepare sidebar: sections one above the other, each at its own height; the growing one (Process) takes the
 // height that is left. Without a growing section the column scrolls where the sections do not fit.
@@ -30,6 +34,8 @@ public:
 
     bool Layout() override;
 
+    // Before each layout, with the width of the column: sections that look different when they are narrow.
+    std::function<void(int width)> before_layout;
     // After each layout: a floating window follows the height of its sections.
     std::function<void()> on_layout;
 

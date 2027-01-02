@@ -204,6 +204,11 @@ void SettingsViewSelector::sys_color_changed()
         set_height(m_height); // Rescale() measured the box again
 }
 
+int SettingsViewSelector::narrow_width() const
+{
+    return m_combo->GetEffectiveMinSize().x + (m_customize->IsShown() ? m_customize->GetEffectiveMinSize().x + FromDIP(4) : 0);
+}
+
 void SettingsViewSelector::set_height(int height)
 {
     m_height = height;

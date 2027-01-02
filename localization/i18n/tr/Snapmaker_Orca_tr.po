@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:56-0600\n"
+"POT-Creation-Date: 2027-01-01 18:16-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -16538,6 +16538,12 @@ msgstr "Solda ayrı sütun"
 
 msgid "Own column on the right"
 msgstr "Sağda ayrı sütun"
+
+msgid "Column at the top"
+msgstr "Sütun üstte"
+
+msgid "Column at the bottom"
+msgstr "Sütun altta"
 
 msgid "Back to the sidebar"
 msgstr "Kenar çubuğuna geri al"

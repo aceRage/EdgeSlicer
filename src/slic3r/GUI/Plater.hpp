@@ -253,6 +253,14 @@ public:
     // Its sizes for the current DPI and text size; one filament's row.
     void apply_filament_section_sizes();
     void size_filament_row(PlaterPresetComboBox *combo);
+    // The filament and Color Mixing lists in one or two columns, as `width` of the section allows, and as high as their rows;
+    // for SidebarColumn::before_layout, as the other sections' parts that change with the width.
+    void fit_filament_lists(int width);
+    void fit_filament_nozzle_summary(int width);
+    void fit_printer_section(int width);
+    void fit_section(SidebarSections::Section section, int width);
+    // What a filament's row needs to show a readable preset name.
+    int  filament_row_width() const;
     // The Filaments title: which buttons show, and while folded the filaments' colours, with their names in the tooltip.
     void update_filament_title();
     void update_folded_filament_title();
@@ -277,7 +285,7 @@ public:
                                                     std::function<void(int /*current*/, int /*total*/)> on_progress = nullptr);
     void add_custom_filament(wxColour new_col);
     void scroll_filament_area_to_bottom();
-    // Sizes the (height-capped, scrollable) filament list to its rows, up to three, and lays the sidebar's scrolled area out
+    // Sizes the (height-capped, scrollable) filament list to its rows, up to a few, and lays the sidebar's scrolled area out
     // again. Every path that changes the rows, their pixel size or the sidebar this list sits in calls it.
     void update_filament_list_height();
     void edit_filament();
@@ -349,6 +357,11 @@ public:
     void                    place_sections(const SidebarSections::Arrangement &arrangement, const SidebarSections::Placements &places);
     static wxString         section_title(SidebarSections::Section section);
     static wxString         section_move_label(SidebarSections::Move move);
+    // The moves the menus show: Linux has no compact columns.
+    static std::vector<SidebarSections::Move> section_moves();
+    // As narrow as a section can be, and a column with its sections, without anything cut off.
+    int                     min_section_width(SidebarSections::Section section) const;
+    int                     min_column_width(size_t column) const;
     // The right-click menu of a section's title.
     void                    popup_section_menu(SidebarSections::Section section, wxWindow *title, const wxPoint &screen_pos);
     // A click on the title folds the section (or does nothing), a drag moves it. `may_press`: not everywhere in the title.
@@ -716,11 +729,12 @@ public:
     // A section dragged by its title from `pressed` to `at` (screen): shows where it would go, or moves it there.
     void drag_sidebar_section(SidebarSections::Section section, const wxPoint &pressed, const wxPoint &at, bool may_dock, bool drop);
     void end_sidebar_drag();
-    // How far the sidebar's compact columns reach into the 3D view from its left or right edge, counting those that go down
-    // further than `below`. In the view's client pixels.
-    int  get_view_covered(bool right, int below = 0) const;
+    // How far the sidebar's compact columns reach into the 3D view from its left or right edge, between two heights. In the
+    // view's client pixels.
+    int  get_view_covered(bool right, int from = 0, int to = 1000000) const;
     // Where the 3D view's toolbars start, for views of this size: SidebarSections::toolbars_top().
-    int  get_view_toolbars_top(const wxSize &view, int enough) const;
+    int  get_view_toolbars_top(const wxSize &view, int height, int enough) const;
+    int  get_view_panels_bottom(const wxSize &view, int top, int enough) const;
     // A section in a window of its own comes to the front.
     void raise_sidebar_section(SidebarSections::Section section);
     // ... and a collapsed sidebar opens: something in the section is about to be shown.

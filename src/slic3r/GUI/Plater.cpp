@@ -1577,9 +1577,12 @@ struct Sidebar::priv
     PlaterPresetComboBox *combo_print = nullptr; // Ultra: never created in this fork (the Process tab owns the process combo); keep it null, not garbage
     std::vector<PlaterPresetComboBox*> combos_filament;
     int editing_filament = -1;
-    wxBoxSizer *sizer_filaments;
+    wxGridSizer *sizer_filaments; // a row each, see Sidebar::fit_filament_lists()
+    wxGridSizer *sizer_color_mix = nullptr;
     // Per-nozzle process P2: "Nozzles: 3 > T4 0.6" under the filament list when a filament is on another tool.
     wxStaticText *filament_nozzle_summary = nullptr;
+    wxString      filament_nozzle_text; // before it is wrapped
+    int           filament_nozzle_wrap = 0;
     PlaterPresetComboBox *combo_sla_print;
     PlaterPresetComboBox *combo_sla_material;
     PlaterPresetComboBox* combo_printer = nullptr;
@@ -1698,6 +1701,7 @@ struct Sidebar::priv
     PrintModePanel*                  m_print_mode_panel{nullptr};
     std::vector<ComboBox*>       m_nozzle_diameter_lists;
     std::vector<ComboBox*>       m_nozzle_flow_lists;
+    std::vector<wxFlexGridSizer*> m_nozzle_rows; // label and box of the diameter and the flow: beside or below each other
     std::vector<ScalableButton*> m_nozzle_edit_btns;
 
     ObjectList          *m_object_list{ nullptr };
@@ -2762,7 +2766,6 @@ Sidebar::Sidebar(Plater *parent)
     for (size_t i = 1; i < SidebarSections::COUNT; ++i) {
         p->columns[i] = new SidebarColumn(parent, "sidebar_column_" + std::to_string(i + 1));
         p->columns[i]->SetFont(wxGetApp().normal_font());
-        p->columns[i]->SetMinSize(wxSize(42 * wxGetApp().room_em_unit(), -1));
         p->columns[i]->Hide();
         p->column_refs[i] = p->columns[i];
     }
@@ -3789,10 +3792,8 @@ Sidebar::Sidebar(Plater *parent)
     //wxBoxSizer* bSizer_filament_content;
     //bSizer_filament_content = new wxBoxSizer( wxHORIZONTAL );
 
-    // BBS:  filament double columns, wrapped in scrolled window (max 3 rows)
-    p->sizer_filaments = new wxBoxSizer(wxHORIZONTAL);
-    p->sizer_filaments->Add(new wxBoxSizer(wxVERTICAL), 1, wxEXPAND);
-    p->sizer_filaments->Add(new wxBoxSizer(wxVERTICAL), 1, wxEXPAND);
+    // BBS:  filament double columns, wrapped in scrolled window
+    p->sizer_filaments = new wxGridSizer(1, 0, 0);
 
     p->m_scrolled_filaments = new wxScrolledWindow(p->m_panel_filament_content, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     p->m_scrolled_filaments->SetScrollRate(0, 5);
@@ -3847,7 +3848,7 @@ Sidebar::Sidebar(Plater *parent)
     combo_and_btn_sizer->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
 
     p->combos_filament[0]->set_filament_idx(0);
-    p->sizer_filaments->GetItem((size_t)0)->GetSizer()->Add(combo_and_btn_sizer, 1, wxEXPAND);
+    p->sizer_filaments->Add(combo_and_btn_sizer, 0, wxEXPAND);
 
     //bSizer_filament_content->Add(p->sizer_filaments, 1, wxALIGN_CENTER | wxALL);
     wxSizer *sizer_filaments2 = new wxBoxSizer(wxVERTICAL);
@@ -4388,6 +4389,11 @@ Sidebar::Sidebar(Plater *parent)
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(p->scrolled, 1, wxEXPAND);
     SetSizer(sizer);
+    for (size_t i = 0; i < SidebarSections::COUNT; ++i)
+        p->columns[i]->before_layout = [this, i](int width) {
+            for (const SidebarSections::Section section : p->arrangement.column(i))
+                fit_section(section, width);
+        };
     // The filament list's height from the start: a project tab opened with "+" never reaches on_filaments_change().
     update_filament_list_height();
 }
@@ -4413,6 +4419,7 @@ void Sidebar::make_compact_columns(wxWindow *view)
         return;
     for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
         p->compact_columns[i]                       = new CompactColumn(view, "sidebar_compact_" + std::to_string(i + 1));
+        p->compact_columns[i]->column()->before_layout = p->columns[i]->before_layout;
         p->column_refs[SidebarSections::COUNT + i] = p->compact_columns[i];
     }
 }
@@ -4509,6 +4516,15 @@ wxString Sidebar::section_title(SidebarSections::Section section)
     return {};
 }
 
+std::vector<SidebarSections::Move> Sidebar::section_moves()
+{
+    std::vector<SidebarSections::Move> moves;
+    for (const SidebarSections::Move move : SidebarSections::MOVES)
+        if (CompactColumn::SUPPORTED || (move != SidebarSections::Move::Top && move != SidebarSections::Move::Bottom))
+            moves.push_back(move);
+    return moves;
+}
+
 wxString Sidebar::section_move_label(SidebarSections::Move move)
 {
     using SidebarSections::Move;
@@ -4516,6 +4532,8 @@ wxString Sidebar::section_move_label(SidebarSections::Move move)
     case Move::Window: return _L("Move to its own window");
     case Move::LeftColumn: return _L("Own column on the left");
     case Move::RightColumn: return _L("Own column on the right");
+    case Move::Top: return _L("Column at the top");
+    case Move::Bottom: return _L("Column at the bottom");
     case Move::Up: return _L("Move up");
     case Move::Down: return _L("Move down");
     case Move::Back: return _L("Back to the sidebar");
@@ -4530,7 +4548,9 @@ void Sidebar::popup_section_menu(SidebarSections::Section section, wxWindow *tit
     // From the keyboard there is no position: below the title.
     const wxPoint pos = screen_pos.IsFullySpecified() ? screen_pos : title->ClientToScreen(wxPoint(0, title->GetSize().GetHeight()));
     wxMenu        menu;
-    for (const SidebarSections::Move move : SidebarSections::MOVES) {
+    if (section == SidebarSections::Section::Process && wxGetApp().params_panel()->append_hidden_buttons(menu))
+        menu.AppendSeparator();
+    for (const SidebarSections::Move move : section_moves()) {
         if (move == SidebarSections::Move::Up || move == SidebarSections::Move::Back)
             menu.AppendSeparator();
         wxMenuItem *item = menu.Append(wxID_ANY, section_move_label(move));
@@ -4563,6 +4583,101 @@ void Sidebar::make_title_draggable(SidebarSections::Section section, wxWindow *t
             plater->end_sidebar_drag();
     };
     make_draggable(title, parts, std::move(drag), std::move(may_press));
+}
+
+// The boxes of a nozzle's diameter and flow, at least.
+static int nozzle_box_width() { return 9 * wxGetApp().room_em_unit(); }
+
+// What label, box, label and box need in 4 columns beside each other, or in 2 below each other.
+static int nozzle_row_width(wxFlexGridSizer &row, int columns, const wxWindow *window)
+{
+    const int first = row.GetItem(size_t(0))->CalcMin().x, second = row.GetItem(size_t(2))->CalcMin().x;
+    const int width = columns == 4 ? first + second + 2 * nozzle_box_width() + window->FromDIP(12) : std::max(first, second) + nozzle_box_width();
+    return width + 2 * window->FromDIP(PrinterSection::LABEL_GAP);
+}
+
+static void set_nozzle_row_columns(wxFlexGridSizer &row, int columns, const wxWindow *window)
+{
+    if (row.IsColGrowable(3))
+        row.RemoveGrowableCol(3);
+    row.SetCols(columns);
+    if (!row.IsColGrowable(1))
+        row.AddGrowableCol(1, 1);
+    if (columns == 4)
+        row.AddGrowableCol(3, 1);
+    row.GetItem(size_t(1))->SetBorder(columns == 4 ? window->FromDIP(12) : 0);
+}
+
+void Sidebar::fit_printer_section(int width)
+{
+    if (p->m_nozzle_strip == nullptr)
+        return;
+    const int room    = width - 2 * FromDIP(PrinterSection::SIDE_MARGIN);
+    bool      changed = false;
+    for (wxFlexGridSizer *row : p->m_nozzle_rows)
+        if (const int columns = room >= nozzle_row_width(*row, 4, this) ? 4 : 2; columns != row->GetCols()) {
+            set_nozzle_row_columns(*row, columns, this);
+            changed = true;
+        }
+    if (changed)
+        size_nozzle_notebook();
+    if (p->m_nozzle_strip->tiles_active() && room > FromDIP(2 * PrinterSection::TILE_MIN_W))
+        p->m_nozzle_strip->fit_width(room);
+    if (p->m_print_mode_panel->IsShown())
+        p->m_print_mode_panel->fit_width(room);
+}
+
+int Sidebar::min_section_width(SidebarSections::Section section) const
+{
+    const int em     = wxGetApp().room_em_unit();
+    const int label  = FromDIP(40);
+    const int margin = 2 * FromDIP(SidebarLayout::SIDE_MARGIN);
+    switch (section) {
+    case SidebarSections::Section::Printer: {
+        int width = std::max(row_min_width(*p->panel_printer_preset->GetSizer(), 14 * em), row_min_width(*p->m_bed_type_row->GetSizer(), 10 * em));
+        width     = std::max(width, p->m_nozzle_strip->min_width());
+        if (!p->m_nozzle_strip->tiles_active())
+            for (wxFlexGridSizer *row : p->m_nozzle_rows)
+                width = std::max(width, nozzle_row_width(*row, 2, this));
+        if (!p->m_print_mode_panel->IsShown())
+            return std::max(row_min_width(*p->m_panel_printer_title->GetSizer(), label), width + margin);
+        return std::max(width, p->m_print_mode_panel->min_width()) + margin;
+    }
+    case SidebarSections::Section::Filaments: {
+        const int title = row_min_width(*p->m_panel_filament_title->GetSizer(), label);
+        const int all   = 10 * em + FromDIP(SidebarProps::ElementSpacing()) + p->m_apply_all_btn->GetEffectiveMinSize().x + margin;
+        return std::max({title, all, filament_row_width()});
+    }
+    case SidebarSections::Section::Process:
+        if (const ParamsPanel *params = wxGetApp().params_panel(); params != nullptr)
+            return params->min_width();
+        break;
+    }
+    return 28 * em;
+}
+
+int Sidebar::min_column_width(size_t column) const
+{
+    std::array<int, SidebarSections::COUNT> widths{};
+    for (const SidebarSections::Section section : p->arrangement.column(column))
+        widths[size_t(section)] = min_section_width(section);
+    return SidebarSections::min_width(p->arrangement, column, widths);
+}
+
+void Sidebar::fit_section(SidebarSections::Section section, int width)
+{
+    switch (section) {
+    case SidebarSections::Section::Printer: fit_printer_section(width); break;
+    case SidebarSections::Section::Filaments:
+        fit_filament_lists(width);
+        fit_filament_nozzle_summary(width);
+        break;
+    case SidebarSections::Section::Process:
+        // The window's one Process panel, while it is in this sidebar.
+        if (ParamsPanel *params = wxGetApp().params_panel(); params != nullptr && section_panel(section)->IsDescendant(params))
+            params->fit_title(width);
+        break;
+    }
 }
 
 void Sidebar::relayout_section(SidebarSections::Section section)
@@ -4664,11 +4779,8 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
 
     auto combo_and_btn_sizer = new wxBoxSizer(wxHORIZONTAL);
 
-    // BBS:  filament double columns
-
     // int em = wxGetApp().em_unit();
-    if ((filament_idx % 2) == 0) // Dont add right column item. this one create equal spacing on left, right & middle
-        combo_and_btn_sizer->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
+    combo_and_btn_sizer->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN)); // none in the right one of two columns
 
     (*combo)->clr_picker->SetLabel(wxString::Format("%d", filament_idx + 1));
     combo_and_btn_sizer->Add((*combo)->clr_picker, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
@@ -4721,15 +4833,7 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
     combo_and_btn_sizer->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
     size_filament_row(*combo);
 
-    // BBS:  filament double columns
-    auto side = filament_idx % 2;
-    auto /***/sizer_filaments = this->p->sizer_filaments->GetItem(side)->GetSizer();
-    if (side == 1 && filament_idx > 1) sizer_filaments->Remove(filament_idx / 2);
-    sizer_filaments->Add(combo_and_btn_sizer, 1, wxEXPAND);
-    if (side == 0) {
-        sizer_filaments = this->p->sizer_filaments->GetItem(1)->GetSizer();
-        sizer_filaments->AddStretchSpacer(1);
-    }
+    p->sizer_filaments->Add(combo_and_btn_sizer, 0, wxEXPAND);
 }
 
 void Sidebar::remove_unused_filament_combos(const size_t current_extruder_count)
@@ -4738,23 +4842,9 @@ void Sidebar::remove_unused_filament_combos(const size_t current_extruder_count)
         return;
     while (p->combos_filament.size() > current_extruder_count) {
         const int last = p->combos_filament.size() - 1;
-        auto sizer_filaments = this->p->sizer_filaments->GetItem(last % 2)->GetSizer();
-        sizer_filaments->Remove(last / 2);
+        p->sizer_filaments->Remove(last);
         (*p->combos_filament[last]).Destroy();
         p->combos_filament.pop_back();
-    }
-    // BBS:  filament double columns
-    auto sizer_filaments0 = this->p->sizer_filaments->GetItem((size_t)0)->GetSizer();
-    auto sizer_filaments1 = this->p->sizer_filaments->GetItem(1)->GetSizer();
-    if (current_extruder_count < 2) {
-        sizer_filaments1->Clear();
-    } else {
-        size_t c0 = sizer_filaments0->GetChildren().GetCount();
-        size_t c1 = sizer_filaments1->GetChildren().GetCount();
-        if (c0 < c1)
-            sizer_filaments1->Remove(c1 - 1);
-        else if (c0 > c1)
-            sizer_filaments1->AddStretchSpacer(1);
     }
 }
 
@@ -5355,9 +5445,6 @@ void Sidebar::change_top_border_for_mode_sizer(bool increase_border)
 
 void Sidebar::msw_rescale()
 {
-    SetMinSize(wxSize(42 * wxGetApp().room_em_unit(), -1));
-    for (size_t i = 1; i < SidebarSections::COUNT; ++i)
-        p->columns[i]->SetMinSize(GetMinSize());
     p->m_printer_icon->msw_rescale();
     if (p->m_printer_chevron) p->m_printer_chevron->msw_rescale();
     if (p->m_filament_chevron) p->m_filament_chevron->msw_rescale();
@@ -5546,16 +5633,27 @@ void Sidebar::update_filament_nozzle_summary()
         return;
     const std::string summary = wxGetApp().preset_bundle->filament_nozzle_assignment_summary();
     const wxString    text    = summary.empty() ? wxString() : _L("Filaments on other nozzles:") + " " + from_u8(summary);
+    p->filament_nozzle_text   = text;
+    p->filament_nozzle_wrap   = 0;
     p->filament_nozzle_summary->SetLabel(text);
     p->filament_nozzle_summary->SetToolTip(_L("Set from a filament's menu (the button beside it): Print on nozzle."));
-    if (!text.empty() && p->m_panel_filament_content->GetClientSize().x > FromDIP(60))
-        p->filament_nozzle_summary->Wrap(p->m_panel_filament_content->GetClientSize().x - 2 * FromDIP(SidebarLayout::SIDE_MARGIN));
+    fit_filament_nozzle_summary(p->m_panel_filament_content->GetClientSize().x);
     const bool show = !text.empty();
     if (p->filament_nozzle_summary->IsShown() != show || show) {
         p->filament_nozzle_summary->Show(show);
         update_filament_list_height();
     }
     update_filament_tool_buttons();
+}
+
+void Sidebar::fit_filament_nozzle_summary(int width)
+{
+    const int wrap = width - 2 * FromDIP(SidebarLayout::SIDE_MARGIN);
+    if (p->filament_nozzle_text.empty() || wrap < FromDIP(44) || wrap == p->filament_nozzle_wrap)
+        return;
+    p->filament_nozzle_wrap = wrap;
+    p->filament_nozzle_summary->SetLabel(p->filament_nozzle_text);
+    p->filament_nozzle_summary->Wrap(wrap);
 }
 
 // Owner hand test 2026-11-06 (H3C): the badge sized itself to its label ("A", "S3", "0.6", "R.4", "T2"), so the filament combo
@@ -6455,9 +6553,9 @@ void Sidebar::apply_printer_section_sizes()
         item->SetBorder(FromDIP(ROW_GAP)); // above each row; the nozzle line has its space inside
     p->m_printer_bottom_gap->AssignSpacer(0, FromDIP(ROW_GAP));
     for (ComboBox *combo : p->m_nozzle_diameter_lists)
-        combo->SetMinSize(wxSize(-1, row_h));
+        combo->SetMinSize(wxSize(nozzle_box_width(), row_h));
     for (ComboBox *combo : p->m_nozzle_flow_lists)
-        combo->SetMinSize(wxSize(-1, row_h));
+        combo->SetMinSize(wxSize(nozzle_box_width(), row_h));
 }
 
 // ---- The Filaments section: one title line, "Apply All", the filament rows and Color Mixing ----------------------------------
@@ -9230,6 +9328,8 @@ void Sidebar::update_color_mix_panel()
 
     wxWindowUpdateLocker no_updates(p->m_panel_color_mix_content);
     p->m_panel_color_mix_content->DestroyChildren();
+    p->m_panel_color_mix_content->SetSizer(nullptr);
+    p->sizer_color_mix = nullptr;
 
     auto* preset_bundle = wxGetApp().preset_bundle;
     const size_t num_physical = p->combos_filament.size();
@@ -9288,12 +9388,8 @@ void Sidebar::update_color_mix_panel()
     p->m_btn_del_color_mix->Show();
     p->m_btn_add_color_mix->SetBitmap_("add_filament");
 
-    // 2-column grid matching the physical filament panel layout
-    auto* grid_sizer = new wxBoxSizer(wxHORIZONTAL);
-    auto* col0 = new wxBoxSizer(wxVERTICAL);
-    auto* col1 = new wxBoxSizer(wxVERTICAL);
-    grid_sizer->Add(col0, 1, wxEXPAND);
-    grid_sizer->Add(col1, 1, wxEXPAND);
+    // As many columns as the physical filament list (fit_filament_lists)
+    auto* grid_sizer = new wxGridSizer(1, 0, 0);
 
     int visible_idx = 0;
     for (size_t i = 0; i < mfs.size(); ++i) {
@@ -9661,39 +9757,27 @@ void Sidebar::update_color_mix_panel()
         });
 
         auto* cell = new wxBoxSizer(wxHORIZONTAL);
-        // Match physical filament asymmetric layout: left column gets left spacer, right doesn't
-        if (visible_idx % 2 == 0)
-            cell->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
+        cell->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN)); // none in the right one of two columns
         cell->Add(badge,    0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2));
         cell->Add(name_panel, 1, wxEXPAND | wxALL, FromDIP(SidebarLayout::ITEM_BORDER));
         menu_btn->SetMinSize(wxSize(-1, FromDIP(SidebarLayout::ICON_BTN)));
         cell->Add(menu_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2));
         cell->AddSpacer(FromDIP(SidebarLayout::SIDE_MARGIN));
 
-        (visible_idx % 2 == 0 ? col0 : col1)->Add(cell, 0, wxEXPAND);
+        grid_sizer->Add(cell, 0, wxEXPAND);
 
         ++visible_idx;
     }
-
-    // If odd count, pad right column so left column doesn't stretch
-    if (visible_idx % 2 == 1)
-        col1->AddStretchSpacer(1);
 
     // Wrap grid in vertical sizer for padding, then set as panel sizer (matches physical structure)
     auto* wrapper = new wxBoxSizer(wxVERTICAL);
     wrapper->Add(grid_sizer, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(SidebarLayout::ROW_GAP - SidebarLayout::ITEM_BORDER));
     p->m_panel_color_mix_content->SetSizer(wrapper);
+    p->sizer_color_mix = grid_sizer;
+    fit_filament_lists(section_panel(SidebarSections::Section::Filaments)->GetParent()->GetClientSize().x);
+    p->m_scrolled_color_mix->FitInside();
     p->m_panel_color_mix_content->Layout();
 
-    // Dynamic height: grow with rows up to 3, only cap when > 3 rows
-    const wxSize content_best = p->m_panel_color_mix_content->GetBestSize();
-    const int row_count = (visible_idx + 1) / 2; // rows (2 columns)
-    const int desired_h = row_count > 3
-        ? (content_best.GetHeight() / row_count) * 3
-        : content_best.GetHeight();
-    p->m_scrolled_color_mix->SetMinSize({-1, desired_h});
-    p->m_scrolled_color_mix->SetMaxSize({-1, desired_h});
-    
     relayout_section(SidebarSections::Section::Filaments);
     wxWeakRef<Sidebar> weak_this(this);
     wxTheApp->CallAfter([weak_this]() {
@@ -10806,6 +10890,42 @@ void Sidebar::add_filament() {
     scroll_filament_area_to_bottom();
 }
 
+int Sidebar::filament_row_width() const
+{
+    if (p->sizer_filaments->IsEmpty())
+        return 0;
+    return row_min_width(*p->sizer_filaments->GetItem(size_t(0))->GetSizer(), SidebarLayout::FILAMENT_EM * wxGetApp().room_em_unit());
+}
+
+void Sidebar::fit_filament_lists(int width)
+{
+    using namespace SidebarLayout;
+    if (p->m_scrolled_filaments == nullptr || width <= 0)
+        return;
+    const int  em     = wxGetApp().room_em_unit();
+    const int  count  = int(p->combos_filament.size());
+    const int  bar    = list_rows(count, 2) > LIST_ROWS_TWO ? wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, this) : 0;
+    // One em less: the edges of a compact column or a window.
+    const int  cols   = list_columns(count, p->sizer_filaments->GetCols(), width, 2 * filament_row_width() + bar, (COLUMN_EM - 1) * em, em);
+    const int  most   = cols > 1 ? LIST_ROWS_TWO : LIST_ROWS_ONE;
+    const int  margin = FromDIP(SIDE_MARGIN);
+    const auto fit    = [&](wxGridSizer *rows, wxWindow *content, wxWindow *list) {
+        const int items = int(rows->GetItemCount());
+        rows->SetCols(cols);
+        for (int i = 0; i < items; ++i)
+            rows->GetItem(size_t(i))->GetSizer()->GetItem(size_t(0))->AssignSpacer(i % cols == 0 ? margin : 0, 0);
+        const int height = content->GetSizer()->GetMinSize().y;
+        const int count  = list_rows(items, cols);
+        const int shown  = count > most ? height / count * most : height;
+        content->SetMinSize({1, height}); // as wide as the list, also beside its scroll bar
+        list->SetMinSize({-1, shown});
+        list->SetMaxSize({-1, shown});
+    };
+    fit(p->sizer_filaments, p->m_panel_scrolled_filament_content, p->m_scrolled_filaments);
+    if (p->sizer_color_mix != nullptr)
+        fit(p->sizer_color_mix, p->m_panel_color_mix_content, p->m_scrolled_color_mix);
+}
+
 void Sidebar::update_filament_list_height()
 {
     if (p->m_scrolled_filaments == nullptr || p->m_panel_scrolled_filament_content == nullptr)
@@ -10816,14 +10936,9 @@ void Sidebar::update_filament_list_height()
     //    one reports a best height of about a scroll bar, and a project tab started with "+" never runs either of them.
     //  - Sidebar::Layout() does not reach the rows: the sidebar's scrolled area keeps its size, so wx does not lay it out
     //    again, and the filament section kept its old height.
-    p->m_panel_scrolled_filament_content->Layout();
-    const int content_h = p->m_panel_scrolled_filament_content->GetBestSize().GetHeight();
-    const int row_count = std::max(1, (int(p->combos_filament.size()) + 1) / 2); // 2-column grid
-    // Up to three rows show, more scroll (matches the Color Mixing list).
-    const int desired_h = row_count > 3 ? (content_h / row_count) * 3 : content_h;
-    p->m_scrolled_filaments->SetMinSize({-1, desired_h});
-    p->m_scrolled_filaments->SetMaxSize({-1, desired_h});
+    fit_filament_lists(section_panel(SidebarSections::Section::Filaments)->GetParent()->GetClientSize().x);
     p->m_scrolled_filaments->FitInside();
+    p->m_panel_scrolled_filament_content->Layout();
     // The scrolled area first (it gives the section its new height), then the section itself: a panel whose size did not
     // change is not laid out by its parent.
     relayout_section(SidebarSections::Section::Filaments);
@@ -10864,27 +10979,12 @@ void Sidebar::on_filaments_delete(size_t filament_id)
 
     // delete UI item
     if (filament_id < p->combos_filament.size()) {
-        const int last            = p->combos_filament.size() - 1;
-        auto      sizer_filaments = this->p->sizer_filaments->GetItem(last % 2)->GetSizer();
-        sizer_filaments->Remove(last / 2);
+        const int last = p->combos_filament.size() - 1;
+        p->sizer_filaments->Remove(last);
 
         PlaterPresetComboBox* to_delete_combox = p->combos_filament[filament_id];
         (*p->combos_filament[last]).Destroy();
         p->combos_filament.pop_back();
-
-        // BBS:  filament double columns
-        auto sizer_filaments0 = this->p->sizer_filaments->GetItem((size_t) 0)->GetSizer();
-        auto sizer_filaments1 = this->p->sizer_filaments->GetItem(1)->GetSizer();
-        if (p->combos_filament.size() < 2) {
-            sizer_filaments1->Clear();
-        } else {
-            size_t c0 = sizer_filaments0->GetChildren().GetCount();
-            size_t c1 = sizer_filaments1->GetChildren().GetCount();
-            if (c0 < c1)
-                sizer_filaments1->Remove(c1 - 1);
-            else if (c0 > c1)
-                sizer_filaments1->AddStretchSpacer(1);
-        }
     }
 
     update_filament_title();
@@ -12674,6 +12774,7 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
         if (use_strip) {
             p->m_nozzle_notebook->DeleteAllPages();
             p->m_nozzle_diameter_lists.clear();
+            p->m_nozzle_rows.clear();
             p->m_nozzle_edit_btns.clear();
             p->m_nozzle_flow_lists.clear();
             p->m_nozzle_strip->use_tiles(true);
@@ -12697,6 +12798,7 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
     // Clear existing pages and controls
     p->m_nozzle_notebook->DeleteAllPages();
     p->m_nozzle_diameter_lists.clear();
+    p->m_nozzle_rows.clear();
     p->m_nozzle_edit_btns.clear();
     p->m_nozzle_flow_lists.clear();
     // One nozzle: the section's line names it. With several, the boxes keep some distance to the notebook's outline.
@@ -12715,7 +12817,7 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
         wxBoxSizer* tab_sizer = new wxBoxSizer(wxHORIZONTAL);
 
         // Add diameter label and combobox
-        wxBoxSizer*   diameter_sizer = new wxBoxSizer(wxHORIZONTAL);
+        auto*         nozzle_row     = new wxFlexGridSizer(4, FromDIP(PrinterSection::ROW_GAP), 0);
         wxStaticText* diameter_label = new wxStaticText(nozzle_panel, wxID_ANY, _L("Diameter"));
         bool          is_dark        = wxGetApp().dark_mode();
         if (!is_dark) {
@@ -12912,9 +13014,8 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
 
         p->m_nozzle_diameter_lists.push_back(diameter_combo);
 
-        diameter_sizer->AddSpacer(page_margin);
-        diameter_sizer->Add(diameter_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
-        diameter_sizer->Add(diameter_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(12));
+        nozzle_row->Add(diameter_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
+        nozzle_row->Add(diameter_combo, 0, wxEXPAND | wxRIGHT, FromDIP(12));
 
         wxStaticText* flow_label = new wxStaticText(nozzle_panel, wxID_ANY, _L("Flow"));
         flow_label->SetForegroundColour(is_dark ? wxColor(194, 194, 194) : wxColor(0, 0, 0));
@@ -12936,10 +13037,14 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
         });
         p->m_nozzle_flow_lists.push_back(flow_combo);
 
-        diameter_sizer->Add(flow_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
-        diameter_sizer->Add(flow_combo, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, page_margin);
+        nozzle_row->Add(flow_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, label_gap);
+        nozzle_row->Add(flow_combo, 0, wxEXPAND);
+        for (ComboBox *combo : {diameter_combo, flow_combo})
+            combo->SetMinSize(wxSize(nozzle_box_width(), box_h));
+        set_nozzle_row_columns(*nozzle_row, 4, this);
+        p->m_nozzle_rows.push_back(nozzle_row);
 
-        tab_sizer->Add(diameter_sizer, 1, wxEXPAND | wxALIGN_CENTER_VERTICAL);
+        tab_sizer->Add(nozzle_row, 1, wxEXPAND | wxLEFT | wxRIGHT, page_margin);
 
         // Per-nozzle process P9 (owner hand test 2026-11-02): an extruder with a nozzle rack (H2C right) shows its rack slots
         // here, with Edit (the project's "Rack nozzles in this project") and Sync. Each slot of two or more is a tool of its
@@ -14243,8 +14348,9 @@ struct Plater::priv
     void                   place_compact_columns();
     void                   fill_compact_scene(SidebarSections::Scene &scene) const;
     std::array<bool, SidebarSections::COUNT> m_compact_shown{};
-    // What they take of the view at the left and the right: how far each one reaches into it and down.
-    std::array<std::vector<wxSize>, 2>       m_view_covered;
+    std::array<bool, SidebarSections::COUNT> m_column_bottom{}; // Placement::bottom, which wxAUI does not know
+    // What they take of the view at the left and the right.
+    std::array<std::vector<SidebarSections::Covered>, 2> m_view_covered;
     bool                                     m_placing_compact{ false };
     SidebarSections::Rect  window_for(const SidebarSections::Dragged &what, const ColumnsLayout &layout, const wxPoint &pressed, const wxPoint &at) const;
     void save_window_layout();
@@ -15648,7 +15754,7 @@ void Plater::priv::setup_compact_columns()
         host->grip.on_end  = [this] { m_aui_mgr.HideHint(); };
         host->on_width     = [this, i](int width) {
             // Some of the view stays free.
-            const int      smallest = 42 * wxGetApp().room_em_unit();
+            const int      smallest = sidebar->min_column_width(i);
             wxAuiPaneInfo &pane     = m_aui_mgr.GetPane(sidebar->column_window(i));
             pane.BestSize(std::clamp(width, smallest, std::max(smallest, panel_3d->GetClientSize().GetWidth() * 3 / 4)), pane.best_size.GetHeight());
             place_compact_columns(); // saved by watch_columns() after the release
@@ -15669,8 +15775,10 @@ void Plater::priv::fill_compact_scene(SidebarSections::Scene &scene) const
     scene.width             = 42 * wxGetApp().room_em_unit();
     scene.sash              = const_cast<wxAuiDockArt *>(art)->GetMetric(wxAUI_DOCKART_SASH_SIZE);
     scene.frame             = const_cast<wxAuiDockArt *>(art)->GetMetric(wxAUI_DOCKART_GRIPPER_SIZE) + scene.sash;
-    for (const SidebarSections::Section section : SidebarSections::ALL)
-        scene.heights[size_t(section)] = sidebar->section_panel(section)->GetEffectiveMinSize().GetHeight();
+    for (const SidebarSections::Section section : SidebarSections::ALL) {
+        scene.heights[size_t(section)]    = sidebar->section_panel(section)->GetEffectiveMinSize().GetHeight();
+        scene.min_widths[size_t(section)] = sidebar->min_section_width(section);
+    }
 }
 
 void Plater::priv::place_compact_columns()
@@ -15681,23 +15789,31 @@ void Plater::priv::place_compact_columns()
     const ColumnsLayout    layout = columns_layout();
     SidebarSections::Scene scene;
     fill_compact_scene(scene);
-    const wxSize view  = panel_3d->GetClientSize();
-    const auto   rects = SidebarSections::compact_rects(layout.arrangement, layout.places, {0, 0, view.x, view.y}, scene);
-    std::array<std::vector<wxSize>, 2> covered;
-    for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
-        CompactColumn *host = sidebar->compact_column(i);
-        if (host == nullptr)
-            continue;
-        const SidebarSections::Rect &rect = rects[i];
-        if (!m_compact_shown[i] || rect.w <= 0 || rect.h <= 0) {
-            host->Hide();
-            continue;
+    const wxSize view = panel_3d->GetClientSize();
+    std::array<std::vector<SidebarSections::Covered>, 2> covered;
+    // Again when a section got another height with its new width: the filaments in one column or in two.
+    for (int pass = 0; pass < 3; ++pass) {
+        const auto rects = SidebarSections::compact_rects(layout.arrangement, layout.places, {0, 0, view.x, view.y}, scene);
+        covered          = {};
+        for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
+            CompactColumn *host = sidebar->compact_column(i);
+            if (host == nullptr)
+                continue;
+            const SidebarSections::Rect &rect = rects[i];
+            if (!m_compact_shown[i] || rect.w <= 0 || rect.h <= 0) {
+                host->Hide();
+                continue;
+            }
+            const bool right = layout.places[i].side == SidebarSections::Side::Right;
+            host->place({rect.x, rect.y, rect.w, rect.h}, right, layout.places[i].bottom, scene.frame - scene.sash, scene.sash);
+            if (!host->IsShown())
+                host->show_over_view();
+            covered[right ? 1 : 0].push_back({(right ? view.x - rect.x : rect.x + rect.w) + scene.sash, rect.y, rect.y + rect.h});
         }
-        const bool right = layout.places[i].side == SidebarSections::Side::Right;
-        host->place({rect.x, rect.y, rect.w, rect.h}, right, scene.frame - scene.sash, scene.sash);
-        if (!host->IsShown())
-            host->show_over_view();
-        covered[right ? 1 : 0].emplace_back((right ? view.x - rect.x : rect.x + rect.w) + scene.sash, rect.y + rect.h);
+        const std::array<int, SidebarSections::COUNT> heights = scene.heights;
+        fill_compact_scene(scene);
+        if (scene.heights == heights)
+            break;
     }
     m_placing_compact = false;
     if (covered == m_view_covered)
@@ -15715,6 +15831,7 @@ void Plater::priv::reset_window_layout()
 {
     sidebar->place_sections(SidebarSections::Arrangement(), SidebarSections::Placements());
     m_aui_mgr.LoadPerspective(m_default_window_layout, false);
+    m_column_bottom = {};
     place_columns(columns_layout());
     sidebar_layout.is_collapsed = false;
     update_sidebar(true);
@@ -15746,6 +15863,7 @@ Plater::priv::ColumnsLayout Plater::priv::columns_layout() const
         place.layer                       = pane.dock_layer;
         place.row                         = pane.dock_row;
         place.width                       = pane.best_size.GetWidth();
+        place.bottom                      = m_column_bottom[i];
         if (pane.frame != nullptr) {
             const wxRect rect = pane.frame->GetRect();
             place.window      = {rect.x, rect.y, rect.width, rect.height};
@@ -15761,6 +15879,7 @@ void Plater::priv::place_columns(const ColumnsLayout &layout)
         wxAuiPaneInfo &                   pane  = m_aui_mgr.GetPane(sidebar->column_window(i));
         const SidebarSections::Placement &place = layout.places[i];
         pane.Direction(place.side == SidebarSections::Side::Right ? wxAUI_DOCK_RIGHT : wxAUI_DOCK_LEFT).Layer(place.layer).Row(place.row);
+        m_column_bottom[i] = place.bottom;
         if (place.width > 0)
             pane.BestSize(place.width, pane.best_size.GetHeight());
         if (place.window.w > 0 && place.window.h > 0)
@@ -15796,18 +15915,26 @@ void Plater::priv::change_columns(const ColumnsLayout &layout)
     }
 }
 
-// The window of a column without the Process section is as high as its sections; one with it has a smallest height.
+// The window of a column without the Process section is as high as its sections; one with it has a smallest height. And no
+// column is narrower than its sections need, which changes with the printer, the filaments, the text size and the language.
 void Plater::priv::fit_floating_columns()
 {
     m_fit_columns = false;
+    bool wider    = false;
     for (size_t i = 0; i < SidebarSections::COUNT; ++i) {
-        const wxAuiPaneInfo &pane  = m_aui_mgr.GetPane(sidebar->column_window(i));
-        wxFrame *            frame = pane.IsOk() && pane.IsFloating() ? pane.frame : nullptr;
-        if (frame == nullptr || sidebar->arrangement().column(i).empty())
+        wxAuiPaneInfo &pane  = m_aui_mgr.GetPane(sidebar->column_window(i));
+        wxFrame *      frame = pane.IsOk() && pane.IsFloating() ? pane.frame : nullptr;
+        if (!pane.IsOk() || sidebar->arrangement().column(i).empty())
             continue;
+        const int smallest_w = sidebar->min_column_width(i);
+        pane.MinSize(smallest_w, -1);
+        if (frame == nullptr) {
+            wider = wider || (pane.IsShown() && pane.rect.GetWidth() > 0 && pane.rect.GetWidth() < smallest_w);
+            continue;
+        }
         const SidebarColumn *column = sidebar->column(i);
         const wxSize         decor  = frame->GetSize() - frame->GetClientSize();
-        const int            min_w  = 42 * wxGetApp().room_em_unit() + decor.x;
+        const int            min_w  = smallest_w + decor.x;
         const int            screen = std::max(0, wxDisplay::GetFromWindow(frame)); // wxNOT_FOUND while it is off the screens
         const int            max_h  = wxDisplay(unsigned(screen)).GetClientArea().GetHeight();
         // With the Process section: its title, the preset, the page tabs and a few settings.
@@ -15819,6 +15946,8 @@ void Plater::priv::fit_floating_columns()
         if (wanted != size)
             frame->SetSize(wanted);
     }
+    if (wider)
+        m_aui_mgr.Update();
 }
 
 // wxAUI has no event for a column that was dragged somewhere else or made wider.
@@ -15828,6 +15957,9 @@ void Plater::priv::watch_columns()
         wxAuiPaneInfo &pane = m_aui_mgr.GetPane(sidebar->column_window(i));
         if (pane.IsShown() && pane.IsDocked() && pane.rect.GetWidth() > 0)
             pane.BestSize(pane.rect.GetWidth(), pane.best_size.GetHeight());
+        // A column that is placed while the view itself gets its size can keep its sections at an earlier height.
+        if (CompactColumn *host = sidebar->compact_column(i); host != nullptr && host->IsShown())
+            host->Layout();
     }
     if (m_fit_columns)
         fit_floating_columns();
@@ -28299,22 +28431,19 @@ void Plater::drag_sidebar_section(SidebarSections::Section section, const wxPoin
     p->drag_sections({p->sidebar->arrangement().column_of(section), section}, pressed, at, may_dock, drop);
 }
 
-int Plater::get_view_covered(bool right, int below) const
+int Plater::get_view_covered(bool right, int from, int to) const
 {
-    int width = 0;
-    for (const wxSize &column : p->m_view_covered[right ? 1 : 0])
-        if (column.y > below)
-            width = std::max(width, column.x);
-    return width;
+    return SidebarSections::covered_width(p->m_view_covered[right ? 1 : 0], from, to);
 }
 
-int Plater::get_view_toolbars_top(const wxSize &view, int enough) const
+int Plater::get_view_toolbars_top(const wxSize &view, int height, int enough) const
 {
-    std::array<std::vector<SidebarSections::Covered>, 2> covered;
-    for (size_t side = 0; side < covered.size(); ++side)
-        for (const wxSize &column : p->m_view_covered[side])
-            covered[side].push_back({column.x, column.y});
-    return SidebarSections::toolbars_top(covered, view.x, view.y, enough);
+    return SidebarSections::toolbars_top(p->m_view_covered, view.x, view.y, height, enough);
+}
+
+int Plater::get_view_panels_bottom(const wxSize &view, int top, int enough) const
+{
+    return SidebarSections::panels_bottom(p->m_view_covered, view.x, view.y, top, enough);
 }
 
 void Plater::end_sidebar_drag() { p->m_aui_mgr.HideHint(); }
