@@ -81,6 +81,18 @@ public:
     void set_devices(const std::string& model_key, const std::vector<PrintHostDevices::Device>& devices, const std::string& select_id);
     // The device the picker is on, "" when there is none.
     std::string picked_device() const;
+    // The picker of a Snapmaker U1 preset: the printers added by IP address, then the "Snapmaker account" row
+    // (SnapmakerLan::picker_rows; no rows hide it). A choice is stored as the pick (SnapmakerLan::set_by_ip_pick)
+    // and the printer presets' row is brought up to date, which loads that row's page.
+    void set_u1_devices(const std::vector<PrintHostDevices::Device>& rows, const std::string& select_id);
+    // The "Open in browser" button beside the picker: the printer's own web page. Empty hides it.
+    void set_browser_address(const std::string& address);
+    // The page of the U1 printer added by IP address that the Device tab is on (the shared device page), for a U1
+    // printer preset. Empty: Snapmaker's page is the one to show.
+    static wxString by_ip_page_url();
+    // A LAN Snapmaker's row ("sm:<serial>") was renamed or removed elsewhere: brings the picker up to date for a U1
+    // printer preset. Does nothing for another row or preset. GUI thread.
+    static void refresh_u1_picker(const std::string& row_id);
 
     // The Storage tab (PrinterStoragePanel) beside the printer's page: the files on the printer the
     // page is for. A print host device (`key` "host" for the preset's own address, "ph:<id>" for a
@@ -123,9 +135,11 @@ public:
     //     `picked` has no address; only a host type that may be Klipper (PrintHostDevices::speaks_moonraker)
     //     gets the button. The preset's own address is "host", another device its read-only "ph:<id>".
     //   set_skip_snapmaker: the Snapmaker U1 page (the Device tab's connect, or its LAN twin sm:<sn>).
+    //   set_skip_lan: a Snapmaker on the LAN by its own row id, "sm:<serial>".
     //   set_skip_none: any other page.
     void set_skip_printhost(const PrintHostDevices::Device& picked);
     void set_skip_snapmaker();
+    void set_skip_lan(const std::string& row_id, const std::string& name);
     void set_skip_none();
 
     void sys_color_changed();
@@ -155,6 +169,9 @@ private:
     wxPanel*      m_device_bar { nullptr };
     wxStaticText* m_device_label { nullptr };
     wxChoice*     m_device_choice { nullptr };
+    ::Button*     m_open_browser { nullptr };
+    std::string   m_browser_address;
+    bool          m_u1_rows { false }; // the picker holds set_u1_devices()' rows
     ::Button*     m_tab_page { nullptr };
     ::Button*     m_tab_storage { nullptr };
     ::Button*     m_tab_multiace { nullptr };

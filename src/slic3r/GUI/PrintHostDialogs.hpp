@@ -128,7 +128,7 @@ protected:
     // CrealityPrint: blocking, with a busy cursor and a short timeout - the same shape as the
     // devices dialog's Test button. CrealityPrint: on a worker (its /info + boxsInfo pair can take
     // two deadlines, a K3's four), Upload/Print disabled until apply_device_status() paints the result.
-    void refresh_device_status();
+    virtual void refresh_device_status();
     void apply_device_status();
     void rebuild_mapping_rows();
     // Bambu-style MaterialItem swatches (ThirdPartyFilamentMapPanel) for every host that names its
@@ -153,8 +153,9 @@ protected:
         return m_device_status.happy_hare || m_device_status.afc || m_device_status.k3_holders;
     }
     void rebuild_third_party_map_rows();
-    // The picked QIDI printer said it is printing or paused: Upload only, no start.
-    bool print_blocked() const;
+    // The picked QIDI printer said it is printing or paused: Upload only, no start. A U1 added by IP address also
+    // when it did not answer (U1LanSendDialog).
+    virtual bool print_blocked() const;
     // "Upload and Print" follows print_blocked(). Safe before the buttons exist.
     void update_print_button();
     // The QIDI options for the picked device, from what it said. Called with the mapping rows.
@@ -168,7 +169,7 @@ protected:
     PrintHostDevices::QidiSendFacts qidi_send_facts() const;
     // "Upload and Print" pressed: true = start the print. May instead turn the send into an upload
     // only (post_upload_action None, true returned) or keep the dialog open (false).
-    bool confirm_qidi_start();
+    virtual bool confirm_qidi_start();
     // Creality K3: what the printer's answer says against starting this plate as it is mapped now, and
     // those findings as lines of text. Empty for every other printer.
     std::vector<PrintHostDevices::K3SendProblem> k3_problems() const;

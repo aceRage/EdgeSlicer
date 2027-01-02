@@ -50,6 +50,7 @@
 #include "FirstLayerTest.hpp"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <cstdlib>
 #include <functional>
 #include <chrono>
@@ -14383,8 +14384,9 @@ std::vector<GCode::OverhangRampPath> GCode::plan_overhang_ramp(const std::vector
                 if (!variable)
                     out[i].points.push_back(p);
                 else if (cut)
-                    // The speed of the move it cuts, and an overlap that leaves the overhang fan as it is over that move.
-                    new_points.push_back({ p, old_points[k - 1].speed, std::max(old_points[k - 1].overlap, old_points[k].overlap) });
+                    // The speed and the overlap of the move it cuts: both belong to the move that leaves a point, so the
+                    // rest of the move keeps its speed and its overhang fan (Orca #18599).
+                    new_points.push_back({ p, old_points[k - 1].speed, old_points[k - 1].overlap });
                 else
                     new_points.push_back(old_points[k]);
             };
@@ -14887,13 +14889,15 @@ GCode::PathSpeed GCode::path_speed(const ExtrusionPath &path, double speed, cons
         // Orca #15158 / #16297: a uniform overhang fan state is set by the path-wide marker of the constant-speed
         // branch (which keeps the path's arcs); only a fan transition within the path needs point-by-point
         // moves, so CoolingBuffer can put the fan command between them.
+        // Orca #18599: no move starts at the last point, so its fan state does not count.
         if (overhang_fan_on && fan_overlap_threshold >= 0.f && !new_points.empty()) {
             path_overhang_fan_active = new_points.front().overlap <= fan_overlap_threshold;
+            const auto last_point = std::prev(new_points.end());
             variable_speed = variable_speed ||
-                std::adjacent_find(new_points.begin(), new_points.end(),
-                                   [fan_overlap_threshold](const ProcessedPoint &previous, const ProcessedPoint &current) {
+                std::adjacent_find(new_points.begin(), last_point, [fan_overlap_threshold](
+                                   const ProcessedPoint &previous, const ProcessedPoint &current) {
                                        return (previous.overlap <= fan_overlap_threshold) != (current.overlap <= fan_overlap_threshold);
-                                   }) != new_points.end();
+                                   }) != last_point;
         }
     }
 
@@ -15468,13 +15472,6 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
                                                     comment + CLT_FIXED_SPEED_MARKER : comment;
         m_writer.set_speed(gcode, last_set_speed, "", last_set_speed < F - 60 ? fixed_speed_comment : comment);
         Vec2d prev            = this->point_to_gcode_quantized(new_points[0].p);
-        bool  pre_fan_enabled = false;
-        bool  cur_fan_enabled = false;
-        if (m_enable_cooling_markers && enable_overhang_bridge_fan)
-            pre_fan_enabled = check_overhang_fan(new_points[0].overlap, path.role());
-
-        if (path.role() == erInternalBridgeInfill) // ORCA: Add support for separate internal bridge fan speed control
-            pre_fan_enabled = true;
 
         double path_length = 0.;
         for (size_t i = 1; i < new_points.size(); i++) {
@@ -15484,9 +15481,10 @@ std::string GCode::_extrude_moves(std::string gcode, const ExtrusionPath &path, 
             Vec2d                 p                   = this->point_to_gcode_quantized(processed_point.p);
             if (m_enable_cooling_markers) {
                 if (enable_overhang_bridge_fan) {
-                    cur_fan_enabled = check_overhang_fan(processed_point.overlap, path.role());
-                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, pre_fan_enabled && cur_fan_enabled);
-                    pre_fan_enabled = cur_fan_enabled;
+                    // Orca #18599: a point's overlap, like its speed, is that of the segment leaving it. The next
+                    // segment has no say, or the fan would depend on which way the wall is printed.
+                    const bool overhang_fan = check_overhang_fan(pre_processed_point.overlap, path.role());
+                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, overhang_fan);
 
                     // ORCA: Add support for separate internal bridge fan speed control
                     append_role_based_fan_marker(erInternalBridgeInfill, "_INTERNAL_BRIDGE"sv, path.role() == erInternalBridgeInfill);

@@ -16,6 +16,7 @@
 #include "libslic3r/libslic3r.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -269,6 +270,8 @@ TriangleMesh counterbore_plate()
 
 // Walls at 200 mm/s and 7000 mm/s2, overhangs at 50 / 30 / 10 mm/s, as the P3C's Standard process. Layer cooling is off, so
 // the speeds are those the generator decided.
+// The layer fan is the same whatever the layer time, which the lower acceleration makes
+// longer: a fan that differs is then the overhang fan.
 DynamicPrintConfig plate_config(const Items &items)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -290,6 +293,8 @@ DynamicPrintConfig plate_config(const Items &items)
         { "slowdown_for_curled_perimeters", "0" },
         { "slow_down_for_layer_cooling", "0" },
         { "slow_down_layers", "0" },
+        { "fan_min_speed", "20" },
+        { "fan_max_speed", "20" },
         { "small_perimeter_threshold", "0" },
         { "filament_max_volumetric_speed", "100" },
         { "default_acceleration", "10000" },
@@ -332,6 +337,7 @@ struct Move
     std::string role;
     int         layer;
     int         wall;  // moves without a travel between them have the same number
+    int         fan;   // the part cooling fan in force, 0 to 255
 
     double length() const { return std::hypot(x1 - x0, y1 - y0); }
     bool   extrudes() const { return e > 0. && length() > 0.; }
@@ -344,7 +350,7 @@ std::vector<Move> read_moves(const std::string &gcode)
     std::istringstream in(gcode);
     std::string        line, role;
     double             x = 0., y = 0., z = 0., f = 0.;
-    int                acc = 0, layer = -1, wall = 0;
+    int                acc = 0, layer = -1, wall = 0, fan = 0;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
@@ -370,11 +376,21 @@ std::vector<Move> read_moves(const std::string &gcode)
             acc = std::atoi(code.c_str() + pos + 7);
             continue;
         }
+        // The part cooling fan has no number, or 1 on a Bambu printer. The others are not along the wall.
+        if (code.rfind("M107", 0) == 0) {
+            fan = 0;
+            continue;
+        }
+        if (code.rfind("M106", 0) == 0) {
+            if (const size_t pos = code.find(" S"); pos != std::string::npos && (code.find(" P") == std::string::npos || code.find(" P1 ") != std::string::npos))
+                fan = std::atoi(code.c_str() + pos + 2);
+            continue;
+        }
         if (code.rfind("G1 ", 0) != 0 && code.rfind("G0 ", 0) != 0)
             continue;
         std::istringstream words(code.substr(3));
         std::string        w;
-        Move               m{ x, y, z, x, y, z, 0., 0., acc, role, layer, wall };
+        Move               m{ x, y, z, x, y, z, 0., 0., acc, role, layer, wall, fan };
         while (words >> w) {
             const double v = std::atof(w.c_str() + 1);
             switch (w[0]) {
@@ -437,7 +453,7 @@ void check_same_print(const std::vector<Move> &off, const std::vector<Move> &on)
                 break;
             }
             const Move &b = on[j];
-            ok            = b.role == a.role && b.layer == a.layer && std::abs(b.speed - a.speed) < 1e-3;
+            ok            = b.role == a.role && b.layer == a.layer && std::abs(b.speed - a.speed) < 1e-3 && b.fan == a.fan;
             length += b.length();
             e += b.e;
             there = std::hypot(b.x1 - a.x1, b.y1 - a.y1) < 1e-3 && std::abs(b.z1 - a.z1) < 2e-3 && length > a.length() - 2e-3;
@@ -450,7 +466,7 @@ void check_same_print(const std::vector<Move> &off, const std::vector<Move> &on)
         cut += pieces > 0 ? pieces - 1 : 0;
         if (!ok) {
             std::ostringstream what;
-            what << "layer " << a.layer << " " << a.role << " X" << a.x1 << " Y" << a.y1 << " F" << a.speed << " E" << a.e << " length " << a.length()
+            what << "layer " << a.layer << " " << a.role << " X" << a.x1 << " Y" << a.y1 << " F" << a.speed << " fan " << a.fan << " E" << a.e << " length " << a.length()
                  << ": pieces " << pieces << " length " << length << " E " << e;
             first = what.str();
             ++wrong;
@@ -701,6 +717,107 @@ TEST_CASE("Acceleration near overhangs leaves out the middle of a long overhang 
     const ZoneCount         l    = check_zones(lean, RAMP_ACC, WALL_ACC);
     CHECK(l.steps > 20);
     CHECK(l.cut_leads > 20);
+}
+
+// Orca #18599: a move takes the fan of the overhang it starts at. The edge of a zone may fall inside the last move with the
+// overhang fan on, and what is left of that move must keep the fan, whichever way the wall is printed.
+TEST_CASE("Acceleration near overhangs leaves the overhang fan as it is in both wall directions", "[OverhangRamp][OverhangRampFan][Orca18599]")
+{
+    // A block 60 mm wide whose front face is set back by half the wall's width from x = 15 to 45 mm, up to z = 1 mm. The
+    // front wall of the layer above overhangs there. 30 mm are long enough for a zone of its own at each end of the
+    // overhang, and every zone reaches OVERHANG_RAMP_PAD into it.
+    TriangleMesh block = make_cube(60., 7.8, 1.);
+    block.translate(0.f, 0.2f, 0.f);
+    block.merge(make_cube(15., 1., 1.));
+    TriangleMesh right = make_cube(15., 1., 1.);
+    right.translate(45.f, 0.f, 0.f);
+    block.merge(right);
+    TriangleMesh top = make_cube(60., 8., 1.);
+    top.translate(0.f, 0.f, 1.f);
+    block.merge(top);
+
+    constexpr int FAN = 51, OVERHANG_FAN = 255; // 20 % and 100 %
+    const auto front_wall = [&block](const std::string &direction, const std::string &ramp) {
+        const Items items{
+            { "wall_direction", direction },
+            { "wall_generator", "classic" },
+            { "wall_loops", "1" },
+            { "outer_wall_line_width", "0.4" },
+            { "top_shell_layers", "0" },
+            { "bottom_shell_layers", "0" },
+            { "sparse_infill_density", "0%" },
+            { "seam_position", "back" },
+            { "close_fan_the_first_x_layers", "0" },
+            { "full_fan_speed_layer", "0" },
+            { "reduce_fan_stop_start_freq", "1" },
+            { "enable_overhang_bridge_fan", "1" },
+            { "overhang_fan_speed", "100" },
+            { "overhang_fan_threshold", "25%" },
+        };
+        std::vector<Move> wall;
+        for (const Move &m : read_moves(Test::slice({ block }, plate_config(with(items, ramp)))))
+            if (m.extrudes() && is_outer(m) && std::abs(m.z1 - 1.2) < 0.01)
+                wall.push_back(m);
+        double front = 1e9;
+        for (const Move &m : wall)
+            front = std::min(front, m.y1);
+        wall.erase(std::remove_if(wall.begin(), wall.end(), [front](const Move &m) { return std::max(m.y0, m.y1) > front + 0.01; }), wall.end());
+        return wall;
+    };
+    // Where along the wall the overhang fan is on, from the left end of the line, each way round.
+    const auto cooled = [&](const std::vector<Move> &wall) {
+        double left = 1e9, from = 1e9, to = -1e9, length = 0.;
+        for (const Move &m : wall)
+            left = std::min({ left, m.x0, m.x1 });
+        for (const Move &m : wall)
+            if (m.fan == OVERHANG_FAN) {
+                from = std::min({ from, m.x0 - left, m.x1 - left });
+                to   = std::max({ to, m.x0 - left, m.x1 - left });
+                length += m.length();
+            }
+        return std::array<double, 3>{ from, to, length };
+    };
+
+    std::vector<std::array<double, 3>> spans;
+    for (const std::string direction : { "ccw", "cw" }) {
+        INFO(direction);
+        const std::vector<Move> off = front_wall(direction, "0");
+        const std::vector<Move> on  = front_wall(direction, "2000");
+        REQUIRE(off.size() >= 3);
+        CHECK((off.front().x1 > off.front().x0) == (direction == "ccw"));
+
+        // Every piece has the fan of the move it was cut from.
+        size_t j = 0, wrong_fan = 0, last_cooled_cut = 0;
+        for (size_t i = 0; i < off.size(); ++i) {
+            const Move &a      = off[i];
+            size_t      pieces = 0;
+            for (bool there = false; !there; ++j, ++pieces) {
+                REQUIRE(j < on.size());
+                wrong_fan += on[j].fan != a.fan;
+                there = std::abs(on[j].x1 - a.x1) < 1e-3;
+            }
+            if (i + 1 < off.size() && a.fan == OVERHANG_FAN && off[i + 1].fan == FAN && pieces > 1)
+                ++last_cooled_cut;
+        }
+        CHECK(j == on.size());
+        CHECK(wrong_fan == 0);
+        // Else this test shows nothing: the last move with the overhang fan is the one that could lose it.
+        REQUIRE(last_cooled_cut == 1);
+
+        spans.push_back(cooled(off));
+        spans.push_back(cooled(on));
+    }
+    // The line starts half its width inside the block. The fan is on all along the overhang and may run on for one move.
+    for (const std::array<double, 3> &span : spans) {
+        INFO("fan on from " << span[0] << " to " << span[1] << " mm, " << span[2] << " mm in all");
+        CHECK(span[0] < 15.);
+        CHECK(span[0] > 12.);
+        CHECK(span[1] > 44.6);
+        CHECK(span[1] < 47.6);
+        CHECK_THAT(span[2], WithinAbs(span[1] - span[0], 0.01));
+        for (size_t i = 0; i < span.size(); ++i)
+            CHECK_THAT(span[i], WithinAbs(spans.front()[i], 0.01));
+    }
 }
 
 TEST_CASE("Acceleration near overhangs has a lowest value", "[OverhangRamp]")
