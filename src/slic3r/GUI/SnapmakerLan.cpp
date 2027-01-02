@@ -677,6 +677,24 @@ void set_by_ip_pick(const std::string& row_id)
     save_store(store);
 }
 
+std::string last_sent_to()
+{
+    std::lock_guard<std::mutex> lock(s_store_mutex);
+    return str_of(load_store(), "by_ip_last_sent");
+}
+
+void set_last_sent_to(const std::string& row_id)
+{
+    if (serial_of_row(row_id).empty())
+        return;
+    std::lock_guard<std::mutex> lock(s_store_mutex);
+    json                        store = load_store();
+    if (str_of(store, "by_ip_last_sent") == row_id)
+        return;
+    store["by_ip_last_sent"] = row_id;
+    save_store(store);
+}
+
 std::vector<PickerRow> picker_rows(const std::vector<Device>& by_ip, const std::string& account_printer)
 {
     std::vector<PickerRow> rows;
@@ -1891,7 +1909,7 @@ void nozzle_answer_by_filament(json& answer, const std::vector<int>& filament_no
 
 // The macros for one mapping, without the start: mapping[t] is the toolhead that prints the G-code's
 // tool t, -1 for a tool the file does not use.
-std::string mapping_script(const std::vector<int>& mapping, bool unload_at_end)
+std::string mapping_script(const std::vector<int>& mapping, bool unload_at_end, const PrintPreferences& preferences)
 {
     std::string      script;
     std::vector<int> used; // every toolhead once, in the order the file first uses it
@@ -1908,16 +1926,18 @@ std::string mapping_script(const std::vector<int>& mapping, bool unload_at_end)
     script += "SET_PRINT_USED_EXTRUDERS EXTRUDERS=";
     for (size_t i = 0; i < used.size(); ++i)
         script += (i ? "," : "") + std::to_string(used[i]);
-    script += "\nSET_PRINT_PREFERENCES BED_LEVEL=0 FLOW_CALIBRATE=0 TIME_LAPSE_CAMERA=0";
+    script += "\n" + preferences_command(preferences);
     if (unload_at_end)
         script += " " + end_unload_parameter(used);
     return script;
 }
 
 bool start_print_mapped(const Device& d, const std::string& filename, const std::vector<int>& mapping,
-                        bool unload_at_end, json& sent, std::string& error)
+                        bool unload_at_end, json& sent, std::string& error, const PrintPreferences& preferences, bool* in_doubt)
 {
-    const std::string script = mapping_script(mapping, unload_at_end);
+    if (in_doubt)
+        *in_doubt = false;
+    const std::string script = mapping_script(mapping, unload_at_end, preferences);
     sent["mapping_script"]   = script;
     if (!script.empty() && !run_script(d, script, error)) {
         error = "the printer refused the toolhead mapping: " + error;
@@ -1925,8 +1945,11 @@ bool start_print_mapped(const Device& d, const std::string& filename, const std:
     }
     // The start itself is the page's own printer.print.start, which is this over HTTP.
     sent["start"] = "/printer/print/start?filename=" + filename;
-    if (!start_print(d, filename, error)) {
-        error = "the printer refused the print start: " + error;
+    bool unsure = false;
+    if (!start_print(d, filename, error, &unsure)) {
+        error = (unsure ? "the printer did not confirm the print start: " : "the printer refused the print start: ") + error;
+        if (in_doubt)
+            *in_doubt = unsure;
         return false;
     }
     return true;
@@ -1941,16 +1964,20 @@ bool file_on_printer(const Device& d, const std::string& filename, long long exp
     return expected_size <= 0 || size == expected_size;
 }
 
-bool start_print(const Device& d, const std::string& filename, std::string& error)
+bool start_print(const Device& d, const std::string& filename, std::string& error, bool* in_doubt)
 {
     bool ok = false;
+    if (in_doubt)
+        *in_doubt = false;
     Http::post(base_url(d) + "/printer/print/start?filename=" + Http::url_encode(filename)).tls_policy(Http::TlsPolicy::PrintHost) // printer: keep accepting self-signed certificates
         .timeout_connect(5)
         .timeout_max(30)
         .header("Content-Type", "application/json")
         .set_post_body(std::string("{}")) // as above: a POST needs a body for curl to send it
         .on_complete([&ok](std::string, unsigned) { ok = true; })
-        .on_error([&error](std::string body, std::string err, unsigned status) {
+        .on_error([&error, in_doubt](std::string body, std::string err, unsigned status) {
+            if (in_doubt)
+                *in_doubt = status < 400 || status >= 500;
             error = err.empty() ? ("HTTP " + std::to_string(status)) : err;
             try {
                 const json j = json::parse(body);

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 19:17-0600\n"
+"POT-Creation-Date: 2027-01-01 21:15-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -16496,6 +16496,10 @@ msgstr "Такий самий, як для стінок"
 msgid "Same as the ironed surface"
 msgstr "Такий самий, як для розгладжуваної поверхні"
 
+#, boost-format
+msgid "\"%1%\" did not report its toolheads."
+msgstr ""
+
 msgid "Click to collapse / expand"
 msgstr "Натисніть, щоб згорнути / розгорнути"
 
@@ -17045,6 +17049,13 @@ msgstr ""
 "Читати з multiACE: заповнити філаменти з котушок, заправлених у принтер"
 
 msgid ""
+"No filaments detected on the printer. Please preload the filaments before "
+"syncing."
+msgstr ""
+"На принтері не виявлено філаментів. Будь ласка, заправте філаменти перед "
+"синхронізацією."
+
+msgid ""
 "No printer is connected. Please connect your U1 from the Device page before "
 "syncing."
 msgstr ""
@@ -17060,13 +17071,6 @@ msgid ""
 msgstr ""
 "Підключений принтер не U1. Неможливо синхронізувати інформацію про філамент. "
 "Будь ласка, перемкніться на U1 і спробуйте ще раз."
-
-msgid ""
-"No filaments detected on the printer. Please preload the filaments before "
-"syncing."
-msgstr ""
-"На принтері не виявлено філаментів. Будь ласка, заправте філаменти перед "
-"синхронізацією."
 
 msgid ""
 "This printer has no address yet. Add one in its connection settings, then "
@@ -62670,22 +62674,61 @@ msgstr ""
 msgid "\"%1%\" does not say what it is doing, so no print is started on it."
 msgstr ""
 
-msgid "Nothing was sent."
+#, boost-format
+msgid "A print is already being sent to \"%1%\"."
 msgstr ""
 
-#, boost-format
-msgid "\"%1%\" did not report its toolheads."
+msgid "Nothing was sent."
 msgstr ""
 
 msgid "The file was uploaded, but the print was not started."
 msgstr ""
 
 #, boost-format
+msgid ""
+"\"%1%\" did not confirm the start of the print. Look at the printer before "
+"sending again: it may have taken the file."
+msgstr ""
+
+#, boost-format
 msgid "\"%1%\" answers."
+msgstr ""
+
+msgid "Snapmaker account (Snapmaker's print dialog)"
+msgstr ""
+
+msgid "Print Preferences"
+msgstr ""
+
+msgid "Auto Leveling"
+msgstr ""
+
+msgid "The printer measures the bed before this print."
+msgstr ""
+
+msgid "Flow Calibration"
+msgstr ""
+
+msgid ""
+"The printer calibrates the flow of the toolheads this print uses before it "
+"starts."
+msgstr ""
+
+msgid "The printer records a time-lapse of this print with its camera."
+msgstr ""
+
+msgid "Send to a Snapmaker U1"
+msgstr ""
+
+msgid "Snapmaker's print dialog opens next."
 msgstr ""
 
 #, boost-format
 msgid "Send to \"%1%\" (%2%)"
+msgstr ""
+
+#, boost-format
+msgid "To %1%, over your network."
 msgstr ""
 
 msgid ""

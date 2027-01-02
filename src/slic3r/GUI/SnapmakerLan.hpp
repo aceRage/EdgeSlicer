@@ -223,6 +223,9 @@ bool                by_ip_remove(const std::string& row_id);
 // then this window's own: another window's pick never changes what this one shows or sends to.
 std::string         by_ip_pick();
 void                set_by_ip_pick(const std::string& row_id); // ACCOUNT_ROW or "" = the account
+// The printer the send dialog last sent to ("sm:<serial>", "" = none), kept beside the pick ("by_ip_last_sent").
+std::string         last_sent_to();
+void                set_last_sent_to(const std::string& row_id);
 // The picker's rows: the printers added by address, then the account; none at all without such a printer.
 struct PickerRow { std::string id, name, address; };
 std::vector<PickerRow> picker_rows(const std::vector<Device>& by_ip, const std::string& account_printer);
@@ -287,7 +290,9 @@ bool metadata(const Device& d, const std::string& filename, long long& size, std
 // start it in place instead of uploading it again. `expected_size` <= 0 accepts any size.
 bool file_on_printer(const Device& d, const std::string& filename, long long expected_size);
 // POST /printer/print/start?filename= - the whole file as it was sliced, no mapping.
-bool start_print(const Device& d, const std::string& filename, std::string& error);
+// On false, `in_doubt` says that the printer may have taken it all the same: no answer came, or the answer was not a
+// plain refusal (HTTP 4xx). Never send it a second time then.
+bool start_print(const Device& d, const std::string& filename, std::string& error, bool* in_doubt = nullptr);
 
 // One filament of the sliced file, as the plate holds it.
 struct FileFilament
@@ -371,13 +376,15 @@ void nozzle_answer_by_filament(nlohmann::json& answer, const std::vector<int>& f
 // The macros for one mapping (gcode_mapping), without the start (what a dry run reports).
 // `unload_at_end` adds END_UNLOAD_FILAMENT=[..] to SET_PRINT_PREFERENCES: a 1 for every toolhead
 // this print uses, so the firmware's PRINT_END unloads them once the job is done.
-std::string mapping_script(const std::vector<int>& mapping, bool unload_at_end = false);
+std::string mapping_script(const std::vector<int>& mapping, bool unload_at_end = false, const PrintPreferences& preferences = {});
 
 // Start `filename` with that mapping: the SET_PRINT_EXTRUDER_MAP / SET_PRINT_USED_EXTRUDERS /
 // SET_PRINT_PREFERENCES macros, then SDCARD_PRINT_FILE, each a POST /printer/gcode/script.
-// `sent` receives the scripts. mapping[t] = the toolhead for the G-code's tool t (gcode_mapping).
+// `sent` receives the scripts. mapping[t] = the toolhead for the G-code's tool t (gcode_mapping). `in_doubt` as for
+// start_print(); never set when the macros failed, since the start was not sent then.
 bool start_print_mapped(const Device& d, const std::string& filename, const std::vector<int>& mapping,
-                        bool unload_at_end, nlohmann::json& sent, std::string& error);
+                        bool unload_at_end, nlohmann::json& sent, std::string& error, const PrintPreferences& preferences = {},
+                        bool* in_doubt = nullptr);
 
 std::string base_url(const Device& d);
 
