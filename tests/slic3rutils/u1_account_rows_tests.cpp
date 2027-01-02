@@ -557,6 +557,15 @@ TEST_CASE("U1 account rows: a Work List start by hand goes through the account",
         s.poll(Ask::Follow, 1); // another window's board
         CHECK(s.asked("FAKE0001") == before + 1);
     }
+    SECTION("signed out meanwhile: the job goes back")
+    {
+        SnapmakerCloudRoute::set_session_source([]() { return std::shared_ptr<SnapmakerCloudRoute::Session>(); }); // nor the Device tab
+        req.allow_cloud = true;
+        s.account->end();
+        CHECK(RemoteSend::prepare_from_payload(req, payload, p).first == RemoteSend::PREPARE_ROUTE_GONE);
+        CHECK(s.fake.broker->asked().empty());
+        SnapmakerCloudRoute::set_session_source({});
+    }
 }
 
 TEST_CASE("U1 account rows: a printer only seen on the network is sent to there", "[U1AccountRows][U1Printers]")
