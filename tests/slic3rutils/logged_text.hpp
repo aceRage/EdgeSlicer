@@ -39,3 +39,4 @@ private:
     std::ostringstream       m_text;
     boost::shared_ptr<Sink>  m_sink;
     bool                     m_enabled { true };
+};

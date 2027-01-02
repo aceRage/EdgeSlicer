@@ -35,7 +35,6 @@ Route::HttpAnswer http(unsigned status, const std::string& body)
     a.body   = body;
     return a;
 }
-};
 
 } // namespace
 
