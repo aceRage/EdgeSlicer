@@ -7,6 +7,7 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <boost/beast/version.hpp>
+#include <boost/beast/websocket.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -31,6 +32,8 @@ public:
         bool        login { false };
         bool        refuse_mapping { false }; // SET_PRINT_EXTRUDER_MAP answers 400
         std::vector<double> nozzles { 0.4, 0.4, 0.4, 0.4 };
+        nlohmann::json      socket;  // what /websocket answers by method name; any other: -32601
+        unsigned            broken { 0 }; // a printer.print.* or script call is carried out and then answers this status
     };
 
     FakeU1Server() : FakeU1Server(Setup()) {} // not a default argument: clang refuses a nested struct with initializers there
@@ -59,6 +62,8 @@ public:
 
     // Everything that changed something on the printer, in order: "upload <name>", "script <text>", "start <name>".
     std::vector<std::string> actions() const { std::lock_guard<std::mutex> l(m_mutex); return m_actions; }
+    // The methods asked over the websocket, in order.
+    std::vector<std::string> calls() const { std::lock_guard<std::mutex> l(m_mutex); return m_calls; }
     std::string              last_upload() const { std::lock_guard<std::mutex> l(m_mutex); return m_last_upload; }
     void change(const std::function<void(Setup&)>& f) { std::lock_guard<std::mutex> l(m_mutex); f(m_setup); }
     // Called (on the server's thread) once an upload has been stored, before it is answered.
@@ -146,7 +151,47 @@ private:
             m_actions.push_back("start " + m_setup.file);
             return { 200, json{ { "result", "ok" } }.dump() };
         }
+        if (path == "/printer/objects/list")
+            return { 200, json{ { "result", { { "objects", { "extruder", "extruder1", "extruder2", "extruder3", "heater_bed", "fan", "fan_generic cavity_fan",
+                                                             "led cavity_led", "print_task_config", "toolhead" } } } } }.dump() };
+        if (path == "/server/files/list")
+            return { 200, json{ { "result", { { { "path", "plate one.gcode" }, { "size", 1200 }, { "modified", 1700000000.5 } } } } }.dump() };
+        if (method == "POST" && (path == "/printer/print/pause" || path == "/printer/print/resume" || path == "/printer/print/cancel")) {
+            m_actions.push_back(path.substr(15));
+            if (m_setup.broken != 0)
+                return { m_setup.broken, "" };
+            return { 200, json{ { "result", "ok" } }.dump() };
+        }
         return { 404, json{ { "error", { { "code", 404 }, { "message", "Not Found" } } } }.dump() };
+    }
+
+    // One JSON-RPC call over the websocket, after a notice as the printer sends them all the time.
+    template<class Request> void serve_socket(boost::asio::ip::tcp::socket socket, const Request& request)
+    {
+        boost::system::error_code                                       ec;
+        boost::beast::websocket::stream<boost::asio::ip::tcp::socket>   ws(std::move(socket));
+        boost::beast::flat_buffer                                       buffer;
+        ws.accept(request, ec);
+        if (ec)
+            return;
+        ws.write(boost::asio::buffer(std::string(R"({"jsonrpc":"2.0","method":"notify_proc_stat_update","params":[]})")), ec);
+        ws.read(buffer, ec);
+        if (ec)
+            return;
+        const nlohmann::json ask = nlohmann::json::parse(boost::beast::buffers_to_string(buffer.data()), nullptr, false);
+        nlohmann::json       out = { { "jsonrpc", "2.0" }, { "id", ask.value("id", 0) } };
+        {
+            std::lock_guard<std::mutex> l(m_mutex);
+            const std::string           method = ask.value("method", std::string());
+            m_calls.push_back(method);
+            if (m_setup.socket.is_object() && m_setup.socket.contains(method))
+                out["result"] = m_setup.socket[method];
+            else
+                out["error"] = { { "code", -32601 }, { "message", "Method not found" } };
+        }
+        ws.write(boost::asio::buffer(out.dump()), ec);
+        buffer.clear();
+        ws.read(buffer, ec); // until the other side closes
     }
 
     void serve()
@@ -172,6 +217,10 @@ private:
             http::read(socket, buffer, parser, ec);
             if (ec)
                 continue;
+            if (beast::websocket::is_upgrade(parser.get())) {
+                serve_socket(std::move(socket), parser.get());
+                continue;
+            }
             const auto reply = answer(std::string(parser.get().method_string()), std::string(parser.get().target()), parser.get().body());
             http::response<http::string_body> response { http::status(reply.first), parser.get().version() };
             response.set(http::field::content_type, "application/json");
@@ -189,7 +238,7 @@ private:
     boost::asio::ip::tcp::acceptor m_acceptor { m_ioc };
     std::atomic<bool>              m_stopping { false };
     mutable std::mutex             m_mutex;
-    std::vector<std::string>       m_actions;
+    std::vector<std::string>       m_actions, m_calls;
     std::string                    m_last_upload, m_uploaded;
     std::thread                    m_thread;
 };

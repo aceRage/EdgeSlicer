@@ -26,6 +26,7 @@ add_executable(${_TEST_NAME}_tests
     u1_device_page_tests.cpp
     u1_send_mapping_tests.cpp
     u1_by_ip_tests.cpp
+    u1_page_tests.cpp
     u1_lan_send_tests.cpp
     snapmaker_probe_tests.cpp
     wizard_networking_tests.cpp
