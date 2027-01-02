@@ -1256,6 +1256,21 @@ TEST_CASE("The bundled Python trusts the system CA certificates", "[PluginLifecy
     CHECK(default_context_ca_count() > 0);
 }
 
+TEST_CASE("Python process_exiting is false during a normal test run", "[PluginLifecycle][Python]")
+{
+    // The hang this guards against is Windows DLL detach after ExitProcess. A live test process
+    // is not in that state, so leases and shutdown stay on the normal path.
+    CHECK_FALSE(PythonInterpreter::process_exiting());
+
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    CHECK_FALSE(PythonInterpreter::process_exiting());
+    PythonRuntimeLease lease = PythonInterpreter::instance().acquire_runtime_lease();
+    CHECK(static_cast<bool>(lease));
+}
+
 TEST_CASE("Waiting for Python threads at shutdown gives up on a thread that does not end", "[PluginLifecycle][Python]")
 {
     ScopedPluginManager plugin_system;
