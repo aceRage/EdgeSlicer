@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:48-0600\n"
+"POT-Creation-Date: 2027-01-01 19:29-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18415,6 +18415,9 @@ msgstr ""
 msgid "Bambu defaults"
 msgstr ""
 
+msgid "Copy this extruder's settings to the other extruders"
+msgstr ""
+
 #. TRN "Save current Settings"
 #, possible-c-format
 msgid "Save current %s"
@@ -19615,6 +19618,12 @@ msgid "Z-Hop"
 msgstr ""
 
 msgid "Retraction when switching material"
+msgstr ""
+
+msgid "No parameters need to be copied."
+msgstr ""
+
+msgid "Copy parameters"
 msgstr ""
 
 msgid "Ending sound"
@@ -41360,6 +41369,18 @@ msgid "Toolhead T%d"
 msgstr ""
 
 msgid "nozzle rack"
+msgstr ""
+
+#, possible-c-format
+msgid "Copy the following parameters of %s to %s?"
+msgstr ""
+
+msgid "Only show modified values"
+msgstr ""
+
+msgid ""
+"Some settings differ but cannot be copied: the extruders have a different "
+"drive or nozzle flow type."
 msgstr ""
 
 msgid "The printer move out of range.Please go home again!"

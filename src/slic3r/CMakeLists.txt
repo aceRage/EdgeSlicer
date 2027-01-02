@@ -192,6 +192,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/ExtruderSettingsDialog.hpp
     GUI/FlowVariantEdit.cpp
     GUI/FlowVariantEdit.hpp
+    GUI/ExtruderSync.cpp
+    GUI/ExtruderSync.hpp
+    GUI/ExtruderSyncDialog.cpp
+    GUI/ExtruderSyncDialog.hpp
     GUI/HighFlowCompat.cpp
     GUI/HighFlowCompat.hpp
     GUI/FileArchiveDialog.cpp

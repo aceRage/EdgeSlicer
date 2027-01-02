@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:48-0600\n"
+"POT-Creation-Date: 2027-01-01 19:29-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -21286,6 +21286,9 @@ msgstr "Sikertelen kijelentkezés."
 msgid "Bambu defaults"
 msgstr "Bambu alapértékek"
 
+msgid "Copy this extruder's settings to the other extruders"
+msgstr ""
+
 #. TRN "Save current Settings"
 #, c-format
 msgid "Save current %s"
@@ -22697,6 +22700,12 @@ msgstr "Z-emelés"
 
 msgid "Retraction when switching material"
 msgstr "Visszahúzás anyagváltáskor"
+
+msgid "No parameters need to be copied."
+msgstr ""
+
+msgid "Copy parameters"
+msgstr ""
 
 msgid "Ending sound"
 msgstr "Befejező hang"
@@ -50759,6 +50768,18 @@ msgstr "T%d nyomtatófej"
 
 msgid "nozzle rack"
 msgstr "fúvókatartó"
+
+#, c-format
+msgid "Copy the following parameters of %s to %s?"
+msgstr ""
+
+msgid "Only show modified values"
+msgstr ""
+
+msgid ""
+"Some settings differ but cannot be copied: the extruders have a different "
+"drive or nozzle flow type."
+msgstr ""
 
 msgid "The printer move out of range.Please go home again!"
 msgstr ""

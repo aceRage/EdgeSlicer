@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:48-0600\n"
+"POT-Creation-Date: 2027-01-01 19:29-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Carlos Fco. Caruncho Serrano <puzzlero@gmail.com>\n"
 "Language-Team: \n"
@@ -21509,6 +21509,9 @@ msgstr "No se ha podido cerrar la sesión."
 msgid "Bambu defaults"
 msgstr "Valores de Bambu"
 
+msgid "Copy this extruder's settings to the other extruders"
+msgstr ""
+
 #. TRN "Save current Settings"
 #, c-format
 msgid "Save current %s"
@@ -22937,6 +22940,12 @@ msgstr "Salto en Z"
 
 msgid "Retraction when switching material"
 msgstr "Retracción al cambiar de material"
+
+msgid "No parameters need to be copied."
+msgstr ""
+
+msgid "Copy parameters"
+msgstr ""
 
 msgid "Ending sound"
 msgstr "Sonido de finalización"
@@ -51487,6 +51496,18 @@ msgstr "Cabezal T%d"
 
 msgid "nozzle rack"
 msgstr "rack de boquillas"
+
+#, c-format
+msgid "Copy the following parameters of %s to %s?"
+msgstr ""
+
+msgid "Only show modified values"
+msgstr ""
+
+msgid ""
+"Some settings differ but cannot be copied: the extruders have a different "
+"drive or nozzle flow type."
+msgstr ""
 
 msgid "The printer move out of range.Please go home again!"
 msgstr ""

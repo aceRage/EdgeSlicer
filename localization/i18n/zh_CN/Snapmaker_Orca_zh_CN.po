@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:48-0600\n"
+"POT-Creation-Date: 2027-01-01 19:29-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -19632,6 +19632,9 @@ msgstr "登出失败。"
 msgid "Bambu defaults"
 msgstr "Bambu默认值"
 
+msgid "Copy this extruder's settings to the other extruders"
+msgstr ""
+
 #. TRN "Save current Settings"
 #, c-format
 msgid "Save current %s"
@@ -20924,6 +20927,12 @@ msgstr "Z轴抬升"
 
 msgid "Retraction when switching material"
 msgstr "切换材料时的回抽量"
+
+msgid "No parameters need to be copied."
+msgstr ""
+
+msgid "Copy parameters"
+msgstr ""
 
 msgid "Ending sound"
 msgstr "结束音效"
@@ -45753,6 +45762,18 @@ msgstr "工具头T%d"
 
 msgid "nozzle rack"
 msgstr "喷嘴架"
+
+#, c-format
+msgid "Copy the following parameters of %s to %s?"
+msgstr ""
+
+msgid "Only show modified values"
+msgstr ""
+
+msgid ""
+"Some settings differ but cannot be copied: the extruders have a different "
+"drive or nozzle flow type."
+msgstr ""
 
 msgid "The printer move out of range.Please go home again!"
 msgstr "打印机移动超出范围，请重新归零！"
