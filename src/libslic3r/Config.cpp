@@ -2415,8 +2415,13 @@ void StaticConfig::set_defaults()
         for (const std::string &key : this->keys()) {
             const ConfigOptionDef   *def = defs->get(key);
             ConfigOption            *opt = this->option(key);
-            if (def != nullptr && opt != nullptr && def->default_value)
-                opt->set(def->default_value.get());
+            if (def != nullptr && opt != nullptr) {
+                if (def->default_value)
+                    opt->set(def->default_value.get());
+                // set() copies values and, when this member has no map yet, the default's map.
+                // Bind the definition's names so a reset enum list can always be serialized by name.
+                def->bind_enum_keys_map(opt);
+            }
         }
     }
 }

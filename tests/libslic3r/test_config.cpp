@@ -9,6 +9,7 @@
 
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
+#include <boost/system/error_code.hpp>
 #include <nlohmann/json.hpp>
 
 #include <cereal/types/polymorphic.hpp>
@@ -395,6 +396,152 @@ SCENARIO("Generic enum options keep their keys map outside of a preset bundle", 
             CHECK(config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->keys_map == print_config_def.get("nozzle_volume_type")->enum_keys_map);
             CHECK(config.opt_serialize("nozzle_volume_type") == "High Flow");
         }
+    }
+}
+
+namespace {
+
+// StaticConfig::set_defaults() is protected. A reset has to go through a derived type.
+// GCodeConfig has a single StaticPrintConfig base, so set_defaults() and the conversion to
+// StaticPrintConfig stay unambiguous on MSVC. FullPrintConfig inherits that base through
+// PrintObjectConfig, PrintRegionConfig and PrintConfig, which makes both accesses ambiguous.
+class ResettableGCodeConfig : public GCodeConfig
+{
+public:
+    void reset_to_definition_defaults() { this->set_defaults(); }
+};
+
+void poison_enum_list_maps(ConfigBase &config, const t_config_enum_values &dummy)
+{
+    for (const std::string &key : config.keys()) {
+        ConfigOption *opt = config.option(key);
+        if (opt == nullptr || opt->type() != coEnums)
+            continue;
+        if (auto *enums = dynamic_cast<ConfigOptionEnumsGeneric *>(opt); enums != nullptr)
+            enums->keys_map = &dummy;
+        else if (auto *nullable = dynamic_cast<ConfigOptionEnumsGenericNullable *>(opt); nullable != nullptr)
+            nullable->keys_map = &dummy;
+    }
+}
+
+void check_enum_lists_serialize_by_name(const ConfigBase &config, size_t &checked, size_t &nullable_checked)
+{
+    const ConfigDef *defs = config.def();
+    REQUIRE(defs != nullptr);
+    for (const std::string &key : config.keys()) {
+        const ConfigOption *opt = config.option(key);
+        if (opt == nullptr || opt->type() != coEnums || opt->is_nil())
+            continue;
+        const ConfigOptionDef *def = defs->get(key);
+        REQUIRE(def != nullptr);
+        REQUIRE(def->enum_keys_map != nullptr);
+        INFO("option " << key);
+        if (const auto *enums = dynamic_cast<const ConfigOptionEnumsGeneric *>(opt); enums != nullptr)
+            CHECK(enums->keys_map == def->enum_keys_map);
+        else if (const auto *nullable = dynamic_cast<const ConfigOptionEnumsGenericNullable *>(opt); nullable != nullptr)
+            CHECK(nullable->keys_map == def->enum_keys_map);
+        const std::vector<std::string> names = static_cast<const ConfigOptionVectorBase *>(opt)->vserialize();
+        REQUIRE_FALSE(names.empty());
+        for (const std::string &name : names) {
+            if (name == "nil")
+                continue;
+            CHECK(def->enum_keys_map->find(name) != def->enum_keys_map->end());
+        }
+        ++checked;
+        if (opt->nullable())
+            ++nullable_checked;
+    }
+}
+
+} // namespace
+
+// StaticConfig::set_defaults() used to copy default values without binding enum-list names.
+// After a reset, CLI --export-settings, preset JSON and the phone API serialize those lists.
+TEST_CASE("Resetting a static config binds enum list and nullable enum list names", "[Config]")
+{
+    t_config_enum_values dummy;
+    dummy["not-a-real-enum-name"] = 0;
+
+    ResettableGCodeConfig config;
+    poison_enum_list_maps(config, dummy);
+    REQUIRE(config.z_hop_types.keys_map == &dummy);
+    config.reset_to_definition_defaults();
+
+    size_t checked = 0;
+    size_t nullable_checked = 0;
+    check_enum_lists_serialize_by_name(config, checked, nullable_checked);
+    REQUIRE(checked > 0);
+    CHECK(config.z_hop_types.serialize() == "Slope Lift");
+
+    // filament_z_hop_types is a nullable enum list. It is not a GCodeConfig member, so a
+    // reset of the static defaults does not touch it; restore it the same way set_defaults()
+    // now restores a static member, then serialize it by name.
+    const ConfigOptionDef *nullable_def = print_config_def.get("filament_z_hop_types");
+    REQUIRE(nullable_def != nullptr);
+    REQUIRE(nullable_def->nullable);
+    REQUIRE(nullable_def->default_value.get() != nullptr);
+    std::unique_ptr<ConfigOption> nullable_opt(nullable_def->create_default_option());
+    auto *nullable_enums = dynamic_cast<ConfigOptionEnumsGenericNullable *>(nullable_opt.get());
+    REQUIRE(nullable_enums != nullptr);
+    nullable_enums->keys_map = &dummy;
+    nullable_enums->set(nullable_def->default_value.get());
+    nullable_def->bind_enum_keys_map(nullable_enums);
+    CHECK(nullable_enums->keys_map == nullable_def->enum_keys_map);
+    CHECK(nullable_enums->serialize() == "Slope Lift");
+    ++nullable_checked;
+    REQUIRE(nullable_checked > 0);
+
+    DynamicPrintConfig exported(config);
+    exported.set_key_value("filament_z_hop_types", nullable_opt.release());
+
+    const boost::filesystem::path dir = edge_test::snorca_tests_dir();
+    boost::filesystem::create_directories(dir);
+
+    SECTION("preset JSON save and load keep the names") {
+        const boost::filesystem::path path = dir / "enum_list_preset_round_trip.json";
+        exported.save_to_json(path.string(), "enum_list_preset", "User", "1.0.0.0");
+
+        DynamicPrintConfig loaded;
+        std::map<std::string, std::string> key_values;
+        std::string reason;
+        const ConfigSubstitutions substitutions =
+            loaded.load_from_json(path.string(), ForwardCompatibilitySubstitutionRule::Enable, key_values, reason);
+        boost::system::error_code ec;
+        boost::filesystem::remove(path, ec);
+        REQUIRE(reason.empty());
+        CHECK(substitutions.empty());
+        REQUIRE(loaded.has("z_hop_types"));
+        CHECK(loaded.opt_serialize("z_hop_types") == "Slope Lift");
+        REQUIRE(loaded.has("filament_z_hop_types"));
+        CHECK(loaded.opt_serialize("filament_z_hop_types") == "Slope Lift");
+        size_t loaded_checked = 0;
+        size_t loaded_nullable = 0;
+        check_enum_lists_serialize_by_name(loaded, loaded_checked, loaded_nullable);
+        REQUIRE(loaded_checked > 0);
+        REQUIRE(loaded_nullable > 0);
+    }
+
+    SECTION("CLI config export writes enum list names") {
+        // --export-settings writes the print config with save_to_json, the same path as a preset.
+        const boost::filesystem::path path = dir / "enum_list_cli_export.json";
+        exported.save_to_json(path.string(), "project_settings", "project", "1.0.0.0");
+        nlohmann::json document;
+        {
+            // Windows cannot delete a file while this stream is still open.
+            boost::nowide::ifstream in(path.string());
+            REQUIRE(in.good());
+            in >> document;
+        }
+        boost::system::error_code ec;
+        boost::filesystem::remove(path, ec);
+        REQUIRE(document.contains("z_hop_types"));
+        REQUIRE(document["z_hop_types"].is_array());
+        REQUIRE_FALSE(document["z_hop_types"].empty());
+        CHECK(document["z_hop_types"][0] == "Slope Lift");
+        REQUIRE(document.contains("filament_z_hop_types"));
+        REQUIRE(document["filament_z_hop_types"].is_array());
+        REQUIRE_FALSE(document["filament_z_hop_types"].empty());
+        CHECK(document["filament_z_hop_types"][0] == "Slope Lift");
     }
 }
 
