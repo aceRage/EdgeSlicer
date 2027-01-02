@@ -725,7 +725,7 @@ TEST_CASE("Plugin user files: a sandboxed plugin saves in Downloads with plain P
         "with open(D + r'\\a.txt', 'w', encoding='utf-8', newline='') as f:\n    f.write('gr\\u00fc\\u00df')\n    r = f.name == D + r'\\a.txt'",
         "r = open(D + r'\\a.txt', encoding='utf-8').read()",
         "pathlib.Path(D, 'sub', 'deep').mkdir(parents=True, exist_ok=True); r = pathlib.Path(D, 'sub', 'deep').write_bytes(b'12345')",
-        "r = pathlib.Path(D, 'sub', 'deep', 'b.bin').write_bytes(b'12345')",
+        "r = pathlib.Path(D, 'sub', 'deep', 'b.dat').write_bytes(b'12345')",
         "open(ST + r'\\s.txt', 'w').write('from storage'); r = shutil.copy(ST + r'\\s.txt', D + r'\\copy.txt')",
         "r = shutil.copy2(ST + r'\\s.txt', D)",
         "os.replace(ST + r'\\s.txt', D + r'\\moved.txt'); r = os.path.exists(ST + r'\\s.txt')",
@@ -737,9 +737,9 @@ TEST_CASE("Plugin user files: a sandboxed plugin saves in Downloads with plain P
         "os.remove(D + r'\\theirs.txt')",
         "os.remove(D + r'\\copy.txt'); r = os.path.exists(D + r'\\copy.txt')",
         "open(D + r'\\run.bat', 'w')",
-        "fd = os.open(D + r'\\low.bin', os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_BINARY); r = os.write(fd, b'abc'); os.close(fd)",
+        "fd = os.open(D + r'\\low.dat', os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_BINARY); r = os.write(fd, b'abc'); os.close(fd)",
         "open(os.path.dirname(D) + r'\\home.txt', 'w')",
-        "with open(D + r'\\plus.bin', 'w+b') as f:\n    f.write(b'abc'); f.seek(1); r = f.read().decode()"});
+        "with open(D + r'\\plus.dat', 'w+b') as f:\n    f.write(b'abc'); f.seek(1); r = f.read().decode()"});
     INFO(out.dump());
     CHECK(out[0] == true);
     CHECK(out[1] == "gr\xC3\xBC\xC3\x9F");
@@ -761,10 +761,10 @@ TEST_CASE("Plugin user files: a sandboxed plugin saves in Downloads with plain P
     CHECK(out[17] == "bc");
     CHECK(fx.user.ui.asked.size() == 1);
     CHECK(read_bytes(fx.user.downloads / "a.txt") == "gr\xC3\xBC\xC3\x9F!");
-    CHECK(read_bytes(fx.user.downloads / "sub" / "deep" / "b.bin") == "12345");
+    CHECK(read_bytes(fx.user.downloads / "sub" / "deep" / "b.dat") == "12345");
     CHECK(read_bytes(fx.user.downloads / "s.txt") == "from storage");
     CHECK(read_bytes(fx.user.downloads / "renamed.txt") == "from storage");
-    CHECK(read_bytes(fx.user.downloads / "low.bin") == "abc");
+    CHECK(read_bytes(fx.user.downloads / "low.dat") == "abc");
     CHECK(read_bytes(fx.user.downloads / "theirs.txt") == "private");
     CHECK(fx.permissions().fs_save.empty());
 

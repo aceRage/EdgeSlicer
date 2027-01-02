@@ -2655,8 +2655,10 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
         return 0;
 
     // open(3, "w"), os.fdopen() after tempfile.mkstemp(): the descriptor is open already, and
-    // opening it was judged by its path then. The event names no path to judge now.
-    if (event_name == "open") {
+    // opening it was judged by its path then. The event names no path to judge now. In the helper
+    // only, where the operating system confines what can be open at all; in EdgeSlicer's own process
+    // the question stays.
+    if (event_name == "open" && plugin_ipc::in_child_process()) {
         PyObject* const file = tuple_item(args, 0);
         if (file != nullptr && PyLong_Check(file))
             return 0;
