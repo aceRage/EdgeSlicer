@@ -79,7 +79,7 @@ struct Session
     // Copies of the project.
     struct Copy
     {
-        std::chrono::steady_clock::time_point start;
+        std::chrono::steady_clock::time_point end;
         std::chrono::steady_clock::duration   took{};
     };
     bool             project_once    = false;
@@ -1145,7 +1145,7 @@ FilesOutcome copy_project(const FilesCall& call)
     const auto limited = [&]() -> const char* { // under g_mutex
         Session&   s   = g_sessions[call.plugin_key];
         const auto now = Clock::now();
-        while (!s.copies.empty() && now - s.copies.front().start > std::chrono::minutes(1))
+        while (!s.copies.empty() && now - s.copies.front().end > std::chrono::minutes(1))
             s.copies.pop_front();
         Clock::duration took{};
         for (const Session::Copy& c : s.copies)
@@ -1169,22 +1169,22 @@ FilesOutcome copy_project(const FilesCall& call)
             return refused(why);
         Session& s = g_sessions[call.plugin_key];
         s.copying  = true;
-        s.copies.push_back({Clock::now(), {}});
         if (g_test_copy_limit != 0)
             most = g_test_copy_limit;
     }
     struct Finished
     {
-        std::string key;
+        std::string       key;
+        Clock::time_point start;
         ~Finished()
         {
             std::lock_guard<std::mutex> lock(g_mutex);
-            Session&                    s = g_sessions[key];
-            s.copying                     = false;
-            if (!s.copies.empty())
-                s.copies.back().took = Clock::now() - s.copies.back().start;
+            Session&                    s   = g_sessions[key];
+            const auto                  now = Clock::now();
+            s.copying                       = false;
+            s.copies.push_back({now, now - start});
         }
-    } finished{call.plugin_key};
+    } finished{call.plugin_key, Clock::now()};
 
     const auto failure = [](const std::string& why) {
         FilesOutcome o;
