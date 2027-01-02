@@ -1,4 +1,5 @@
 #include "PrintersMonitor.hpp"
+#include "PrintHostDevices.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
@@ -493,22 +494,29 @@ std::string not_here_reason(const Target& t)
     return "This printer has no web page to open.";
 }
 
+// "sm:<serial>", a Snapmaker on the LAN.
+static bool is_u1_id(const std::string& id) { return id.compare(0, 3, "sm:") == 0; }
+
 bool uses_device_page(const json& row)
 {
     if (!row.is_object()) return false;
     if (row.contains("device_page") && row["device_page"].is_boolean() && row["device_page"].get<bool>()) return true;
-    return row.contains("cc2") && row["cc2"].is_object();
+    if (row.contains("cc2") && row["cc2"].is_object()) return true;
+    // A Snapmaker U1 on the LAN: the U1 page.
+    const auto str = [&row](const char* key) { return row.contains(key) && row[key].is_string() ? row[key].get<std::string>() : std::string(); };
+    return is_u1_id(str("id")) && PrintHostDevices::is_snapmaker_u1_model(str("model"));
 }
 
 std::string device_page_path(const std::string& id, bool dark)
 {
     if (!valid_printer_id(id)) return std::string();
-    return std::string("/web/orca/device.html?embed=1&theme=") + (dark ? "dark" : "light") + "&id=" + url_encode_segment(id);
+    return std::string("/web/orca/") + (is_u1_id(id) ? "u1" : "device") + ".html?embed=1&theme=" + (dark ? "dark" : "light") + "&id=" + url_encode_segment(id);
 }
 
 std::string device_page_id(const std::string& url)
 {
-    const size_t page = url.find("/web/orca/device.html?");
+    size_t page = url.find("/web/orca/device.html?");
+    if (page == std::string::npos) page = url.find("/web/orca/u1.html?");
     if (page == std::string::npos) return std::string();
     const size_t q = url.find('?', page);
     std::string  query = url.substr(q + 1);

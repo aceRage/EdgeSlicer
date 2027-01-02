@@ -13,6 +13,7 @@
 #include "slic3r/GUI/SkipObjectsDialog.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "slic3r/GUI/SnapmakerLan.hpp"
+#include "slic3r/GUI/U1PageBridge.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/RemoteControl.hpp"
@@ -102,7 +103,7 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
         if (evt.IsShown())
             release_startup_hold("the Device tab was opened");
         // The shared device page polls only while it is on screen.
-        set_device_page_active(evt.IsShown());
+        set_device_page_active(evt.IsShown() && m_view == View::Page);
         // The CANVAS card reads the printer when the tab is opened (at most every 10 s).
         if (evt.IsShown() && m_canvas && m_canvas->has_target())
             m_canvas->refresh(true);
@@ -227,6 +228,7 @@ PrinterWebView::~PrinterWebView()
     m_skip_timer.Stop();
     SetEvtHandlerEnabled(false);
     SSWCP::on_webview_delete(m_browser);
+    U1PageBridge::stop();
 
     wxGetApp().fltviews().remove_printer_view(this);
 
@@ -489,6 +491,7 @@ void PrinterWebView::show_view(View view)
         m_preflight->Show(view == View::Preflight);
     if (m_browser)
         m_browser->Show(view == View::Page);
+    set_device_page_active(view == View::Page && IsShownOnScreen());
     update_bar();
     Layout();
     if (m_storage_shown && m_storage)
@@ -992,6 +995,31 @@ void PrinterWebView::OnScriptMessage(wxWebViewEvent& evt) {
         };
         if (!PrinterRowsBridge::handle(m, m_alive, m_rows_reading, reply))
             BOOST_LOG_TRIVIAL(warning) << "PrinterWebView: refused message \"" << raw.substr(0, 80) << "\"";
+        return;
+    }
+
+    if (raw.compare(0, 8, "u1_call:") == 0) {
+        // The U1 page (u1.html): our own page only, and only about the printer its address names.
+        const auto shown = [this]() {
+            const std::string url = m_browser ? std::string(m_browser->GetCurrentURL().ToUTF8().data()) : std::string();
+            return wxGetApp().is_own_page_url(url) ? PrintersMonitor::device_page_id(url) : std::string();
+        };
+        const std::string  id = shown();
+        U1PageBridge::View view;
+        view.reply = [this, shown, id](const nlohmann::json& answer) {
+            const std::string js = shown() == id ? PrintersMonitor::script_call("__u1Answer", answer) : std::string();
+            if (!js.empty())
+                WebView::RunScript(m_browser, wxString::FromUTF8(js));
+        };
+        view.is_shown = [this]() { return m_view == View::Page && IsShownOnScreen(); };
+        // The Storage tab follows the picker, which may be on another printer than a page opened from the Printers tab.
+        view.has_storage  = [this, id]() { return m_storage_has_source && u1_preset_selected() && SnapmakerLan::by_ip_pick() == id; };
+        view.show_storage = [this, view]() {
+            if (view.has_storage())
+                show_storage(true);
+        };
+        if (id.empty() || !U1PageBridge::handle(raw, id, m_alive, view))
+            BOOST_LOG_TRIVIAL(warning) << "PrinterWebView: refused a u1_call message";
         return;
     }
 

@@ -16,6 +16,7 @@
 #include "RemoteTimelapse.hpp"
 #include "SkipObjectsFetch.hpp"
 #include "SnapmakerLan.hpp"
+#include "U1LanLink.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "slic3r/Utils/ElegooCanvas.hpp"
 #include "slic3r/Utils/ElegooSdcp.hpp"
@@ -1907,6 +1908,22 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
     sink.done(true, "", result);
 }
 
+// The last thing before a command goes to a Snapmaker on the LAN: no other printer answers at its address. One that gives
+// no serial number cannot be told apart and is taken at its address.
+static bool still_that_printer(const Prepared& p, std::string& error)
+{
+    SnapmakerLan::Device d;
+    if (!SnapmakerLan::find(p.printer_id.substr(3), d) || p.url.rfind(SnapmakerLan::base_url(d) + "/", 0) != 0) {
+        error = p.printer_name + " has another address now; nothing was sent, try again";
+        return false;
+    }
+    U1LanLink link(d);
+    if (link.serial().empty())
+        return true;
+    const U1Page::Identity who = U1Page::identity(link, error);
+    return who == U1Page::Identity::Same || who == U1Page::Identity::Unknown;
+}
+
 // A Snapmaker over Moonraker. The HTTP API the printer serves is the path both a connected printer
 // and one the PC has never connected to can use, so it is tried first; a printer reached only over
 // the Device tab's MQTT socket falls back to that socket's own printer.print.* method.
@@ -1932,6 +1949,7 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
     }
     sink.progress(40, "sending " + p->action + " to the printer");
     std::string body, error;
+    if (p->printer_id.compare(0, 3, "sm:") == 0 && !still_that_printer(*p, error)) { sink.done(false, error, result); return; }
     if (is_filament_verb(p->action)) sink.progress(30, p->setting_text + ": the printer is heating and feeding");
     if (moonraker_http(p->url, true, body, error, p->timeout_s)) {
         result["reply"] = parse_or_raw(body);

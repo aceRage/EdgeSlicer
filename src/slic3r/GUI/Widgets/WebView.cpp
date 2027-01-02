@@ -923,7 +923,8 @@ bool WebView::RunScript(wxWebView *webView, wxString const &javascript)
 {
     if (Slic3r::GUI::wxGetApp().app_config->get("internal_developer_mode") == "true"
             && javascript.find("studio_userlogin") == wxString::npos
-            && javascript.find("studio_bannerToken") == wxString::npos)
+            && javascript.find("studio_bannerToken") == wxString::npos
+            && javascript.length() < 64 * 1024) // a camera's pictures, several a second
         wxLogMessage("Running JavaScript:\n%s\n", javascript);
 
     try {
