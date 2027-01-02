@@ -5598,7 +5598,7 @@ void HubServer::accept_event(json& event)
     if (deliver_it && HubPushOwner::claimable_kind(p.value("kind", std::string())) && !printer_id.empty() && RemoteNotify::has_destinations()) {
         deliver_it = push_owner().claim(printer_id);
         if (!deliver_it)
-            BOOST_LOG_TRIVIAL(info) << "RemoteHub: event " << id << " on " << printer_id
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: event " << id << " on " << log_id(printer_id)
                                     << " stored, not sent: another EdgeSlicer hub on this PC sends that printer's notifications";
     }
     if (deliver_it) RemoteNotify::deliver(e); // queued; this thread never waits on a relay
@@ -5607,7 +5607,7 @@ void HubServer::accept_event(json& event)
     if (deliver_it && (sev == "warning" || sev == "error" || e["kind"] == "finished"))
         if (BalloonFn show = balloon_fn()) show(title, text, sev);
     BOOST_LOG_TRIVIAL(info) << "RemoteHub: event " << id << " " << e["kind"].get<std::string>() << " on "
-                            << p.value("id", std::string()) << ": " << title;
+                            << log_id(p.value("id", std::string())) << ": " << title;
 }
 
 json HubServer::events_json(int since)
@@ -9202,7 +9202,7 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
             const std::string id = percent_decode(route.id);
             out = m_worklist->set_rule(id, b, printer_row(id), "desktop", now);
             if (out.status == 200)
-                BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start " << (out.body.value("auto_start", false) ? "ON" : "off") << " for " << id;
+                BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start " << (out.body.value("auto_start", false) ? "ON" : "off") << " for " << log_id(id);
             break;
         }
         case WorkList::Route::Kind::Resume: out = m_worklist->resume_lane(percent_decode(route.id), b, "desktop"); break;
