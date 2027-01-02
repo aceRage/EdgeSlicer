@@ -235,7 +235,8 @@ TEST_CASE("Plugin user files: no nagging", "[PluginUserFiles]")
 {
     ScopedDataDir data("userfiles-nagging");
     UserFolders   user("nagging");
-    Caller        plugin("UserFiles_Nagging");
+    static int    section = 0; // the questions of the last minute are counted per plugin
+    Caller        plugin("UserFiles_Nagging" + std::to_string(++section));
     for (int i = 0; i < 10; ++i)
         fs::create_directories(user.downloads / std::to_string(i));
 
@@ -821,7 +822,8 @@ TEST_CASE("Plugin user files: temp files and the sliced files of the open projec
                        "with tempfile.TemporaryDirectory() as d: open(d + r'\\y', 'w').write('1')\nr = os.path.exists(d)",
                        "r = os.path.realpath(tempfile.gettempdir()).lower().startswith(os.path.realpath(ST).lower())",
                        "r = os.environ['TEMP'] == os.environ['TMP'] == tempfile.gettempdir()", "r = os.listdir(os.path.dirname(tempfile.gettempdir()))",
-                       find, "r = os.getpid()"});
+                       find, "r = os.getpid()",
+                       "fd, p = tempfile.mkstemp(); f = os.fdopen(fd, 'w'); f.write('ab'); f.close(); r = os.path.getsize(p)"});
     INFO(out.dump());
     CHECK(out[0] == "abc");
     CHECK(out[1] == 1);
@@ -831,6 +833,7 @@ TEST_CASE("Plugin user files: temp files and the sliced files of the open projec
     CHECK(out[5].size() == 1); // the old one is gone
     CHECK(out[6] == json::array({"G1 X1"}));
     CHECK(out[7] != ::GetCurrentProcessId());
+    CHECK(out[8] == 2);
     CHECK(fx.user.ui.asked.empty());
 
     // Sliced again, then another project: the copies follow.

@@ -2654,6 +2654,14 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
     if (is_loopback_probe_bind(event_name, targets))
         return 0;
 
+    // open(3, "w"), os.fdopen() after tempfile.mkstemp(): the descriptor is open already, and
+    // opening it was judged by its path then. The event names no path to judge now.
+    if (event_name == "open") {
+        PyObject* const file = tuple_item(args, 0);
+        if (file != nullptr && PyLong_Check(file))
+            return 0;
+    }
+
     // Creating a socket reaches nothing: connect, bind, sendto and name lookups are still judged
     // with their host. Asking about socket.__new__ was a question with nothing to show (owner
     // 2026-12-03: too esoteric for a prompt).

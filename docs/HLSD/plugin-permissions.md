@@ -286,8 +286,8 @@ cannot list or open what was there before.
 ### Temp folder
 
 In the sandbox `TEMP` and `TMP` name a new folder below the plugin's storage
-(`.edge-tmp/<random>`), so `tempfile` works. It is removed when the helper stops; what a crashed
-helper left is removed at the next start. `USERPROFILE` names the user's profile folder, so
+(`.edge-tmp/<random>`), so `tempfile` works. EdgeSlicer removes it when the helper stops; what
+was still in use then is removed at the next start. `USERPROFILE` names the user's profile folder, so
 `os.path.expanduser("~/Downloads")` is right; no access comes with it.
 
 ### Sliced files of the open project

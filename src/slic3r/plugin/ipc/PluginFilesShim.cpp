@@ -61,6 +61,7 @@ namespace Slic3r::plugin_ipc {
 
 void prepare_helper_folders(const SandboxSpec&) {}
 void remove_helper_folders() {}
+void remove_helper_leftovers(const SandboxSpec&, std::int64_t) {}
 bool install_files_shim(const SandboxSpec&, std::string&) { return true; }
 
 #else
@@ -115,6 +116,24 @@ void sweep(const fs::path& parent)
         if (plugin_import::clear_storage(old, removed, error))
             ::RemoveDirectoryW(old.c_str());
     }
+}
+
+// True for a folder that is not a link.
+bool plain_folder(const fs::path& path)
+{
+    const DWORD a = ::GetFileAttributesW(path.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+std::vector<fs::path> plain_folders_in(const fs::path& parent)
+{
+    std::vector<fs::path>     found;
+    boost::system::error_code ec;
+    if (plain_folder(parent))
+        for (fs::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec))
+            if (plain_folder(it->path()))
+                found.push_back(it->path());
+    return found;
 }
 
 fs::path system_temp()
@@ -585,6 +604,46 @@ void remove_helper_folders()
         ::RemoveDirectoryW(g_temp.path.c_str());
     ::RemoveDirectoryW(g_temp.path.parent_path().c_str()); // only when empty
     g_temp.path.clear();
+}
+
+void remove_helper_leftovers(const SandboxSpec& spec, std::int64_t pid)
+{
+    if (!spec.unconfined) {
+        for (const SandboxPath& p : spec.extra_paths) {
+            if (!p.own_storage || !p.write)
+                continue;
+            const fs::path parent = fs::path(boost::nowide::widen(p.path)) / ".edge-tmp";
+            // Held open: the folder cannot be exchanged for a link while it is emptied.
+            const HANDLE held = ::CreateFileW(parent.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                              FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (held == INVALID_HANDLE_VALUE)
+                continue;
+            if (plain_folder(parent))
+                sweep(parent);
+            ::CloseHandle(held);
+            ::RemoveDirectoryW(parent.c_str()); // only when empty
+        }
+        return;
+    }
+    const fs::path temp = system_temp();
+    if (temp.empty() || pid <= 0)
+        return;
+    const std::string mark = "#" + std::to_string(pid) + "#edge";
+    for (const char* name : {"orcaslicer_model", "snapmaker_orca_model"}) {
+        for (const fs::path& day : plain_folders_in(temp / name)) {
+            bool removed_one = false;
+            for (const fs::path& session : plain_folders_in(day)) {
+                if (session.filename().string().find(mark) == std::string::npos)
+                    continue;
+                std::size_t removed = 0;
+                std::string error;
+                if (plugin_import::clear_storage(session, removed, error))
+                    removed_one = ::RemoveDirectoryW(session.c_str()) != FALSE || removed_one;
+            }
+            if (removed_one && ::RemoveDirectoryW(day.c_str())) // only when empty
+                ::RemoveDirectoryW((temp / name).c_str());
+        }
+    }
 }
 
 bool install_files_shim(const SandboxSpec& spec, std::string& error)

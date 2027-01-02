@@ -1783,6 +1783,42 @@ bool restrict_dacl_to_modify_also_for_the_owner(const std::string& path)
     return set != 0;
 }
 
+// A folder nobody here can change the permissions of, until restore(): the handle from before keeps the right.
+class LockedPermissions
+{
+public:
+    explicit LockedPermissions(const std::string& path)
+    {
+        m_handle = ::CreateFileW(boost::nowide::widen(path).c_str(), READ_CONTROL | WRITE_DAC,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
+                                 nullptr);
+        m_ok     = m_handle != INVALID_HANDLE_VALUE && restrict_dacl_to_modify_also_for_the_owner(path);
+    }
+    ~LockedPermissions()
+    {
+        if (m_handle != INVALID_HANDLE_VALUE) {
+            restore();
+            ::CloseHandle(m_handle);
+        }
+    }
+    LockedPermissions(const LockedPermissions&)            = delete;
+    LockedPermissions& operator=(const LockedPermissions&) = delete;
+    bool ok() const { return m_ok; }
+    bool restore()
+    {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;OW)", SDDL_REVISION_1, &sd, nullptr))
+            return false;
+        const BOOL set = ::SetKernelObjectSecurity(m_handle, DACL_SECURITY_INFORMATION, sd);
+        ::LocalFree(sd);
+        return set != 0;
+    }
+
+private:
+    HANDLE m_handle = INVALID_HANDLE_VALUE;
+    bool   m_ok     = false;
+};
+
 bool restrict_dacl_dac_without_write_owner(const std::string& path)
 {
     HANDLE token = nullptr;
@@ -3713,14 +3749,15 @@ TEST_CASE("AppContainer sweep keeps the journal session when a revoke fails", "[
     REQUIRE(journal_grant_path_count(journal) >= 1);
 
     plugin_ipc::win_abandon_grants_for_testing();
-    REQUIRE(restrict_dacl_to_modify(dir.string()));
+    LockedPermissions locked(dir.string());
+    REQUIRE(locked.ok());
 
     plugin_ipc::sweep_stale_parent_sandbox_grants();
     REQUIRE(journal_file_exists(journal));
     CHECK(journal_grant_path_count(journal) >= 1);
 
     // Once the folder can be changed again the next sweep finishes, and leaves nothing behind.
-    REQUIRE(restrict_dacl_full_noninheritable(dir.string()));
+    REQUIRE(locked.restore());
     plugin_ipc::sweep_stale_parent_sandbox_grants();
     CHECK_FALSE(journal_file_exists(journal));
     CHECK_FALSE(plugin_ipc::win_folder_baseline_exists_for_testing(dir.string()));
@@ -3757,7 +3794,8 @@ TEST_CASE("AppContainer: a start keeps the grants of its own name that the sweep
         return text.find(dir.filename().string() + "\"") != std::string::npos;
     };
     REQUIRE(listed());
-    REQUIRE(restrict_dacl_to_modify(dir.string())); // the folder cannot be relabelled: the revoke fails
+    LockedPermissions locked(dir.string()); // the folder cannot be relabelled: the revoke fails
+    REQUIRE(locked.ok());
     plugin_ipc::sweep_stale_parent_sandbox_grants();
     REQUIRE(listed());
 
@@ -3766,7 +3804,7 @@ TEST_CASE("AppContainer: a start keeps the grants of its own name that the sweep
     REQUIRE(plugin_ipc::prepare_parent_sandbox(next, error));
     CHECK(plugin_ipc::win_current_package_sid_string_for_testing() == plugin_ipc::win_last_package_sid_string_for_testing());
     CHECK(listed());
-    REQUIRE(restrict_dacl_full_noninheritable(dir.string()));
+    REQUIRE(locked.restore());
     plugin_ipc::close_parent_sandbox();
     CHECK_FALSE(journal_file_exists(journal));
     CHECK_FALSE(plugin_ipc::win_path_has_low_integrity_label(dir.string()));

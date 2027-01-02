@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,10 @@ struct SandboxSpec;
 void prepare_helper_folders(const SandboxSpec& spec);
 // Removes the temp folder and the copies of sliced files. After Python has ended.
 void remove_helper_folders();
+// The same from EdgeSlicer's side, once the helper process has ended: most helpers are stopped, they
+// do not get to clean up. Only what this helper made: the plugin's own temp folders, and for an
+// unconfined helper the copies of sliced files that carry its process id.
+void remove_helper_leftovers(const SandboxSpec& spec, std::int64_t pid);
 // Routes Python's file functions: paths in the user's folders go to EdgeSlicer, and a look at
 // orcaslicer_model in the temp folder brings in the sliced files of the open project.
 bool install_files_shim(const SandboxSpec& spec, std::string& error);

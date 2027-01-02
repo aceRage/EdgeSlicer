@@ -1,6 +1,7 @@
 #include "PluginHostClient.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
+#include "PluginHostChild.hpp"
 #include "PluginHostProcess.hpp"
 #include "PluginHostRpc.hpp"
 #include "PluginIpcChannel.hpp"
@@ -981,6 +982,7 @@ struct PluginHostClient::Impl
         clear_status_locked(*cur);
         const bool was_unconfined = cur->host.valid() && cur->sandbox_spec.unconfined;
         if (cur->host.valid()) {
+            const std::int64_t ended_pid = cur->host.pid;
             kill_host(cur->host);
             // A parked helper's grants were already handed on, and an unconfined helper never held
             // any: leave the live session alone.
@@ -988,6 +990,7 @@ struct PluginHostClient::Impl
                 close_host(cur->host);
             else
                 close_host_keep_grants(cur->host);
+            remove_helper_leftovers(cur->sandbox_spec, ended_pid);
         }
         if (granted == cur)
             granted = nullptr;
