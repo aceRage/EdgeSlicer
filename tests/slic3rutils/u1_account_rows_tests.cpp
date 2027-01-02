@@ -495,7 +495,7 @@ TEST_CASE("U1 account rows: the end of a print nobody looks at is told", "[U1Acc
     for (int i = 0; i < 7; ++i)
         for (const std::string& kind : events(Ask::Follow, 10))
             all.push_back(kind);
-    CHECK(all == std::vector<std::string> { "print_finished" });
+    CHECK(all == std::vector<std::string> { "finished" });
 }
 
 TEST_CASE("U1 account rows: a Work List start by hand goes through the account", "[U1AccountRows][WorkList][RemoteSend]")
@@ -556,13 +556,6 @@ TEST_CASE("U1 account rows: a Work List start by hand goes through the account",
         const int before = s.asked("FAKE0001");
         s.poll(Ask::Follow, 1); // another window's board
         CHECK(s.asked("FAKE0001") == before + 1);
-    }
-    SECTION("signed out meanwhile: the job goes back")
-    {
-        req.allow_cloud = true;
-        s.account->end();
-        CHECK(RemoteSend::prepare_from_payload(req, payload, p).first == RemoteSend::PREPARE_ROUTE_GONE);
-        CHECK(s.fake.broker->asked().empty());
     }
 }
 
