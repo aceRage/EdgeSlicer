@@ -6,6 +6,7 @@
 
 #include "fake_snapmaker_account.hpp"
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "slic3r/Utils/MqttTls.hpp"
 #include "slic3r/Utils/SystemRoots.hpp"
 
@@ -306,6 +307,25 @@ TEST_CASE("Snapmaker account: a root the service names counts for its broker", "
     const auto account = fake.sign_in(false);
     account->refresh();
     CHECK((query(*account->session_for("FAKE0001"), reply) == Sent::Answered) == good);
+}
+
+TEST_CASE("Snapmaker account: hosts that are not connected to", "[SnapmakerAccount][MqttTls][AgentTestMode]")
+{
+    TestCa          ca;
+    const auto      own = ca.issue(nullptr);
+    MqttTls::Config config;
+    config.client_id  = "c";
+    config.cert_pem   = own.cert;
+    config.key_pem    = own.key;
+    config.connect_ms = 2000;
+    for (const char* host : { "", "-x", ".x", "a b", "user@host", "host/path", "host:1", "192.0.2.1", "broker.example" }) {
+        const AgentTestMode::ScopedForTests on; // the last two are good names, but not for a hidden copy
+        MqttTls::Fault                      fault = MqttTls::Fault::None;
+        config.host                               = host;
+        INFO(host);
+        CHECK(MqttTls::open(config, {}, {}, {}, fault) == nullptr);
+        CHECK(int(fault) == int(MqttTls::Fault::Address));
+    }
 }
 
 #ifdef _WIN32
