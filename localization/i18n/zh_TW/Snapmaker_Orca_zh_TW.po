@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:33-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -16445,12 +16445,6 @@ msgstr "重新載入時出現錯誤"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "未找到列印設備預設設定，請重新選擇。"
-
-msgid "There are warnings after slicing models:"
-msgstr "模型切片警告："
-
-msgid "warnings"
-msgstr "警告"
 
 #, boost-format
 msgid ""
@@ -57778,6 +57772,12 @@ msgid ""
 msgstr ""
 "避免翹曲\n"
 "您知道嗎？列印 ABS 等容易翹曲的材料時，適當提高熱床溫度可降低翹曲的機率。"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "模型切片警告："
+
+#~ msgid "warnings"
+#~ msgstr "警告"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

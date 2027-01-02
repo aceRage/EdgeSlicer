@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer V2.3.0 Official Release\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:33-0600\n"
 "PO-Revision-Date: 2025-07-06 21:08+0700\n"
 "Last-Translator: \n"
 "Language-Team: Andylg <andylg@yandex.ru>\n"
@@ -17789,12 +17789,6 @@ msgstr "Ошибка во время перезагрузки"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "Профиль принтера не найдена, выберите заново."
-
-msgid "There are warnings after slicing models:"
-msgstr "Предупреждение о нарезке моделей:"
-
-msgid "warnings"
-msgstr "предупреждения"
 
 #, boost-format
 msgid ""
@@ -63828,6 +63822,12 @@ msgstr ""
 "Знаете ли вы, что при печати склонными к деформации материалами, такими как "
 "ABS, соответствующее повышение температуры подогреваемого стола может "
 "снизить вероятность деформации."
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Предупреждение о нарезке моделей:"
+
+#~ msgid "warnings"
+#~ msgstr "предупреждения"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

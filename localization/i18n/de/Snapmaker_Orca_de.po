@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:33-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Heiko Liebscher <hliebschergmail.com>\n"
 "Language-Team: \n"
@@ -18064,12 +18064,6 @@ msgstr "Fehler beim Neuladen"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "Die Druckervoreinstellung ist nicht gefunden, bitte erneut auswählen."
-
-msgid "There are warnings after slicing models:"
-msgstr "Es gibt Warnungen nach dem slicen des Modells:"
-
-msgid "warnings"
-msgstr "Warnungen"
 
 #, boost-format
 msgid ""
@@ -64876,6 +64870,12 @@ msgstr ""
 "Wussten Sie, dass beim Drucken von Materialien, die zum Verziehen neigen, "
 "wie z. B. ABS, eine entsprechende Erhöhung der Heizbetttemperatur die "
 "Wahrscheinlichkeit des Verziehens verringern kann?"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Es gibt Warnungen nach dem slicen des Modells:"
+
+#~ msgid "warnings"
+#~ msgstr "Warnungen"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

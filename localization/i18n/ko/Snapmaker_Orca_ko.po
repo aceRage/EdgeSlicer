@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:33-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -17183,12 +17183,6 @@ msgstr "새로고침 중 오류가 발생했습니다"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "프린터 사전 설정이 마음에 들지 않습니다. 다시 선택하세요."
-
-msgid "There are warnings after slicing models:"
-msgstr "모델을 슬라이싱한 후 경고 발생:"
-
-msgid "warnings"
-msgstr "경고"
 
 #, boost-format
 msgid ""
@@ -61071,6 +61065,12 @@ msgstr ""
 "뒤틀림 방지\n"
 "ABS처럼 뒤틀리기 쉬운 재료를 출력할 때 히트베드 온도를 적절히 높이면 뒤틀림 "
 "가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "모델을 슬라이싱한 후 경고 발생:"
+
+#~ msgid "warnings"
+#~ msgstr "경고"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

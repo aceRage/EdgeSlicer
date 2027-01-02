@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:33-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -18026,12 +18026,6 @@ msgstr "Erreur lors du rechargement"
 msgid "The printer preset was not found, please reselect."
 msgstr ""
 "Le préréglage de l’imprimante est introuvable, veuillez le resélectionner."
-
-msgid "There are warnings after slicing models:"
-msgstr "Il y a des avertissements après le découpage des modèles :"
-
-msgid "warnings"
-msgstr "avertissements"
 
 #, boost-format
 msgid ""
@@ -65124,6 +65118,12 @@ msgstr ""
 "Saviez-vous que lors de l’impression de matériaux susceptibles de se "
 "déformer, tels que l’ABS, une augmentation appropriée de la température du "
 "plateau chauffant peut réduire la probabilité de gauchissement ?"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Il y a des avertissements après le découpage des modèles :"
+
+#~ msgid "warnings"
+#~ msgstr "avertissements"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

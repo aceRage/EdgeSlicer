@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:33-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -17597,12 +17597,6 @@ msgstr "Yeniden yükleme sırasında hata oluştu"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "Yazıcı ön ayarı bulunamadı, lütfen yeniden seçin."
-
-msgid "There are warnings after slicing models:"
-msgstr "Modellerin dilimlenmesinden sonra uyarılar vardır:"
-
-msgid "warnings"
-msgstr "uyarılar"
 
 #, boost-format
 msgid ""
@@ -62998,6 +62992,12 @@ msgstr ""
 "Çarpılmayı önleyin\n"
 "ABS gibi çarpılmaya yatkın malzemeleri yazdırırken yatak sıcaklığını uygun "
 "şekilde artırmanın çarpılma olasılığını azaltabileceğini biliyor muydunuz?"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Modellerin dilimlenmesinden sonra uyarılar vardır:"
+
+#~ msgid "warnings"
+#~ msgstr "uyarılar"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "
