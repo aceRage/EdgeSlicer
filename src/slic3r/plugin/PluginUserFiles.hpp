@@ -104,7 +104,7 @@ public:
     }
 };
 FilesUi& gui_files_ui();
-void     set_files_ui_for_testing(FilesUi* ui);
+void     set_files_ui_for_testing(FilesUi* ui); // a new one also forgets every question asked before
 
 // ---- calls -----------------------------------------------------------------------------------------
 

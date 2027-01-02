@@ -145,6 +145,8 @@ void set_files_ui_for_testing(FilesUi* test_ui)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_test_ui = test_ui;
+    if (test_ui)
+        g_sessions.clear();
 }
 
 void set_user_folders_for_testing(const std::vector<std::string>& folders)
