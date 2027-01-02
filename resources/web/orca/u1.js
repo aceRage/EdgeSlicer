@@ -800,6 +800,21 @@ async function editFilament(index) {
   await command({ action: 'filament', index, vendor: one.vendor, type: one.type, sub: one.sub, color: $('u1-filament-color').value }, true);
 }
 
+// ---- the window's size ----
+
+// Drawn for FITS; in a larger window everything grows with it, and the picture leaves the lower panels their room.
+const FITS = { width: 1280, height: 740 };
+const LARGEST = 3;
+const LOWER_PANELS = 392; // with the panels' heads, the gap and the page's edges
+function fit() {
+  const zoom = Math.min(LARGEST, Math.max(1, Math.min(window.innerWidth / FITS.width, window.innerHeight / FITS.height)));
+  document.body.style.zoom = zoom.toFixed(3);
+  const room = window.innerWidth >= 750 ? `${Math.max(292, Math.round(window.innerHeight / zoom - LOWER_PANELS))}px` : 'none';
+  $('device').style.setProperty('--u1-picture-room', room);
+}
+window.addEventListener('resize', fit);
+fit();
+
 // ---- start ----
 
 (async () => {

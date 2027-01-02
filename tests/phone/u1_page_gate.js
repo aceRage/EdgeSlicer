@@ -347,6 +347,20 @@ async function main() {
             check('nothing past its panel at ' + width + ' px', over.length === 0, over.slice(0, 5).join('; '));
             await shot('printing_light_' + width);
         }
+        // ---- it fills the window ----
+        for (const [width, height] of [[1280, 740], [1600, 900], [1920, 1040], [2280, 1410], [2560, 1000], [3440, 1300], [1100, 1400]]) {
+            await size(width, height);
+            await sleep(150);
+            const at = await js(`(() => { const d = document.getElementById('device'), zoom = Number(document.body.style.zoom);
+                const r = n => document.querySelector(n).getBoundingClientRect(), all = [...document.querySelectorAll('.u1-panel')].map(p => p.getBoundingClientRect());
+                return { zoom, scrolls: d.scrollHeight > d.clientHeight + 1 || d.scrollWidth > d.clientWidth, edge: 26 * zoom,
+                         right: innerWidth - Math.max(...all.map(p => p.right)), bottom: innerHeight - Math.max(...all.map(p => p.bottom)),
+                         number: r('.u1-head-number').width / 32, cut: r('.u1-picture').bottom > r('#u1-camera').bottom + 1 || r('.u1-picture').width < r('#u1-camera').width - 3 * zoom }; })()`);
+            const want = Math.max(1, Math.min(width / 1280, height / 740));
+            check(`fills ${width} x ${height}, drawn ${want.toFixed(2)} times as large`, !at.scrolls && !at.cut && at.right >= 0 && at.right <= at.edge &&
+                at.bottom >= 0 && at.bottom <= at.edge && Math.abs(at.zoom - want) < 0.01 && Math.abs(at.number - want) < 0.05, JSON.stringify(at));
+            await shot(`fill_${width}x${height}`);
+        }
         // ---- the app's words ----
         await size(1280, 900);
         await open('idle&words=1');
