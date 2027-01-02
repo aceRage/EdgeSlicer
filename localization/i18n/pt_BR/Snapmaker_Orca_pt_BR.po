@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 23:14-0600\n"
+"POT-Creation-Date: 2027-01-02 00:23-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -63424,11 +63424,6 @@ msgstr ""
 
 #, boost-format
 msgid "The signed-in Snapmaker account does not list \"%1%\"."
-msgstr ""
-
-msgid ""
-"This plate uses more filaments than the Snapmaker account can send. It needs "
-"the printer on your network."
 msgstr ""
 
 msgid "Nothing was sent."

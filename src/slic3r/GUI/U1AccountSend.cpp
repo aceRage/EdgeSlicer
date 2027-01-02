@@ -10,8 +10,6 @@
 
 #include <boost/log/trivial.hpp>
 
-#include <algorithm>
-
 using nlohmann::json;
 
 namespace Slic3r {
@@ -30,21 +28,11 @@ static std::string silence(Route::Session& session, const std::string& name)
 
 static std::string not_listed(const std::string& name) { return named(_L("The signed-in Snapmaker account does not list \"%1%\"."), name); }
 
-std::string plate_refusal(const std::vector<SnapmakerLan::FileFilament>& filaments)
-{
-    const bool beyond = std::any_of(filaments.begin(), filaments.end(),
-                                    [](const SnapmakerLan::FileFilament& f) { return f.used && f.gcode_tool() >= SnapmakerLan::TOOLHEAD_COUNT; });
-    return beyond ? into_u8(_L("This plate uses more filaments than the Snapmaker account can send. It needs the printer on your network.")) : std::string();
-}
-
 U1LanSend::Look look_at(SnapmakerAccount::Account& account, const std::string& serial, const std::string& name,
                         std::vector<SnapmakerLan::FileFilament> filaments, const std::string& gcode_path)
 {
     U1LanSend::Look look;
     look.filaments = std::move(filaments);
-    look.refusal   = plate_refusal(look.filaments);
-    if (!look.refusal.empty())
-        return look;
     const std::shared_ptr<Route::Session> session = account.session_for(serial);
     if (!session) {
         look.refusal = not_listed(name);
@@ -85,8 +73,6 @@ void run(std::shared_ptr<RemoteSend::Prepared> p, std::shared_ptr<SnapmakerAccou
         p->history_connection = "snapmaker_lan";
         return U1LanSend::run(p, std::move(cancelled), std::move(sink), went_lan);
     }
-    if (const std::string why = plate_refusal(p->file_filaments); !why.empty())
-        return refuse(why);
     const std::shared_ptr<Route::Session> session = account ? account->session_for(lan.id) : nullptr;
     if (!session)
         return refuse(account && !account->ended() ? not_listed(p->printer_name) : into_u8(_L("Login information expired. Please log in again.")));

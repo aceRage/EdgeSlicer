@@ -576,17 +576,14 @@ void U1LanSendDialog::show_look(U1LanSend::Look look, bool through_account)
         m_device_status.note = into_u8(format_wxstr(_L("\"%1%\" did not report its toolheads."), from_u8(row.name)));
     m_ready = m_device_status.online && !m_heads.empty() && !look.status.printing();
     // Silent at its address, and the account has it: a way for a person to choose, not one this dialog takes.
-    const std::string misfit   = U1AccountSend::plate_refusal(m_plate_filaments_u1);
-    const bool        silent   = !through_account && !look.there;
-    const bool        instead  = silent && (row.ways & U1Printers::WAY_ACCOUNT);
-    m_retry->Show(!m_ready && (!through_account || misfit.empty()));
-    m_instead->Show(instead && misfit.empty());
-    if (instead && !misfit.empty())
-        m_device_status.note += " " + misfit;
+    const bool silent  = !through_account && !look.there;
+    const bool instead = silent && (row.ways & U1Printers::WAY_ACCOUNT);
+    m_retry->Show(!m_ready);
+    m_instead->Show(instead);
     show_way(through_account);
     if (!through_account)
         U1Printers::set_lan_presence(row, look.there);
-    else if (misfit.empty())
+    else
         row.presence = m_answered ? U1Printers::Presence::Online : U1Printers::Presence::Offline;
     update_labels();
     apply_device_status();
