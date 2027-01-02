@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 20:05-0600\n"
+"POT-Creation-Date: 2027-01-01 21:24-0600\n"
 "PO-Revision-Date: 2025-08-13 10:05-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: Portuguese, Brazilian\n"
@@ -18417,6 +18417,9 @@ msgstr "Não perguntar novamente (somente se você escolher \"Sim, Continuar\")"
 msgid ""
 "The printer picked on the Device tab is not in the list of printers any "
 "more. Pick another one there."
+msgstr ""
+
+msgid "Login information expired. Please log in again."
 msgstr ""
 
 msgid "Open multiACE preflight"
@@ -63187,6 +63190,96 @@ msgstr ""
 "As trocas de ferramenta não são preparadas no preenchimento com um timelapse "
 "suave, que precisa da torre de preparo."
 
+msgid "Snapmaker's service could not be reached."
+msgstr ""
+
+msgid "The certificate of Snapmaker's service is not trusted."
+msgstr ""
+
+msgid ""
+"Snapmaker's service no longer takes the account's certificate for its broker."
+msgstr ""
+
+#, boost-format
+msgid "Snapmaker's service refused (%1%)."
+msgstr ""
+
+#, boost-format
+msgid "Snapmaker's service refused (%1%): %2%"
+msgstr ""
+
+msgid "Snapmaker's service answered without a list of printers."
+msgstr ""
+
+msgid "Snapmaker's service answered without a way to its broker."
+msgstr ""
+
+msgid ""
+"Snapmaker's broker broke the connection off when the printer was to be "
+"listened to."
+msgstr ""
+
+msgid "Snapmaker's broker broke the connection off when the printer was asked."
+msgstr ""
+
+msgid "The connection to Snapmaker's broker broke off."
+msgstr ""
+
+msgid "Snapmaker's service named a broker that EdgeSlicer does not connect to."
+msgstr ""
+
+msgid "Snapmaker's broker could not be reached."
+msgstr ""
+
+msgid "Snapmaker's broker did not answer in time."
+msgstr ""
+
+msgid "The certificate of Snapmaker's broker is not trusted."
+msgstr ""
+
+msgid "The certificate of Snapmaker's broker belongs to another server."
+msgstr ""
+
+msgid "The account's certificate for Snapmaker's broker could not be read."
+msgstr ""
+
+msgid "Snapmaker's broker did not accept the account's certificate."
+msgstr ""
+
+msgid "Snapmaker's broker did not let the account in."
+msgstr ""
+
+msgid "Snapmaker's broker does not let this account hear the printer."
+msgstr ""
+
+msgid "The printer did not answer through Snapmaker's broker."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" did not answer through the Snapmaker account."
+msgstr ""
+
+#, boost-format
+msgid "The signed-in Snapmaker account does not list \"%1%\"."
+msgstr ""
+
+msgid ""
+"This plate uses more filaments than the Snapmaker account can send. It needs "
+"the printer on your network."
+msgstr ""
+
+msgid "Nothing was sent."
+msgstr ""
+
+msgid "The print was not started."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" answers on your network, so the file goes there directly and not "
+"through the Snapmaker account."
+msgstr ""
+
 #, boost-format
 msgid "\"%1%\" is paused in a print (%2%)."
 msgstr ""
@@ -63250,9 +63343,6 @@ msgstr ""
 msgid "A print is already being sent to \"%1%\"."
 msgstr ""
 
-msgid "Nothing was sent."
-msgstr ""
-
 msgid "The file was uploaded, but the print was not started."
 msgstr ""
 
@@ -63266,7 +63356,13 @@ msgstr ""
 msgid "\"%1%\" answers."
 msgstr ""
 
-msgid "Snapmaker account (Snapmaker's print dialog)"
+msgid "Log in"
+msgstr ""
+
+msgid "Add by IP address"
+msgstr ""
+
+msgid "Send through the Snapmaker account instead"
 msgstr ""
 
 msgid "Print Preferences"
@@ -63289,10 +63385,31 @@ msgstr ""
 msgid "The printer records a time-lapse of this print with its camera."
 msgstr ""
 
+msgid ""
+"Snapmaker's print dialog prints to the printer that the Device tab shows, "
+"not to the one picked here."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Snapmaker's print dialog prints to the printer that the Device tab shows "
+"(\"%1%\"), not to the one picked here."
+msgstr ""
+
+msgid "Snapmaker's print dialog"
+msgstr ""
+
 msgid "Send to a Snapmaker U1"
 msgstr ""
 
-msgid "Snapmaker's print dialog opens next."
+#, boost-format
+msgid "Send to \"%1%\""
+msgstr ""
+
+#, boost-format
+msgid ""
+"To %1%, through the Snapmaker account: the file goes to Snapmaker's service, "
+"and the printer fetches it there."
 msgstr ""
 
 #, boost-format
@@ -63301,6 +63418,22 @@ msgstr ""
 
 #, boost-format
 msgid "To %1%, over your network."
+msgstr ""
+
+msgid ""
+"No Snapmaker U1 to send to yet. Log in to the Snapmaker account it is bound "
+"to, or add it by its IP address."
+msgstr ""
+
+msgid "Reading the printers of the Snapmaker account..."
+msgstr ""
+
+msgid "The printers of the Snapmaker account could not be read."
+msgstr ""
+
+msgid ""
+"No Snapmaker U1 is bound to the signed-in Snapmaker account. Add the printer "
+"by its IP address."
 msgstr ""
 
 msgid ""
