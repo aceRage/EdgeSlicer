@@ -17,6 +17,7 @@
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/PluginUserFiles.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/host/PluginHostBindings.hpp>
 #include <slic3r/plugin/ipc/PluginHostClient.hpp>
 #include <slic3r/plugin/ipc/PluginHostProcess.hpp>
 #include <slic3r/plugin/ipc/PluginSandbox.hpp>
@@ -1093,11 +1094,17 @@ TEST_CASE("Plugin project copy: a sandboxed plugin exports and reads the 3MF wit
     fx.user.ui.project_bytes = std::string(3 * 1024 * 1024 + 7, 'm') + "end"; // more than one piece
     const std::string size   = std::to_string(fx.user.ui.project_bytes.size());
     REQUIRE(fx.load());
+    // orca.host.plater() answers without a wx application.
+    struct ScopedPlater
+    {
+        ScopedPlater() { host_bindings::set_plater_for_testing(true); }
+        ~ScopedPlater() { host_bindings::set_plater_for_testing(false); }
+    } plater;
 
     const std::string ask = "orca.host.plater().export_3mf_copy(ST + r'\\p.3mf')";
     json              out = fx.run({"r = AT_LOAD['copy']", ask, "r = os.path.exists(ST + r'\\p.3mf')", ask});
     INFO(out.dump());
-    CHECK(out[0] == "PermissionError"); // while it loads
+    CHECK(out[0] == "RuntimeError");    // while it loads there is no orca.host.plater()
     CHECK(out[1] == "PermissionError"); // the answer is No
     CHECK(out[2] == false);
     CHECK(out[3] == "PermissionError");
