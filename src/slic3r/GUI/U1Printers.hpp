@@ -11,10 +11,11 @@
 #include <vector>
 
 // The Snapmaker U1 printers a plate can go to, one row per printer (its serial number), however many ways lead to it.
-// Today every row is a printer added by IP address; the printers of a Snapmaker account will join them here.
+// A printer added by IP address and the same one in the signed-in Snapmaker account are one row.
 
 namespace Slic3r {
 namespace GUI {
+namespace SnapmakerAccount { struct CloudPrinter; }
 namespace U1Printers {
 
 enum Way : unsigned {
@@ -32,11 +33,19 @@ struct Row
     unsigned             ways { 0 }; // of Way
     SnapmakerLan::Device lan;        // with WAY_LAN only
     Presence             presence { Presence::Unknown };
+    std::string          account_serial; // with WAY_ACCOUNT: the serial as the account spells it, which its session wants
+    bool                 account_online { false };
 };
 
 // One row per serial number, in the order given; the first one's name and address stay.
 std::vector<Row> from_lan(const std::vector<SnapmakerLan::Device>& devices);
-// The printers added by address, with what was last heard of each. Asks no printer; any thread.
+// The account's printers joined to the rows, a printer with an address keeping its name; the others follow as rows of their
+// own, those that are online first. Again with a newer list: ways and rows the account no longer has go.
+void             join_account(std::vector<Row>& rows, const std::vector<SnapmakerAccount::CloudPrinter>& printers);
+// What its address said. A printer that is silent there but online in the account is not "offline".
+void             set_lan_presence(Row& row, bool online);
+// The printers added by address and those the signed-in account is known to have, with what was last heard of each. Asks
+// neither a printer nor the account; any thread.
 std::vector<Row> rows();
 const Row*       find(const std::vector<Row>& rows, const std::string& id);
 

@@ -4,6 +4,7 @@
 #include <catch2/catch.hpp>
 
 #include "libslic3r/Utils.hpp"
+#include "slic3r/GUI/SnapmakerAccount.hpp"
 #include "slic3r/GUI/U1Printers.hpp"
 
 #include <boost/filesystem.hpp>
@@ -244,4 +245,53 @@ TEST_CASE("U1 send gate: one holder, and a minute after a start in doubt", "[U1P
     for (std::thread& t : threads)
         t.join();
     CHECK(winners.load() == 1);
+}
+
+TEST_CASE("U1 printers: the account's printers join the rows", "[U1Printers]")
+{
+    const auto cloud = [](const std::string& serial, const std::string& name, bool online) {
+        SnapmakerAccount::CloudPrinter p;
+        p.id     = "1" + serial;
+        p.serial = serial;
+        p.name   = name;
+        p.online = online;
+        return p;
+    };
+    std::vector<Row> rows = three();
+    join_account(rows, { cloud("FAKE0009", "Cellar", false), cloud("fake0002", "Its other name", true), cloud("FAKE0008", "Barn", true) });
+    REQUIRE(rows.size() == 5);
+    CHECK(rows[0].ways == WAY_LAN);
+    CHECK(rows[1].ways == (WAY_LAN | WAY_ACCOUNT));
+    CHECK(rows[1].id == "sm:FAKE0002");          // one printer, one row, under the name and the id it had
+    CHECK(rows[1].name == "Garage");
+    CHECK(rows[1].account_serial == "fake0002"); // the account's own spelling for its session
+    CHECK(rows[3].name == "Barn");               // online ones first
+    CHECK(rows[3].ways == WAY_ACCOUNT);
+    CHECK(rows[3].presence == Presence::Online);
+    CHECK(rows[4].name == "Cellar");
+    CHECK(rows[4].presence == Presence::Offline);
+
+    // Silent at its address, but the account sees it.
+    set_lan_presence(rows[1], false);
+    CHECK(rows[1].presence == Presence::Unknown);
+    set_lan_presence(rows[0], false);
+    CHECK(rows[0].presence == Presence::Offline);
+    CHECK(route_for(rows[1], false).via == Route::Via::NotReachable); // still never by itself
+    CHECK(route_for(rows[1], false, AccountUse::PersonChose).via == Route::Via::Account);
+    CHECK(route_for(rows[1], true, AccountUse::PersonChose).via == Route::Via::Lan);
+    CHECK(route_for(rows[3], false).via == Route::Via::Account);
+
+    // Signed out: the account's own rows go, and its way to the others.
+    join_account(rows, {});
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[1].ways == WAY_LAN);
+    CHECK(rows[1].account_serial.empty());
+}
+
+TEST_CASE("U1 send gate: a serial number is one printer however it is spelled", "[U1Printers][U1SendGate]")
+{
+    const auto hold = U1SendGate::take("FAKE0abc");
+    REQUIRE(hold);
+    CHECK(U1SendGate::held("fake0ABC"));
+    CHECK(U1SendGate::take("FAKE0ABC") == nullptr);
 }

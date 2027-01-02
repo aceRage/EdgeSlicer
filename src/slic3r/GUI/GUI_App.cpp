@@ -134,6 +134,7 @@
 #include "slic3r/GUI/FlashForge/FFDiagnostics.hpp"
 #include "Plater.hpp"
 #include "AccountStatus.hpp"
+#include "SnapmakerAccount.hpp"
 #include "GLCanvas3D.hpp"
 #include "GeneratedConfig.hpp"
 
@@ -3498,6 +3499,9 @@ int GUI_App::OnExit()
     // Stop before the device manager goes away: the worker formats state that
     // was read from it, and its destructor clears the presence from the profile.
     m_discord_presence.reset();
+
+    // The connection to the Snapmaker account's printers.
+    SnapmakerAccount::forget();
 
     // Ultra: Flashforge device stack - shut their network lib down first
     MultiComMgr::inst()->uninitalize();
@@ -10916,6 +10920,8 @@ void GUI_App::SMUserInfo::notify() {
 
     // The title bar's Account button follows the Snapmaker sign-in state.
     GUI::AccountStatus::refresh_async();
+    // An account nobody is signed in to any more is asked nothing more.
+    SnapmakerAccount::follow_sign_in();
 }
 bool is_support_filament(int extruder_id)
 {
