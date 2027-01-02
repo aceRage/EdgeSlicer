@@ -142,6 +142,8 @@ public:
     };
     // Asks the service for the printers and waits. Never on the GUI thread.
     List refresh();
+    // True when the list is older than `older_than`, whoever asked for it, and then it is the caller who asks now.
+    bool claim_refresh(std::chrono::seconds older_than);
     // What is known, without asking. Any thread.
     List list() const;
     bool find(const std::string& serial, CloudPrinter& out) const; // whatever its case
@@ -159,6 +161,8 @@ public:
     void end();
     bool ended() const;
     bool connected() const;
+    // A connection of its own ends the Device page's (Options::before_connect).
+    bool one_holder() const { return bool(m_options.before_connect); }
     bool same_sign_in(const std::string& api, const std::string& token) const { return m_service.api() == api && m_service.token() == token; }
 
 private:
@@ -198,6 +202,8 @@ private:
 
     mutable std::mutex                                 m_mutex; // what follows; never held during a question
     List                                               m_list;
+    bool                                               m_listed { false }; // asked for, at:
+    Clock::time_point                                  m_listed_at {};
     LinkPtr                                            m_link;
     std::shared_ptr<const Pass>                        m_pass;
     std::set<std::string>                              m_open;   // the serials the service has opened this connection to
@@ -216,6 +222,8 @@ private:
 
 // The account of the person signed in now; nullptr when nobody is. Asks nothing. GUI thread.
 std::shared_ptr<Account> current();
+// The same as it was when somebody last asked for it; nullptr when nobody has. Any thread.
+std::shared_ptr<Account> existing();
 // The printers it is known to have. Asks nothing; any thread.
 std::vector<CloudPrinter> cached_printers();
 // The sign-in may have changed: an account that is not the current one any more is ended. GUI thread.

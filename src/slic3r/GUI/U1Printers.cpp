@@ -44,6 +44,7 @@ std::vector<Row> rows()
             set_lan_presence(r, st.online);
     }
     join_account(out, SnapmakerAccount::cached_printers());
+    add_addresses(out);
     return out;
 }
 
@@ -161,6 +162,9 @@ void add_addresses(std::vector<Row>& rows)
         if (!(r.ways & WAY_LAN) && at_address(r.id, r.lan)) {
             r.ways |= WAY_LAN;
             r.presence = Presence::Unknown;
+            SnapmakerLan::Status st;
+            if (SnapmakerLan::cached_status(r.lan, st))
+                set_lan_presence(r, st.online);
         }
 }
 

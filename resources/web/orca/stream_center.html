@@ -4123,7 +4123,7 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
             var sel = el('select');
             if (!s.printers.length) { var o0 = el('option', '', s.error ? 'No printers' : 'Loading printers…'); sel.appendChild(o0); sel.disabled = true; }
             s.printers.forEach(function(pr) {
-                var kind = pr.kind === 'printhost' ? ' · print host' : pr.kind === 'connect' ? (pr.via === 'cloud' ? ' · cloud' : ' · connected') : pr.kind === 'snapmaker' ? ' · LAN' : '';
+                var kind = pr.kind === 'printhost' ? ' · print host' : pr.via === 'cloud' ? ' · cloud' : pr.kind === 'connect' ? ' · connected' : pr.kind === 'snapmaker' ? ' · LAN' : '';
                 var o = el('option', '', pr.name + (pr.model ? ' · ' + pr.model : '') + kind + (pr.online ? '' : ' (offline)'));
                 o.value = pr.id;
                 if (pr.id === s.sel) o.selected = true;
@@ -5377,7 +5377,7 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
                 if (p.kind === 'snapmaker') {
                     if (!acts) { acts = el('div', 'acts'); card.appendChild(acts); }
                     if (p.added_by === 'manual') acts.appendChild(smRemoveBtn(p));
-                    var cb = smConnectBtn(p, conn);
+                    var cb = p.via === 'cloud' ? null : smConnectBtn(p, conn);
                     if (cb) acts.appendChild(cb);
                 }
                 if (st) {

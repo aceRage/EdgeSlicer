@@ -149,6 +149,8 @@ struct Prepared
     // address (`lan`), so it goes there instead, over the LAN and as any LAN send; a text in `refusal` ends the send.
     std::shared_ptr<SnapmakerCloudRoute::Storage> cloud_storage;
     std::function<bool(std::string& refusal)>     lan_is_back;
+    // A Work List job through the account's own connection: where its file goes. Unset: the Device tab's (live_storage).
+    std::shared_ptr<SnapmakerCloudRoute::Storage> cloud_job_storage;
     // The printer preset's unload_filaments_at_end, for a Snapmaker tool changer. The flag cannot
     // ride in the G-code (the firmware refuses print_task_config commands while it is printing),
     // so it goes with the print start as END_UNLOAD_FILAMENT.

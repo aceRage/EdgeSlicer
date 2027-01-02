@@ -19,6 +19,7 @@
 #include "SelectMachine.hpp" // CloudTaskNozzleId
 #include "SkipObjects.hpp" // record_send
 #include "SpoolmanDialog.hpp" // deduct_after_send_async
+#include "U1AccountRows.hpp"
 #include "U1Printers.hpp"     // U1SendGate
 #include "Jobs/PrintJob.hpp" // PrintPrepareData
 #include "libslic3r/AppConfig.hpp" // DeviceInfo
@@ -746,16 +747,27 @@ static SnapmakerLan::Status status_for_send(const SnapmakerLan::Device& d)
     return st;
 }
 
-// Work List PR 12: the printer `serial` through the Device tab's Snapmaker cloud session, when that session
-// is this printer's now. Fills the name, what it says and its toolheads; `d` / `st` stand in for the LAN card's.
-static std::pair<int, std::string> prepare_cloud(const std::string& serial, Prepared& p, SnapmakerLan::Device& d, SnapmakerLan::Status& st)
+// Work List PR 12: the printer `serial` through the signed-in Snapmaker account, or the Device tab's own cloud session when
+// that is this printer's now. Fills the name, what it says and its toolheads; `d` / `st` stand in for the LAN card's.
+static std::pair<int, std::string> prepare_cloud(std::string serial, Prepared& p, SnapmakerLan::Device& d, SnapmakerLan::Status& st)
 {
+    const std::shared_ptr<SnapmakerAccount::Account> account = SnapmakerAccount::existing();
+    SnapmakerAccount::CloudPrinter                   printer;
+    std::shared_ptr<SnapmakerCloudRoute::Session>    session;
+    if (account && account->find(serial, printer)) {
+        session             = account->session_for(printer.serial);
+        serial              = printer.serial; // as its topics are named
+        p.cloud_job_storage = account->storage();
+        if (d.name.empty()) d.name = printer.name;
+    }
     if (d.name.empty()) d.name = SnapmakerCloudRoute::name_of(serial);
     const std::string name = d.name;
-    std::shared_ptr<SnapmakerCloudRoute::Session> session = SnapmakerCloudRoute::live_session();
-    if (!session || session->serial() != serial)
-        return { PREPARE_ROUTE_GONE, name + " cannot be reached: it does not answer on your network, and the Device tab is not connected to it "
-                                            "through the Snapmaker cloud. Select it there, or enter its address." };
+    if (!session) {
+        session = SnapmakerCloudRoute::live_session();
+        if (!session || session->serial() != serial)
+            return { PREPARE_ROUTE_GONE, name + " cannot be reached: it does not answer on your network, and the signed-in Snapmaker account does "
+                                                "not have it. Log in on the Device tab, or enter the printer's address." };
+    }
     const SnapmakerCloudRoute::State state = SnapmakerCloudRoute::read_state(*session, serial, 10000);
     if (!state.answered)
         return { 409, name + " did not answer through the Snapmaker cloud, so what it is doing is not known" };
@@ -796,6 +808,9 @@ static std::pair<int, std::string> prepare_snapmaker(const Request& req, PartPla
                                                      std::shared_ptr<Prepared>& out)
 {
     Plater* plater = wxGetApp().plater();
+    const std::string lan_only = U1AccountRows::needs_lan(req.printer);
+    if (!lan_only.empty())
+        return { 409, lan_only };
     SnapmakerLan::Device d;
     if (!SnapmakerLan::find(req.printer.substr(3), d))
         return { 404, "no such printer: " + req.printer };
@@ -1923,8 +1938,10 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
     if (kind == "snapmaker") {
         SnapmakerLan::Device d;
         const bool           card = SnapmakerLan::find(printer.substr(3), d);
-        if (!card && !req.allow_cloud)
-            return { 404, "no such printer: " + printer };
+        if (!card && !req.allow_cloud) {
+            const std::string lan_only = U1AccountRows::needs_lan(printer);
+            return lan_only.empty() ? std::pair<int, std::string>(404, "no such printer: " + printer) : std::pair<int, std::string>(409, lan_only);
+        }
         if (!same_printer) {
             const std::string why = GcodeArchive::reprint_target_refusal(recorded, recorded_kd, record_model, printer, kind,
                                                                          d.model, GcodeArchive::model_names());
@@ -2777,7 +2794,7 @@ static void run_host(std::shared_ptr<Prepared> p, Sink& sink)
 // account's own (U1AccountSend). False: nothing was sent, and the send goes on over the LAN.
 static bool run_snapmaker_cloud(std::shared_ptr<Prepared> p, Sink& sink, json& result, U1SendGate::Hold& hold)
 {
-    std::shared_ptr<SnapmakerCloudRoute::Storage> storage = p->cloud_storage;
+    std::shared_ptr<SnapmakerCloudRoute::Storage> storage = p->cloud_storage ? p->cloud_storage : p->cloud_job_storage;
     if (!storage) {
         auto stored = std::make_shared<std::shared_ptr<SnapmakerCloudRoute::Storage>>();
         if (on_main([stored]() { *stored = SnapmakerCloudRoute::live_storage(); })) storage = *stored;
@@ -2793,7 +2810,9 @@ static bool run_snapmaker_cloud(std::shared_ptr<Prepared> p, Sink& sink, json& r
     job.path           = p->upload.source_path.string();
     job.filename       = p->lan_filename;
     job.mapping_script = result.value("mapping_script", std::string());
-    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: sending " << (p->cloud_storage ? "a plate through the Snapmaker account" : "a Work List job through the Snapmaker cloud session");
+    BOOST_LOG_TRIVIAL(warning) << "RemoteSend: sending " << (p->cloud_storage     ? "a plate through the Snapmaker account" :
+                                                              p->cloud_job_storage ? "a Work List job through the Snapmaker account" :
+                                                                                     "a Work List job through the Snapmaker cloud session");
     SnapmakerCloudRoute::Limits  limits;
     SnapmakerCloudRoute::Options options;
     std::string                  refusal;
@@ -2816,6 +2835,8 @@ static bool run_snapmaker_cloud(std::shared_ptr<Prepared> p, Sink& sink, json& r
     // A start nobody confirmed, or one that was accepted and not seen printing yet: it may still be about to.
     if (out.start_in_doubt || (out.ok && options.start && out.printer_state != "printing" && out.printer_state != "paused"))
         hold.linger();
+    if (options.start && (out.ok || out.start_in_doubt) && (p->cloud_storage || p->cloud_job_storage))
+        U1AccountRows::board().started(p->cloud_serial);
     // Only once the start went out: a job that comes back to Waiting is sent again.
     if (options.start && (out.ok || out.start_in_doubt)) deduct_spoolman(p, result);
     if (!out.filename.empty()) result["filename"] = out.filename; // the job is followed by the printer's own name for it
@@ -3261,15 +3282,21 @@ void list_hosts(json& printers, int plate)
     wxGetApp().get_connect_host(connected);
     if (connected) {
         const std::string host  = connected->get_host();
+        // Which printer it is, the session knows best: several may be marked as connected.
         // Through the Snapmaker cloud the host is the cloud's MQTT broker
         // (a1pr8yczi3n0se.iot.us-west-1.amazonaws.com:8883), which named the card "Snapmaker
         // a1pr8y...amazonaws.com" and read as the printer's address. The card is named after the
         // printer the Device tab marked connected instead, and says "cloud" rather than an address.
         const bool        cloud = SnapmakerLan::is_cloud_host(host);
+        const std::string serial = cloud ? connected->get_sn() : std::string();
         DeviceInfo        which;
         bool              known = false;
         if (wxGetApp().app_config)
             for (const DeviceInfo& d : wxGetApp().app_config->get_devices()) {
+                if (!serial.empty()) {
+                    if (!known && boost::iequals(d.sn, serial)) { which = d; known = true; }
+                    continue;
+                }
                 if (!d.connected) continue;
                 const bool same_addr = !d.ip.empty() && host.compare(0, d.ip.size(), d.ip) == 0;
                 if (!known || same_addr) { which = d; known = true; }
@@ -3286,7 +3313,8 @@ void list_hosts(json& printers, int plate)
         if (!cloud) p["ip"] = SnapmakerLan::host_of(host);
         // The LAN card of the same printer, when it has one: /api/printers lets that card win while
         // it answers (RemoteAccess::api_printers), and the connect stays as the cloud fallback.
-        if (known && !which.sn.empty()) p["lan_id"] = "sm:" + which.sn;
+        if (!serial.empty()) p["lan_id"] = "sm:" + serial;
+        else if (known && !which.sn.empty()) p["lan_id"] = "sm:" + which.sn;
         p["online"]      = connected->check_sn_arrived();
         p["can_upload"]  = true;
         p["can_print"]   = dynamic_cast<Moonraker_Mqtt*>(connected.get()) != nullptr;

@@ -40,6 +40,7 @@
 #include "PrinterTimelapse.hpp"
 #include "SnapmakerCloudRoute.hpp"
 #include "SnapmakerLan.hpp"
+#include "U1AccountRows.hpp"
 #include "Selection.hpp"
 #include "Tab.hpp"
 #include "IMSlider.hpp"
@@ -2286,7 +2287,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_project_save()
     return r;
 }
 
-RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
+RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching, const std::string& account_word)
 {
     // `watching`: somebody is looking (the app, the hub page, the Printers tab - not the hub's own
     // background poll, which says watching=0 when nobody is). That is a request for an Elegoo
@@ -2294,9 +2295,12 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
     auto out      = std::make_shared<nlohmann::json>();
     auto targets  = std::make_shared<std::vector<RemoteControl::HostTarget>>();
     auto lan_name = std::make_shared<std::string>();
-    bool ok  = run_on_main([out, targets, lan_name, plate]() {
+    const U1AccountRows::Want want = U1AccountRows::want_of(account_word, watching);
+    auto account  = std::make_shared<std::shared_ptr<SnapmakerAccount::Account>>();
+    bool ok  = run_on_main([out, targets, lan_name, plate, want, account]() {
         nlohmann::json& j = *out;
         j["printers"]     = nlohmann::json::array();
+        if (want.rows) *account = SnapmakerAccount::current();
         *lan_name         = RemoteSend::lan_upload_name(plate);
         DeviceManager* dm = wxGetApp().getDeviceManager();
         // The printer preset's print host and the connected Snapmaker are printers too (RemoteSend).
@@ -2463,6 +2467,12 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
     });
     ApiResponse r;
     if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
+    // The U1s only the Snapmaker account leads to answer while the others are asked below.
+    const auto account_asked = std::chrono::steady_clock::now();
+    if (want.rows) {
+        U1AccountRows::board().ask(*account, want.ask);
+        (*out)["account"] = *account != nullptr && !(*account)->ended(); // for the hub: U1AccountRows::Reader
+    }
     // The Snapmakers on the LAN: listing them probes each one over HTTP (4 s timeout) when the
     // 4 s status cache is stale, so it belongs on this request thread, never on the GUI one - on
     // the GUI thread every Devices-page poll from the phone parked the window for the length of
@@ -2485,9 +2495,15 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
     // One card per printer: the Device tab's connect (often through the Snapmaker cloud) gives way
     // to the same printer's LAN card while that one answers.
     try { SnapmakerLan::prefer_lan((*out)["printers"]); } catch (...) {}
+    if (want.rows) {
+        if (want.ask == U1AccountRows::Ask::Look)
+            U1AccountRows::board().wait(2500 - (int) std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - account_asked).count());
+        try { U1AccountRows::add_rows((*out)["printers"], U1AccountRows::rows(U1AccountRows::board().printers())); } catch (...) {}
+    }
     // Work List PR 12: what the printer behind a Snapmaker cloud connect says about itself (row["cloud"]).
     try {
         for (nlohmann::json& p : (*out)["printers"]) SnapmakerCloudRoute::describe_row(p, watching);
+        U1AccountRows::fold_connect((*out)["printers"]);
     } catch (...) {}
     // Skip objects v1: every row carries skip_objects. The Moonraker rows have theirs by now; a
     // Bambu row left the push it was read with (P1), answered here because it may read the skip
@@ -3072,7 +3088,8 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
         // fresh, not busy, no error, and its last job still the one the plate confirmation saw. A
         // printer that changed in between is not sent to: the attempt fails, nothing left the PC.
         const std::string trigger = t.value("trigger", std::string("manual"));
-        BOOST_LOG_TRIVIAL(info) << "RemoteAccess: Work List send of job " << job_id << " (attempt " << attempt << ") on " << printer
+        BOOST_LOG_TRIVIAL(info) << "RemoteAccess: Work List send of job " << job_id << " (attempt " << attempt << ") on "
+                                << (printer.compare(0, 3, "sm:") == 0 ? std::string("a Snapmaker") : printer)
                                 << ", trigger " << trigger << (dry_run ? ", dry run" : "");
         // PR 8b: nothing the GUI is asked for during an automatic start may approve a question (any
         // dialog is answered with its do-nothing button and counted); a question that came up before
@@ -3094,7 +3111,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_worklist_dispatch(const std::string&
             WorkList::Block why = WorkList::Block::StatusUnknown;
             std::string     words;
             try {
-                const ApiResponse pr   = api_printers(-1, true);
+                const ApiResponse pr   = api_printers(-1, true, "known"); // never on a printer of the account
                 const json        rows = json::parse(pr.body, nullptr, false);
                 const WorkList::Time now = (WorkList::Time) std::time(nullptr);
                 if (rows.is_object() && rows.contains("printers") && rows["printers"].is_array())
@@ -5444,7 +5461,7 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             SdcpMonitor::note_subscribers(notify == "1");
             ElegooCc2Monitor::note_subscribers(notify == "1");
         }
-        return api_printers(num(query_param(query, "plate"), -1), query_param(query, "watching") != "0");
+        return api_printers(num(query_param(query, "plate"), -1), query_param(query, "watching") != "0", query_param(query, "account"));
     }
     // The timelapse list and pictures (the video itself is streamed by serve(), see there). The id
     // is a printer id like /control's, percent-decoded; the name is checked by RemoteTimelapse.

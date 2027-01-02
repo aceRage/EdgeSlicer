@@ -16,7 +16,10 @@
 #include "RemoteTimelapse.hpp"
 #include "SkipObjectsFetch.hpp"
 #include "SnapmakerLan.hpp"
+#include "U1AccountLink.hpp"
+#include "U1AccountRows.hpp"
 #include "U1LanLink.hpp"
+#include "U1Printers.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "slic3r/Utils/ElegooCanvas.hpp"
 #include "slic3r/Utils/ElegooSdcp.hpp"
@@ -658,6 +661,29 @@ static std::pair<int, std::string> prepare_host(const Request& req, const Action
     return { 200, "" };
 }
 
+// A U1 without an address here, through the signed-in Snapmaker account: gated by its last reading, as the LAN list's are.
+static std::pair<int, std::string> prepare_snapmaker_account(const Request& req, const ActionNames& a, const SnapmakerAccount::CloudPrinter& printer,
+                                                             std::shared_ptr<Prepared> p, std::shared_ptr<Prepared>& out)
+{
+    const auto account = SnapmakerAccount::current();
+    const auto session = account ? account->session_for(printer.serial) : nullptr;
+    if (!session) return { 409, "nobody is signed in to the Snapmaker account any more" };
+    p->kind         = "snapmaker";
+    p->printer_name = printer.name.empty() ? "Snapmaker U1" : printer.name;
+    U1AccountRows::Printer now;
+    if (U1AccountRows::board().find(req.printer, now)) {
+        if (!now.online) return { 409, p->printer_name + " is offline" };
+        if (now.fresh(U1AccountRows::FRESH_S) && !now.st.state.empty() && !klipper_allows(req.action, now.st.state)) {
+            const std::string what = req.action == "pause" ? "paused" : req.action == "resume" ? "resumed" : "stopped";
+            return { 409, p->printer_name + " cannot be " + what + " right now (it reports " + now.st.state + ")" };
+        }
+    }
+    p->account_link     = std::make_shared<U1AccountLink>("sm:" + printer.serial, p->printer_name, session);
+    p->moonraker_method = a.moonraker_method;
+    out                 = p;
+    return { 200, "" };
+}
+
 // A Snapmaker the LAN list knows (printer sm:<id>): Moonraker over the printer's own HTTP API,
 // gated by what the list's last probe saw. That probe runs off the GUI thread whenever the phone
 // lists printers, so this only reads it; a printer never probed is asked nothing here and the
@@ -665,6 +691,8 @@ static std::pair<int, std::string> prepare_host(const Request& req, const Action
 static std::pair<int, std::string> prepare_snapmaker_lan(const Request& req, const ActionNames& a, std::shared_ptr<Prepared> p,
                                                          std::shared_ptr<Prepared>& out)
 {
+    SnapmakerAccount::CloudPrinter printer;
+    if (U1AccountRows::only_account(req.printer, &printer)) return prepare_snapmaker_account(req, a, printer, p, out);
     SnapmakerLan::Device d;
     if (!SnapmakerLan::find(req.printer.substr(3), d)) return { 404, "no such printer: " + req.printer };
     p->kind         = "snapmaker";
@@ -926,6 +954,8 @@ static std::pair<int, std::string> prepare_setting_moonraker(const Request& req,
     DeviceControls::Caps caps;
     std::string          state;
     if (req.printer.compare(0, 3, "sm:") == 0) {
+        const std::string lan_only = U1AccountRows::needs_lan(req.printer);
+        if (!lan_only.empty()) return { 409, lan_only };
         SnapmakerLan::Device d;
         if (!SnapmakerLan::find(req.printer.substr(3), d)) return { 404, "no such printer: " + req.printer };
         p->kind         = "snapmaker";
@@ -1110,6 +1140,8 @@ static std::pair<int, std::string> prepare_filament_u1(const Request& req, std::
 {
     const bool load = req.action == "load_filament";
     if (!all_digits(req.slot)) return { 400, "slot is required (the toolhead, 0..3)" };
+    const std::string lan_only = U1AccountRows::needs_lan(req.printer);
+    if (!lan_only.empty()) return { 409, lan_only };
     SnapmakerLan::Device d;
     if (!SnapmakerLan::find(req.printer.substr(3), d)) return { 404, "no such printer: " + req.printer };
     p->kind         = "snapmaker";
@@ -1236,6 +1268,7 @@ Refusal resolve_target(const std::string& printer, SkipTarget& t)
     if (printer.empty() || printer.size() > 200) return refuse(404, "no_printer", "no such printer");
 
     if (printer.compare(0, 3, "sm:") == 0) {
+        if (U1AccountRows::only_account(printer)) return refuse(501, "unsupported", SkipObjects::Msg::NOT_ON_LAN);
         SnapmakerLan::Device d;
         if (!SnapmakerLan::find(printer.substr(3), d)) return refuse(404, "no_printer", "no such printer: " + printer);
         t.kind = "snapmaker";
@@ -1924,6 +1957,33 @@ static bool still_that_printer(const Prepared& p, std::string& error)
     return who == U1Page::Identity::Same || who == U1Page::Identity::Unknown;
 }
 
+// Through the Snapmaker account: one request, and no second way. No answer does not mean that the printer did nothing.
+static void run_account(const std::shared_ptr<Prepared>& p, Sink& sink)
+{
+    json result;
+    result["kind"]      = p->kind;
+    result["action"]    = p->action;
+    result["printer"]   = { { "id", p->printer_id }, { "name", p->printer_name } };
+    result["method"]    = p->moonraker_method;
+    result["transport"] = "account";
+    if (p->dry_run) {
+        result["dry_run"] = true;
+        sink.progress(99, "dry run: nothing was sent");
+        sink.done(true, "", result);
+        return;
+    }
+    sink.progress(40, "sending " + p->action + " to the printer through the Snapmaker account");
+    SnapmakerLan::Device d;
+    if (U1Printers::at_address(p->printer_id, d)) { // seen here since the click was checked
+        sink.done(false, p->printer_name + " is on your network now; nothing was sent, try again", result);
+        return;
+    }
+    const std::string error = U1AccountRows::tell(*p->account_link, p->printer_name, p->moonraker_method);
+    U1AccountRows::board().told(p->account_link->serial());
+    BOOST_LOG_TRIVIAL(info) << "RemoteControl: " << p->action << " through the Snapmaker account: " << (error.empty() ? "confirmed" : "not confirmed");
+    sink.done(error.empty(), error, result);
+}
+
 // A Snapmaker over Moonraker. The HTTP API the printer serves is the path both a connected printer
 // and one the PC has never connected to can use, so it is tried first; a printer reached only over
 // the Device tab's MQTT socket falls back to that socket's own printer.print.* method.
@@ -2087,6 +2147,7 @@ void run(std::shared_ptr<Prepared> p, Sink sink)
     try {
         if (p->kind == "bambu")       run_bambu(p, sink);
         else if (p->kind == "elegoo") run_elegoo(p, sink);
+        else if (p->account_link)     run_account(p, sink);
         else                          run_host(p, sink);
     } catch (const std::exception& e) {
         sink.done(false, std::string("the command failed: ") + e.what(), json::object());

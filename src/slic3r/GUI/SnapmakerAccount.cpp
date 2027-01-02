@@ -464,10 +464,26 @@ std::string Account::note(const Trouble& t)
     return words(t);
 }
 
+bool Account::claim_refresh(std::chrono::seconds older_than)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const Clock::time_point     now = Clock::now();
+    if (m_ended || m_refused || (m_listed && now - m_listed_at < older_than))
+        return false;
+    m_listed    = true;
+    m_listed_at = now;
+    return true;
+}
+
 Account::List Account::refresh()
 {
     if (ended())
         return list();
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_listed    = true;
+        m_listed_at = Clock::now();
+    }
     std::vector<CloudPrinter> printers;
     const Trouble             t = m_service.printers(printers);
     log_service("list of printers", 0, t);
@@ -1129,14 +1145,16 @@ std::shared_ptr<Account> current()
     return now;
 }
 
+std::shared_ptr<Account> existing()
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    return s_account && !s_account->ended() ? s_account : nullptr;
+}
+
 std::vector<CloudPrinter> cached_printers()
 {
-    std::shared_ptr<Account> account;
-    {
-        std::lock_guard<std::mutex> lock(s_mutex);
-        account = s_account;
-    }
-    return account && !account->ended() ? account->list().printers : std::vector<CloudPrinter>();
+    const std::shared_ptr<Account> account = existing();
+    return account ? account->list().printers : std::vector<CloudPrinter>();
 }
 
 void follow_sign_in()

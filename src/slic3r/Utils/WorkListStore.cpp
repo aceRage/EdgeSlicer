@@ -1213,6 +1213,19 @@ bool Store::wants_watching(Time now) const
     return false;
 }
 
+bool Store::follows_through_cloud(const json& rows) const
+{
+    if (!rows.is_array()) return false;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const Job& j : m_doc.jobs) {
+        if (j.state != State::Sending && j.state != State::Printing) continue;
+        const std::string& on = j.attempt.printer.empty() ? j.target_printer : j.attempt.printer;
+        for (const json& row : rows)
+            if (sval(row, "id") == on && sval(row, "route") == "cloud") return true;
+    }
+    return false;
+}
+
 // ---- PR 10: the hidden dispatcher ----------------------------------------------------------------------------
 
 bool Store::hidden_dispatcher_on() const

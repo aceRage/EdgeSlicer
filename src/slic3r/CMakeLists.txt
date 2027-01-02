@@ -761,6 +761,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SnapmakerLan.hpp
     GUI/U1AccountLink.cpp
     GUI/U1AccountLink.hpp
+    GUI/U1AccountRows.cpp
+    GUI/U1AccountRows.hpp
     GUI/U1AccountSend.cpp
     GUI/U1AccountSend.hpp
     GUI/U1DeviceTab.cpp

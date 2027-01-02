@@ -241,6 +241,9 @@ std::vector<Toolhead> toolheads_of(const nlohmann::json& status_obj);
 // by the LAN probe and the Snapmaker cloud route.
 std::string           status_query();
 void                  read_status(const nlohmann::json& status_obj, Status& s);
+// The fields of a printer row that say what the printer does: its state and job, the temperatures, what may be done to
+// the print now, and its error.
+void                  status_fields(nlohmann::json& row, const Status& s);
 // The `toolheads` of a printer row.
 nlohmann::json        toolheads_json(const std::vector<Toolhead>& heads);
 // Probes the printer, at most once every few seconds per device. Online/offline follows Presence:

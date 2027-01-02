@@ -356,6 +356,12 @@ TEST_CASE("printers monitor: Remove plan per kind of row", "[PrintersMonitor][re
     CHECK(cloud.stores().empty());
     CHECK(cloud.reason.find("Bambu Lab account") != std::string::npos);
 
+    // A U1 that only the Snapmaker account leads to: the same.
+    RemovalPlan account = removal_plan(json{ { "id", "sm:FAKE0001" }, { "kind", "snapmaker" }, { "via", "cloud" }, { "route", "cloud" } });
+    CHECK(account.mode == RemovalPlan::Mode::Explain);
+    CHECK(account.stores().empty());
+    CHECK(account.reason.find("Snapmaker account") != std::string::npos);
+
     // The preset's own host and the Device tab connection are explained, not removed.
     CHECK(removal_plan(json{ { "id", "host" }, { "kind", "printhost" } }).mode == RemovalPlan::Mode::Explain);
     CHECK(removal_plan(json{ { "id", "connect" }, { "kind", "connect" } }).mode == RemovalPlan::Mode::Explain);
@@ -502,6 +508,9 @@ TEST_CASE("printers monitor: the report leaves tombstoned printers out", "[Print
     REQUIRE(rows.size() == 2);
     CHECK(rows[0]["id"] == "ph:keep");
     CHECK(rows[1]["id"] == "ph:other");
+    // Its address was removed, not its place in the Snapmaker account.
+    json account = json::array({ json{ { "id", "sm:U1-8110026" }, { "kind", "snapmaker" }, { "route", "cloud" } } });
+    CHECK(filter_tombstoned(account, store) == 0);
     json none = json::array({ json{ { "id", "a" } } });
     CHECK(filter_tombstoned(none, json::object()) == 0);
     CHECK(none.size() == 1);

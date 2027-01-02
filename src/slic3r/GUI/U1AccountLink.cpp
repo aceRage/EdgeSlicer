@@ -2,7 +2,10 @@
 
 #include "I18N.hpp"
 
+#include <boost/log/trivial.hpp>
+
 #include <algorithm>
+#include <atomic>
 
 namespace Slic3r {
 namespace GUI {
@@ -43,6 +46,9 @@ Answer U1AccountLink::request(const std::string& method, const json& params, int
     case Sent::NoAnswer: return Answer::bad(Answer::Kind::Silent, why());
     case Sent::Answered: break;
     }
+    static std::atomic<bool> said { false };
+    if (method == "printer.objects.query" && !reply.contains("error") && !said.exchange(true))
+        BOOST_LOG_TRIVIAL(info) << "U1AccountLink: first reading for the Device page through the Snapmaker account";
     if (!reply.is_object() || !reply.contains("error"))
         return Answer::good(reply.is_object() && reply.contains("data") ? reply["data"] : json());
     const json& error   = reply["error"];

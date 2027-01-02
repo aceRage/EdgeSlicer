@@ -381,8 +381,6 @@ static bool        s_u1_ours_for_now { false }; // a send brought the tab to its
 static std::string s_u1_shown;                  // the printer the tab is on
 static bool        s_u1_reading { false };      // the account's printers are being asked for
 static std::string s_u1_account_drawn;
-static std::weak_ptr<SnapmakerAccount::Account> s_u1_read_of; // the account they were asked of last, and when
-static std::chrono::steady_clock::time_point    s_u1_read_at;
 
 struct U1AccountNow { U1DeviceTab::AccountState state; std::string trouble, sign; };
 static U1AccountNow u1_account_now()
@@ -418,7 +416,6 @@ static U1DeviceTab::Picker u1_picker(U1DeviceTab::AccountState account)
     std::string                  stored;
     try {
         rows = U1Printers::rows();
-        U1Printers::add_addresses(rows);
         stored = SnapmakerLan::stored_pick();
     } catch (const std::exception&) {
         BOOST_LOG_TRIVIAL(error) << "[DevicePage] the list of printers could not be read";
@@ -519,14 +516,9 @@ void PrinterWebView::read_u1_account(bool now)
     if (s_u1_reading || !u1_preset_selected())
         return;
     const std::shared_ptr<SnapmakerAccount::Account> account = SnapmakerAccount::current();
-    if (!account)
-        return;
-    const auto age = std::chrono::steady_clock::now() - s_u1_read_at;
-    if (!now && s_u1_read_of.lock() == account && (account->ended() || age < std::chrono::seconds(U1DeviceTab::LIST_KEEPS_S)))
+    if (!account || (!now && !account->claim_refresh(std::chrono::seconds(U1DeviceTab::LIST_KEEPS_S))))
         return;
     s_u1_reading = true;
-    s_u1_read_of = account;
-    s_u1_read_at = std::chrono::steady_clock::now();
     std::thread([account]() {
         try {
             account->refresh();

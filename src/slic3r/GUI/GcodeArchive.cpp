@@ -925,7 +925,8 @@ json archive_models(const std::vector<json>& records, const json& printer_rows, 
             if (!row.is_object()) continue;
             const std::string kind = row.value("kind", std::string());
             const std::string id   = row.value("id", std::string());
-            if (id.empty() || kind == "connect") continue;
+            // A reprint goes over the LAN: not to a U1 that only the Snapmaker account leads to.
+            if (id.empty() || kind == "connect" || row.value("route", std::string()) == "cloud") continue;
             const std::string canonical = canonical_model(row.value("model", std::string()), names);
             if (canonical.empty()) continue;
             json& list = targets[model_key(canonical)];

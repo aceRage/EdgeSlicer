@@ -12,6 +12,7 @@
 
 namespace Slic3r {
 namespace GUI {
+namespace U1AccountRows { struct Printer; }
 
 // The printer event watcher (P4 of docs/superpowers/specs/2026-09-03-phone-mobile-capabilities-research.md).
 //
@@ -111,6 +112,9 @@ inline bool is_user_cancel_code(const std::string& code)
         return is_user_cancel_number((long long) std::strtoull(c.c_str(), nullptr, 10));
     return false;
 }
+
+// A Snapmaker U1 that only the Snapmaker account leads to, as its last reading has it.
+PrinterState state_of(const U1AccountRows::Printer& printer);
 
 struct Snapshot
 {
