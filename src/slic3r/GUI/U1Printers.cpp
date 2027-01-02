@@ -1,0 +1,201 @@
+#include "U1Printers.hpp"
+
+#include "I18N.hpp"
+#include "GUI.hpp"
+#include "../Utils/PrintHostDevices.hpp"
+#include "FilamentColorUtils.hpp"
+#include "libslic3r/NozzleSync.hpp"
+
+#include <algorithm>
+#include <map>
+#include <mutex>
+
+namespace Slic3r {
+namespace GUI {
+namespace U1Printers {
+
+std::vector<Row> from_lan(const std::vector<SnapmakerLan::Device>& devices)
+{
+    std::vector<Row> out;
+    for (const SnapmakerLan::Device& d : devices) {
+        if (d.id.empty() || std::any_of(out.begin(), out.end(), [&d](const Row& r) { return r.serial == d.id; }))
+            continue;
+        Row r;
+        r.id     = "sm:" + d.id;
+        r.serial = d.id;
+        r.name   = d.name.empty() ? SnapmakerLan::address_of(d) : d.name;
+        r.ways   = WAY_LAN;
+        r.lan    = d;
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+std::vector<Row> rows()
+{
+    std::vector<Row> out = from_lan(SnapmakerLan::by_ip_devices());
+    for (Row& r : out) {
+        SnapmakerLan::Status st;
+        if (SnapmakerLan::cached_status(r.lan, st))
+            r.presence = st.online ? Presence::Online : Presence::Offline;
+    }
+    return out;
+}
+
+const Row* find(const std::vector<Row>& rows, const std::string& id)
+{
+    const auto it = std::find_if(rows.begin(), rows.end(), [&id](const Row& r) { return r.id == id; });
+    return it == rows.end() ? nullptr : &*it;
+}
+
+std::vector<std::string> labels(const std::vector<Row>& rows)
+{
+    static const char* const DOT = " \xC2\xB7 ";
+    std::vector<std::string> out;
+    for (const Row& r : rows) {
+        std::string l = r.name;
+        if (std::count_if(rows.begin(), rows.end(), [&r](const Row& o) { return o.name == r.name; }) > 1)
+            l += " (" + r.serial + ")";
+        std::string ways;
+        if (r.ways & WAY_LAN)
+            ways = _u8L("LAN");
+        if (r.ways & WAY_ACCOUNT)
+            ways += (ways.empty() ? "" : " + ") + _u8L("Snapmaker account");
+        if (!ways.empty())
+            l += DOT + ways;
+        if (r.presence == Presence::Offline)
+            l += DOT + _u8L("Offline");
+        out.push_back(std::move(l));
+    }
+    return out;
+}
+
+int preselect(const std::vector<Row>& rows, const std::string& pick, const std::string& last_sent, bool* by_presence)
+{
+    if (by_presence)
+        *by_presence = false;
+    for (const std::string& id : { pick, last_sent })
+        if (const Row* r = id.empty() ? nullptr : find(rows, id))
+            return int(r - rows.data());
+    if (by_presence)
+        *by_presence = !rows.empty();
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].presence == Presence::Online)
+            return int(i);
+    return rows.empty() ? -1 : 0;
+}
+
+Route route_for(const Row& row, bool lan_answers, AccountUse account)
+{
+    Route route;
+    if ((row.ways & WAY_LAN) && lan_answers) {
+        route.via = Route::Via::Lan;
+        route.lan = row.lan;
+    } else if ((row.ways & WAY_ACCOUNT) && (!(row.ways & WAY_LAN) || account == AccountUse::PersonChose))
+        route.via = Route::Via::Account;
+    return route;
+}
+
+bool picked_on_lan(const std::string& printer_model, SnapmakerLan::Device& out)
+{
+    return PrintHostDevices::is_snapmaker_u1_model(printer_model) && SnapmakerLan::by_ip_find(SnapmakerLan::by_ip_pick(), out);
+}
+
+std::string multiace_host_key()
+{
+    SnapmakerLan::Device picked;
+    return SnapmakerLan::by_ip_find(SnapmakerLan::by_ip_pick(), picked) ? "host_" + picked.id : std::string("host");
+}
+
+std::vector<FilamentData> machine_filaments(const std::vector<SnapmakerLan::Toolhead>& heads)
+{
+    std::vector<FilamentData> out;
+    for (const SnapmakerLan::Toolhead& h : heads) {
+        FilamentData f;
+        f.m_index = (unsigned) std::max(0, h.index);
+        f.m_type  = h.loaded && !h.type.empty() ? h.type : std::string("NONE");
+        if (!is_none_filament(f)) {
+            f.m_vendor = h.vendor;
+            f.m_name   = h.sub_type == "Support" ? h.vendor + " Support For " + h.type : h.vendor + " " + h.type;
+            if (h.sub_type != "Support" && h.sub_type != "NONE" && !h.sub_type.empty())
+                f.m_name += " " + h.sub_type;
+            const std::string color = FilamentColorUtils::NormalizeHexColor(h.color, "#FFFFFF");
+            f.m_color               = FilamentColor::FromColors({ color }, FilamentColorMode::Segment, color);
+        }
+        out.push_back(std::move(f));
+    }
+    return out;
+}
+
+std::vector<std::string> nozzle_diameters(const std::vector<SnapmakerLan::Toolhead>& heads)
+{
+    std::vector<std::string> out;
+    bool                     any = false;
+    for (const SnapmakerLan::Toolhead& h : heads) {
+        out.push_back(h.nozzle > 0 ? NozzleSync::variant_name(h.nozzle) : std::string());
+        any |= h.nozzle > 0;
+    }
+    return any ? out : std::vector<std::string>();
+}
+
+} // namespace U1Printers
+
+namespace U1SendGate {
+
+using Clock = std::chrono::steady_clock;
+
+struct Slot
+{
+    bool              sending { false };
+    Clock::time_point until {}; // closed until then, after a start nobody confirmed
+};
+
+static std::mutex                         s_mutex;
+static std::map<std::string, Slot>        s_slots;
+static std::function<Clock::time_point()> s_now;
+
+static Clock::time_point now() { return s_now ? s_now() : Clock::now(); }
+
+static bool closed(const std::string& serial)
+{
+    const auto it = s_slots.find(serial);
+    return it != s_slots.end() && (it->second.sending || now() < it->second.until);
+}
+
+std::unique_ptr<Hold> take(const std::string& serial)
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    if (!serial.empty()) {
+        if (closed(serial))
+            return nullptr;
+        s_slots[serial] = { true, {} };
+    }
+    return std::make_unique<Hold>(serial);
+}
+
+bool held(const std::string& serial)
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    return closed(serial);
+}
+
+Hold::~Hold()
+{
+    if (m_serial.empty())
+        return;
+    std::lock_guard<std::mutex> lock(s_mutex);
+    if (m_linger)
+        s_slots[m_serial] = { false, now() + std::chrono::seconds(IN_DOUBT_S) };
+    else
+        s_slots.erase(m_serial);
+}
+
+void set_clock(std::function<Clock::time_point()> clock)
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    s_now = std::move(clock);
+}
+
+} // namespace U1SendGate
+} // namespace GUI
+} // namespace Slic3r

@@ -648,12 +648,15 @@ void PrintHostSendDialog::build_device_ui()
         if (!m_preselect_id.empty() && d.id == m_preselect_id)
             sel = (int) i;
     }
-    auto* label_device = new wxStaticText(this, wxID_ANY, _L("Printer") + ":");
-    content_sizer->Add(label_device);
+    if (const wxArrayString own = device_labels(); own.size() == names.size())
+        names = own;
+    m_label_devices = new wxStaticText(this, wxID_ANY, _L("Printer") + ":");
+    content_sizer->Add(m_label_devices);
     m_combo_devices = new wxComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, names, wxCB_READONLY);
     m_combo_devices->SetSelection(sel);
     m_device_sel = sel;
     content_sizer->Add(m_combo_devices, 0, wxEXPAND | wxBOTTOM, VERT_SPACING);
+    add_below_devices();
 
     m_device_note = new wxStaticText(this, wxID_ANY, wxEmptyString);
     m_device_note->Wrap(note_wrap_width());
@@ -1722,6 +1725,7 @@ void PrintHostSendDialog::init()
                                       "default; this box changes it for this print only."));
         content_sizer->Add(m_check_unload, 0, wxBOTTOM, VERT_SPACING);
     }
+    add_print_options();
     
     if (combo_groups != nullptr) {
         // Repetier specific: Show a selection of file groups.

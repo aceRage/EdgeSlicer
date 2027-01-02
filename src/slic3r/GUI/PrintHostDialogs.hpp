@@ -124,6 +124,11 @@ protected:
     // Builds the device row and the mapping table into content_sizer. Called from init() before
     // the file name, so the target is the first thing read and the first thing tabbed to.
     void build_device_ui();
+    // For a dialog with a list of its own (U1LanSendDialog): the rows' texts (empty: name and address), what it adds
+    // right under the list, and its print options, added beside "Unload filaments after print".
+    virtual wxArrayString device_labels() const { return {}; }
+    virtual void          add_below_devices() {}
+    virtual void          add_print_options() {}
     // Asks the picked device what is loaded and rebuilds the mapping table. Every host but
     // CrealityPrint: blocking, with a busy cursor and a short timeout - the same shape as the
     // devices dialog's Test button. CrealityPrint: on a worker (its /info + boxsInfo pair can take
@@ -217,6 +222,7 @@ protected:
     int                                   m_device_sel { -1 };
     PrintHostDevices::Status              m_device_status;
     std::vector<SendPlateFilament>        m_plate_filaments;
+    wxStaticText*                         m_label_devices { nullptr };
     wxComboBox*                           m_combo_devices { nullptr };
     wxStaticText*                         m_device_note { nullptr };
     wxWindow*                             m_mapping_panel { nullptr };

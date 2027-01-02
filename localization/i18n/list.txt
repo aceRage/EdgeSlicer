@@ -484,3 +484,4 @@ src/libslic3r/PrimeIntoModel.cpp
 src/slic3r/GUI/PluginPageTabs.cpp
 src/slic3r/plugin/host/PluginHostUi.cpp
 src/slic3r/GUI/U1LanSend.cpp
+src/slic3r/GUI/U1Printers.cpp

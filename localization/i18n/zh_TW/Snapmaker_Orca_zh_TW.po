@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:16-0600\n"
+"POT-Creation-Date: 2027-01-01 18:48-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -15346,6 +15346,10 @@ msgstr "與牆相同"
 msgid "Same as the ironed surface"
 msgstr "與熨燙表面相同"
 
+#, boost-format
+msgid "\"%1%\" did not report its toolheads."
+msgstr ""
+
 msgid "Click to collapse / expand"
 msgstr "點擊以摺疊 / 展開"
 
@@ -15852,6 +15856,11 @@ msgid ""
 msgstr "從 multiACE 讀取：以列印設備上裝載的料盤填入線材"
 
 msgid ""
+"No filaments detected on the printer. Please preload the filaments before "
+"syncing."
+msgstr "列印設備上未偵測到線材。請先裝載線材後再同步。"
+
+msgid ""
 "No printer is connected. Please connect your U1 from the Device page before "
 "syncing."
 msgstr "未連線列印設備。請先在「設備」頁面連線您的 U1 後再同步。"
@@ -15863,11 +15872,6 @@ msgid ""
 "The connected printer is not U1. Unable to sync filament information. Please "
 "switch to U1 and try again."
 msgstr "已連線的列印設備不是 U1。無法同步線材資訊。請切換到 U1 後再試一次。"
-
-msgid ""
-"No filaments detected on the printer. Please preload the filaments before "
-"syncing."
-msgstr "列印設備上未偵測到線材。請先裝載線材後再同步。"
 
 msgid ""
 "This printer has no address yet. Add one in its connection settings, then "
@@ -57001,22 +57005,63 @@ msgstr ""
 msgid "\"%1%\" does not say what it is doing, so no print is started on it."
 msgstr ""
 
-msgid "Nothing was sent."
+#, boost-format
+msgid "A print is already being sent to \"%1%\"."
 msgstr ""
 
-#, boost-format
-msgid "\"%1%\" did not report its toolheads."
+msgid "Nothing was sent."
 msgstr ""
 
 msgid "The file was uploaded, but the print was not started."
 msgstr ""
 
 #, boost-format
+msgid ""
+"\"%1%\" did not confirm the start of the print. Look at the printer before "
+"sending again: it may have taken the file."
+msgstr ""
+
+#, boost-format
 msgid "\"%1%\" answers."
+msgstr ""
+
+msgid "Snapmaker account (Snapmaker's print dialog)"
+msgstr ""
+
+msgid "Print Preferences"
+msgstr ""
+
+msgid "Auto Leveling"
+msgstr ""
+
+msgid "The printer measures the bed before this print."
+msgstr ""
+
+msgid "Flow Calibration"
+msgstr ""
+
+msgid ""
+"The printer calibrates the flow of the toolheads this print uses before it "
+"starts."
+msgstr ""
+
+msgid "The printer records a time-lapse of this print with its camera."
+msgstr ""
+
+msgid "Send to a Snapmaker U1"
+msgstr ""
+
+msgid ""
+"Snapmaker's print dialog opens next. It prints to the printer its page on "
+"the Device tab shows."
 msgstr ""
 
 #, boost-format
 msgid "Send to \"%1%\" (%2%)"
+msgstr ""
+
+#, boost-format
+msgid "To %1%, over your network."
 msgstr ""
 
 msgid ""

@@ -31,6 +31,8 @@ public:
         bool        login { false };
         bool        refuse_mapping { false }; // SET_PRINT_EXTRUDER_MAP answers 400
         std::vector<double> nozzles { 0.4, 0.4, 0.4, 0.4 };
+        unsigned    start_answer { 200 }; // /printer/print/start: this status; 0 = the connection ends without an answer
+        bool        start_prints { true }; // whether it prints, whatever it answered
     };
 
     FakeU1Server() : FakeU1Server(Setup()) {} // not a default argument: clang refuses a nested struct with initializers there
@@ -141,10 +143,13 @@ private:
             return { 200, json{ { "result", "ok" } }.dump() };
         }
         if (method == "POST" && path == "/printer/print/start") {
-            m_setup.file  = query_value(target, "filename");
-            m_setup.state = "printing";
-            m_actions.push_back("start " + m_setup.file);
-            return { 200, json{ { "result", "ok" } }.dump() };
+            const std::string name = query_value(target, "filename");
+            m_actions.push_back("start " + name);
+            if (m_setup.start_prints) {
+                m_setup.file  = name;
+                m_setup.state = "printing";
+            }
+            return { m_setup.start_answer, json{ { "result", "ok" } }.dump() };
         }
         return { 404, json{ { "error", { { "code", 404 }, { "message", "Not Found" } } } }.dump() };
     }
@@ -173,6 +178,8 @@ private:
             if (ec)
                 continue;
             const auto reply = answer(std::string(parser.get().method_string()), std::string(parser.get().target()), parser.get().body());
+            if (reply.first == 0)
+                continue;
             http::response<http::string_body> response { http::status(reply.first), parser.get().version() };
             response.set(http::field::content_type, "application/json");
             response.keep_alive(false);
