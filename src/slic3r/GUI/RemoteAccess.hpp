@@ -233,7 +233,8 @@ private:
     ApiResponse api_object_duplicate(const std::string& form_body);
     ApiResponse api_project_save();
     // watching=false: the hub's own background poll while nobody looks (ElegooSdcpMonitor::note_watching).
-    ApiResponse api_printers(int plate = -1, bool watching = true);
+    // `account`: what may be asked of the printers only the Snapmaker account leads to (U1AccountRows::want_of).
+    ApiResponse api_printers(int plate = -1, bool watching = true, const std::string& account = {});
     ApiResponse api_snapmaker_devices();
     ApiResponse api_snapmaker_add(const std::string& ip, int port);
     ApiResponse api_snapmaker_remove(const std::string& id);

@@ -238,6 +238,13 @@ RemovalPlan removal_plan(const json& row)
         plan.tombstone    = true;
         return plan;
     }
+    if (id.compare(0, 3, "sm:") == 0 && str_field(row, "route") == "cloud") {
+        plan.hub_row     = false;
+        plan.reason_kind = "snapmaker_account";
+        plan.reason  = "This printer is bound to your Snapmaker account, which is where the list comes from. Unbind it "
+                       "in the Snapmaker app to remove it.";
+        return plan;
+    }
     if (id.compare(0, 3, "sm:") == 0) {
         plan.mode               = RemovalPlan::Mode::Remove;
         plan.reason_kind        = "lan_snapmaker";
@@ -338,7 +345,9 @@ int filter_tombstoned(json& printers, const json& store)
         const std::string id = str_field(p, "id");
         // The address only counts for a LAN Snapmaker: that is what its discovery keys on.
         const std::string ip = id.compare(0, 3, "sm:") == 0 ? str_field(p, "ip") : std::string();
-        if (!id.empty() && tombstoned(store, id, ip)) { ++gone; continue; }
+        // Removed was its address; the account still has the printer.
+        const bool account = id.compare(0, 3, "sm:") == 0 && str_field(p, "route") == "cloud";
+        if (!id.empty() && !account && tombstoned(store, id, ip)) { ++gone; continue; }
         kept.push_back(std::move(p));
     }
     printers = std::move(kept);

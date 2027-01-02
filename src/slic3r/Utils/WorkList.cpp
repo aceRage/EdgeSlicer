@@ -260,6 +260,17 @@ static bool id_chars(const std::string& s, size_t from, const char* extra);
 void apply_cloud_routes(json& rows)
 {
     if (!rows.is_array()) return;
+    // A card that took the connect row in (U1AccountRows::fold_connect): the same two rows again, the connection with
+    // the window and the age of its card.
+    for (size_t i = 0, n = rows.size(); i < n; ++i) {
+        if (!rows[i].is_object() || !rows[i].contains("cloud_connect")) continue;
+        json connect = rows[i]["cloud_connect"];
+        rows[i].erase("cloud_connect");
+        if (!connect.is_object()) continue;
+        for (const char* k : { "instance", "stale", "age_s", "seen_at", "configured" })
+            if (rows[i].contains(k)) connect[k] = rows[i][k];
+        rows.push_back(std::move(connect));
+    }
     auto stale = [](const json& r) { return r.contains("stale") && !(r["stale"].is_boolean() && !r["stale"].get<bool>()); };
     for (size_t i = 0; i < rows.size(); ++i) {
         const json connect = rows[i];
@@ -289,7 +300,7 @@ void apply_cloud_routes(json& rows)
         } else {
             rows[i] = row;
         }
-        return; // the hub has one connect row
+        return; // one window has such a session
     }
 }
 

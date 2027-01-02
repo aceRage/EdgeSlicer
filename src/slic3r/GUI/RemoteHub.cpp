@@ -20,6 +20,7 @@
 #include "HubPushOwner.hpp"
 #include "GcodeArchive.hpp" // normalize_printer: the Reprint list's printer names
 #include "SnapmakerLan.hpp" // the LAN cards a "connect" record may belong to
+#include "U1AccountRows.hpp" // which window reads the Snapmaker account's printers
 #include "SkipObjects.hpp" // PAIR_FEATURE: skip objects v1
 #include "PrinterRowsBridge.hpp" // remove_files: the phone's Remove with no slicer window open
 #include "slic3r/Utils/PrintHostDevices.hpp" // derived cameras: a print host's type and saved API key / check code
@@ -2685,6 +2686,18 @@ Testing::MergedPrinterRow Testing::merge_printer_row(const std::string& cached_r
             out.keep_cached = true;
             return out;
         }
+        // A Snapmaker with an address is read there, whatever a window that has not heard of it yet says.
+        if (cached_fresh && cached_instance != incoming_instance && cached.value("via", std::string()) == "lan" &&
+            incoming.value("route", std::string()) == "cloud") {
+            out.keep_cached = true;
+            return out;
+        }
+        // The card of a U1 that is silent on the network carries the cloud session of the window that has one.
+        if (cached_fresh && cached_instance != incoming_instance && cached.contains("cloud_connect") &&
+            !incoming.contains("cloud_connect") && !incoming.value("online", false)) {
+            out.keep_cached = true;
+            return out;
+        }
         // A Bambu printer's camera (derived cameras, PR 2): only the window holding the printer's
         // MQTT session knows its LAN liveview, and the address the printer reports itself. Another
         // window's row has neither, so the last known ones are carried, as the last AMS reading is.
@@ -3660,6 +3673,15 @@ std::set<std::string> Testing::derived_watched_in_go2rtc(const std::map<std::str
 
 // hub.log names a printer by a short prefix of its id only (never its address).
 static std::string log_id(const std::string& id) { return id.substr(0, std::min<size_t>(id.size(), 6)) + (id.size() > 6 ? "..." : ""); }
+// The same for a request path: ".../printers/<id>/rule".
+static std::string log_path(const std::string& path)
+{
+    const size_t at = path.find("/printers/");
+    if (at == std::string::npos) return path;
+    const size_t id  = at + 10;
+    const size_t end = std::min(path.find('/', id), path.size());
+    return path.substr(0, id) + log_id(path.substr(id, end - id)) + path.substr(end);
+}
 
 std::string Testing::derived_camera_log(const DerivedCamera& c, const std::string& outcome)
 {
@@ -5128,6 +5150,7 @@ private:
     // background poll tells the instances watching=0 otherwise, so an Elegoo printer's CANVAS is only
     // read while a person can see it (ElegooSdcpMonitor).
     std::atomic<long long>         m_watch_ms { 0 };
+    U1AccountRows::Reader          m_account_reader; // poll_printers only
     std::atomic<bool>              m_streams_dirty { false };  // a Stream-tab save not synced yet
     std::atomic<bool>              m_streams_worker { false }; // the sync worker is running
     int                            m_webrtc_port { 0 };          // go2rtc's WebRTC media port (0 = WebRTC off)
@@ -5584,7 +5607,7 @@ void HubServer::accept_event(json& event)
     if (deliver_it && HubPushOwner::claimable_kind(p.value("kind", std::string())) && !printer_id.empty() && RemoteNotify::has_destinations()) {
         deliver_it = push_owner().claim(printer_id);
         if (!deliver_it)
-            BOOST_LOG_TRIVIAL(info) << "RemoteHub: event " << id << " on " << printer_id
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: event " << id << " on " << log_id(printer_id)
                                     << " stored, not sent: another EdgeSlicer hub on this PC sends that printer's notifications";
     }
     if (deliver_it) RemoteNotify::deliver(e); // queued; this thread never waits on a relay
@@ -5593,7 +5616,7 @@ void HubServer::accept_event(json& event)
     if (deliver_it && (sev == "warning" || sev == "error" || e["kind"] == "finished"))
         if (BalloonFn show = balloon_fn()) show(title, text, sev);
     BOOST_LOG_TRIVIAL(info) << "RemoteHub: event " << id << " " << e["kind"].get<std::string>() << " on "
-                            << p.value("id", std::string()) << ": " << title;
+                            << log_id(p.value("id", std::string())) << ": " << title;
 }
 
 json HubServer::events_json(int since)
@@ -5677,6 +5700,8 @@ static long long now_millis()
                std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+static json worklist_rows(json rows); // below
+
 // One round of the poll: ask each live instance for its printers, merge what comes back into the
 // cache and write it down. Runs on the hub's own loop thread, never on a request; an instance that
 // is slicing may take a moment to answer and nothing here may hold m_mutex across that.
@@ -5685,7 +5710,8 @@ void HubServer::poll_printers()
     const std::vector<Instance> live = instances(false);
     const long long             seen = m_watch_ms.load();
     // Work List PR 5: a job being sent or printing keeps the rows watched, so its end is seen.
-    const bool                  watched = (seen != 0 && now_millis() - seen < 45000) || worklist_watching();
+    const bool                  looked  = seen != 0 && now_millis() - seen < 45000;
+    const bool                  watched = looked || worklist_watching();
     // Whether a notification would go anywhere (a destination, a browser, the app): an Elegoo printer's
     // print is then watched to its end even with nobody looking (ElegooSdcpMonitor).
     bool notify = false;
@@ -5693,6 +5719,15 @@ void HubServer::poll_printers()
     // What the live windows say is set up in the slicer, this round (see m_configured). Judged only
     // when every live window answered with its list: one that is still starting, busy past the
     // timeout or too old to send `configured` could be the one that knows a printer.
+    // The printers of the Snapmaker account are read through the internet: for somebody who looks, and, if a phone is to be
+    // told or the Work List waits for its end, while a print is known to run. An armed automatic job is no reason: those
+    // never start that way.
+    bool follow = notify;
+    if (!looked && !follow && m_worklist) follow = m_worklist->follows_through_cloud(worklist_rows(printers_json()));
+    std::vector<long> pids;
+    for (const Instance& inst : live)
+        if (inst.port > 0) pids.push_back(inst.pid);
+    m_account_reader.begin(pids);
     std::set<std::string> round_configured, round_unsure;
     bool                  round_complete = !live.empty();
     const long long       round_started  = now_millis();
@@ -5702,7 +5737,7 @@ void HubServer::poll_printers()
         std::string body;
         int         status = 0;
         Http::get("http://127.0.0.1:" + std::to_string(inst.port) + "/api/printers?watching=" + (watched ? "1" : "0") +
-                  "&notify=" + (notify ? "1" : "0"))
+                  "&notify=" + (notify ? "1" : "0") + "&account=" + m_account_reader.word(inst.pid, inst.dispatcher, looked, follow))
             .timeout_connect(1).timeout_max(10)
             .on_complete([&](std::string b, unsigned s) { status = (int) s; body = b; })
             .on_error([&](std::string, std::string, unsigned) {})
@@ -5711,6 +5746,7 @@ void HubServer::poll_printers()
         json rows;
         try { rows = json::parse(body); } catch (...) { round_complete = false; continue; }
         if (!rows.is_object() || !rows.contains("printers") || !rows["printers"].is_array()) { round_complete = false; continue; }
+        if (rows.contains("account") && rows["account"].is_boolean()) m_account_reader.said(inst.pid, rows["account"].get<bool>());
         if (s_private_hub) {
             std::lock_guard<std::mutex> lock(m_mutex);
             PrivateHubRules::add_rows(rows, m_made_up, now_millis() / 1000);
@@ -9175,7 +9211,7 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
             const std::string id = percent_decode(route.id);
             out = m_worklist->set_rule(id, b, printer_row(id), "desktop", now);
             if (out.status == 200)
-                BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start " << (out.body.value("auto_start", false) ? "ON" : "off") << " for " << id;
+                BOOST_LOG_TRIVIAL(warning) << "RemoteHub: Work List automatic start " << (out.body.value("auto_start", false) ? "ON" : "off") << " for " << log_id(id);
             break;
         }
         case WorkList::Route::Kind::Resume: out = m_worklist->resume_lane(percent_decode(route.id), b, "desktop"); break;
@@ -9200,8 +9236,8 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
         case WorkList::Route::Kind::Printed: out = m_worklist->printed(route.id, b, now); break;
         default: respond_json(client, 404, json_error("not found")); return;
         }
-        if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << r.path << " -> rev " << out.body.value("rev", 0LL);
-        else BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << r.path << " refused: " << out.status << " " << out.body.value("code", std::string());
+        if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << log_path(r.path) << " -> rev " << out.body.value("rev", 0LL);
+        else BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List " << log_path(r.path) << " refused: " << out.status << " " << out.body.value("code", std::string());
     }
     respond_json(client, out.status, out.body.dump());
 }
@@ -9255,7 +9291,7 @@ void HubServer::handle_worklist_phone(tcp::socket& client, Request& r, const std
 {
     const WorkList::Phone::Gate gate = WorkList::Phone::route(r.method, rest);
     if (gate.status != 200) {
-        BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.method << " /worklist" << rest << " refused: " << gate.status << " " << gate.code;
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.method << " /worklist" << log_path(rest) << " refused: " << gate.status << " " << gate.code;
         respond_json(client, gate.status, json{ { "error", gate.text }, { "code", gate.code } }.dump());
         return;
     }
@@ -9312,8 +9348,8 @@ void HubServer::handle_worklist_phone(tcp::socket& client, Request& r, const std
             break;
         default: respond_json(client, 404, json{ { "error", "No such Work List route." }, { "code", "not_found" } }.dump()); return;
         }
-        if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.path.substr(r.path.find("/worklist")) << " -> rev " << out.body.value("rev", 0LL);
-        else BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << r.path.substr(r.path.find("/worklist")) << " refused: " << out.status << " " << out.body.value("code", std::string());
+        if (out.status == 200) BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << log_path(r.path.substr(r.path.find("/worklist"))) << " -> rev " << out.body.value("rev", 0LL);
+        else BOOST_LOG_TRIVIAL(info) << "RemoteHub: Work List (phone) " << log_path(r.path.substr(r.path.find("/worklist"))) << " refused: " << out.status << " " << out.body.value("code", std::string());
     }
     // A stale rev answers the current list: the phone's view of it.
     if (out.body.is_object() && out.body.contains("list") && out.body["list"].is_object())

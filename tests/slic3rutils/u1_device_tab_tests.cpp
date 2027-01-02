@@ -359,7 +359,6 @@ TEST_CASE("U1 Device tab: what else follows the printer shown", "[U1DeviceTab]")
     Lists::add("FAKE0002", 80); // seen on the network, and in the account
 
     std::vector<U1Printers::Row> rows = U1Printers::rows();
-    U1Printers::add_addresses(rows);
     REQUIRE(rows.size() == 2);
     const U1Printers::Row* const garage = U1Printers::find(rows, "sm:FAKE0001");
     const U1Printers::Row* const attic  = U1Printers::find(rows, "sm:FAKE0002");

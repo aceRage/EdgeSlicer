@@ -8,6 +8,7 @@
 #include "RemoteAccess.hpp"
 #include "RemoteControl.hpp"
 #include "SnapmakerLan.hpp"
+#include "U1AccountRows.hpp"
 #include "Printer/PrinterFileSystem.h"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/AppConfig.hpp"
@@ -220,6 +221,8 @@ bool resolve(const std::string& printer, Target& t, Answer& why)
     if (printer.empty() || printer.size() > 200) { why = fail(404, "no_printer", "no such printer"); return false; }
 
     if (printer.compare(0, 3, "sm:") == 0) {
+        const std::string lan_only = U1AccountRows::needs_lan(printer);
+        if (!lan_only.empty()) { why = fail(501, "unsupported", lan_only); return false; }
         SnapmakerLan::Device d;
         if (!SnapmakerLan::find(printer.substr(3), d)) { why = fail(404, "no_printer", "no such printer: " + printer); return false; }
         t.kind      = Target::Moonraker;

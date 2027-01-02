@@ -44,8 +44,8 @@ std::vector<Row> from_lan(const std::vector<SnapmakerLan::Device>& devices);
 void             join_account(std::vector<Row>& rows, const std::vector<SnapmakerAccount::CloudPrinter>& printers);
 // What its address said. A printer that is silent there but online in the account is not "offline".
 void             set_lan_presence(Row& row, bool online);
-// The printers added by address and those the signed-in account is known to have, with what was last heard of each. Asks
-// neither a printer nor the account; any thread.
+// The printers added by address and those the signed-in account is known to have, with what was last heard of each; one of
+// the account that was seen on this network has its address too. Asks neither a printer nor the account; any thread.
 std::vector<Row> rows();
 const Row*       find(const std::vector<Row>& rows, const std::string& id);
 
@@ -73,7 +73,8 @@ Route route_for(const Row& row, bool lan_answers, AccountUse account = AccountUs
 // The printer's address on this network, whoever found it: added by hand, or seen there. A printer that has one is read and
 // told there, whatever the account says of it.
 bool at_address(const std::string& id, SnapmakerLan::Device& out);
-// Rows of the account whose printer has such an address, turned into rows of the LAN.
+// Rows of the account whose printer has such an address, turned into rows of the LAN. After every join_account(), or such
+// a printer would be sent to through the account unasked.
 void add_addresses(std::vector<Row>& rows);
 
 // The printer the Device tab shows ("sm:<serial>"), whichever way leads to it; "" while it shows Snapmaker's page, whose

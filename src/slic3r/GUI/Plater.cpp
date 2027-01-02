@@ -31163,7 +31163,7 @@ std::unique_ptr<PrintHostSendDialog> Plater::send_to_u1_by_ip(int plate_idx, con
     const SnapmakerLan::PrintPreferences preferences = dlg.preferences();
     if (answer == PrintHostSendDialog::ID_ADD_TO_WORK_LIST) {
         WorkListPlate::Options wl;
-        wl.choice.printer_id   = row_id;
+        wl.choice.printer_id   = "sm:" + printer.id; // as its card has it: the account may spell the serial number its own way
         wl.printer_name        = printer.name;
         wl.choice.mapping_kind = "slots";
         wl.choice.mapping_wire = dlg.filament_mapping();

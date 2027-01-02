@@ -27,6 +27,7 @@ namespace GUI {
 // rather than a flag on "resume" because the commands are different - an error-aware resume
 // carries "err", "job_id" and param "reserve", and firmware that wants those silently drops the
 // generic one - and because "ignore" must never be reachable by a person who pressed "resume".
+namespace U1Page { class Link; }
 namespace RemoteControl {
 
 struct Request
@@ -79,6 +80,7 @@ struct Prepared
     // the object may have been handed a blob for a different error. Null for every other verb.
     nlohmann::json action_json;
     // Moonraker (a Snapmaker over the LAN, or any Moonraker print host): one POST.
+    std::shared_ptr<U1Page::Link> account_link; // a U1 that only the Snapmaker account leads to: this, and no `url`
     std::string url;                // http://<printer>/printer/print/{pause,resume,cancel}
     std::string moonraker_method;   // printer.print.pause | .resume | .cancel (the MQTT name)
     std::shared_ptr<PrintHost> host; // only for "connect": the live MQTT host, used if the POST fails

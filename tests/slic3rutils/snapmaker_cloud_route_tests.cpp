@@ -564,6 +564,20 @@ TEST_CASE("work list cloud route: one printer, by its serial, and the LAN wins",
     CHECK(rows[0]["name"] == "Left U1");
     CHECK(rows[0]["route"] == "cloud");
 
+    // The same when the window had put the connection into the card (U1AccountRows::fold_connect).
+    json card             = lan_row(false);
+    card["instance"]      = 77;
+    card["cloud_connect"] = connect_row();
+    card["cloud_connect"].erase("stale");
+    card["cloud_connect"].erase("instance");
+    rows = routed(json::array({ card }));
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0]["id"] == "sm:" + SN);
+    CHECK(rows[0]["name"] == "Left U1");
+    CHECK(rows[0]["route"] == "cloud");
+    CHECK(rows[0]["instance"] == 77);
+    CHECK_FALSE(rows[0].contains("cloud_connect"));
+
     rows = routed(json::array({ connect_row(), lan_row(true) }));
     REQUIRE(rows.size() == 2);
     CHECK(rows[0]["id"] == "connect"); // never a target
@@ -730,6 +744,8 @@ TEST_CASE("work list cloud route: a start needs the sheet that said so; a lost r
         printing["cloud"]["task"] = "Bracket.gcode";
         s.observe_printers(routed(json::array({ printing })), NOW + 10);
         CHECK(s.snapshot().jobs[0].attempt.seen_printing);
+        CHECK(s.follows_through_cloud(routed(json::array({ printing }))));
+        CHECK_FALSE(s.follows_through_cloud(json::array({ lan_row(true) })));
         json gone = connect_row();
         gone.erase("cloud");
         s.observe_printers(routed(json::array({ gone })), NOW + 60);

@@ -167,6 +167,8 @@ public:
     // flight, a job sending or printing, or an armed automatic job (not paused, its printer's rule
     // on) - otherwise the rows would never be fresh enough to start one.
     bool wants_watching(Time now) const;
+    // A job is being sent or printing on a printer whose row says it is reached through the Snapmaker cloud.
+    bool follows_through_cloud(const nlohmann::json& rows) const;
 
     // ---- PR 10: the hidden dispatcher (WorkListDispatcher.hpp) --------------------------------------
 

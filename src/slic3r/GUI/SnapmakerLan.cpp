@@ -328,7 +328,7 @@ std::vector<Device> devices()
 bool find(const std::string& id, Device& out)
 {
     for (const Device& d : devices())
-        if (d.id == id || d.ip == id) {
+        if (boost::iequals(d.id, id) || d.ip == id) { // the account spells a serial number its own way
             out = d;
             return true;
         }
@@ -1377,6 +1377,36 @@ void list_json(json& out)
     }
 }
 
+void status_fields(json& p, const Status& s)
+{
+    p["printing"]     = s.printing();
+    p["status"]       = s.state;
+    p["percent"]      = (int) (s.progress * 100 + 0.5);
+    p["layer"]        = s.layer;
+    p["total_layers"] = s.total_layers;
+    p["left_time_s"]  = left_time_s(s);
+    p["task"]         = s.filename;
+    p["bed_temp"]     = s.bed_temp;
+    p["bed_target"]   = s.bed_target;
+    // Every toolhead the probe saw (the U1 has four); the phone's card labels them nozzle 1..n.
+    p["nozzles"] = json::array();
+    for (const auto& n : s.nozzles)
+        p["nozzles"].push_back(json { { "temp", n.first }, { "target", n.second } });
+    if (p["nozzles"].empty())
+        p["nozzles"].push_back(json { { "temp", s.nozzle_temp }, { "target", s.nozzle_target } });
+    // The predicates RemoteControl derives for any Moonraker printer, so the phone's Pause /
+    // Resume / Stop buttons work on a printer found over the LAN too. `task` already names the
+    // job, so no `stage`; the printer's message is an error only when its state says so.
+    p["print_status"] = s.state;
+    p["can_pause"]    = s.online && s.state == "printing";
+    p["can_resume"]   = s.online && s.state == "paused";
+    p["can_stop"]     = s.online && (s.state == "printing" || s.state == "paused");
+    if (s.online && s.state == "error")
+        p["print_error"] = json { { "code", "error" }, { "message", s.message } };
+    else
+        p["print_error"] = nullptr;
+}
+
 void list_printers(json& printers)
 {
     // Side by side, like list_json: asked one after the other, every printer that was slow or off
@@ -1403,13 +1433,7 @@ void list_printers(json& printers)
         // Seconds since the printer last answered (-1: never). Non-zero on an online card while it
         // rides out a missed probe or two (Presence).
         p["seen_s"]         = s.age_ms < 0 ? -1LL : s.age_ms / 1000;
-        p["printing"]       = s.printing();
-        p["status"]         = s.state;
-        p["percent"]        = (int) (s.progress * 100 + 0.5);
-        p["layer"]          = s.layer;
-        p["total_layers"]   = s.total_layers;
-        p["left_time_s"]    = left_time_s(s);
-        p["task"]           = s.filename;
+        status_fields(p, s);
         p["login_required"] = s.login_required;
         // The Work List (design 4.2 rule 3): a printer that answered (and wants no login) is
         // watched; status_at is when that reading was taken.
@@ -1417,14 +1441,6 @@ void list_printers(json& printers)
         p["status_at"]      = s.age_ms >= 0 ? (long long) std::time(nullptr) - s.age_ms / 1000 : 0LL;
         p["can_upload"]     = s.online && !s.login_required;
         p["can_print"]      = s.online && !s.login_required;
-        p["bed_temp"]       = s.bed_temp;
-        p["bed_target"]     = s.bed_target;
-        // Every toolhead the probe saw (the U1 has four); the phone's card labels them nozzle 1..n.
-        p["nozzles"] = json::array();
-        for (const auto& n : s.nozzles)
-            p["nozzles"].push_back(json { { "temp", n.first }, { "target", n.second } });
-        if (p["nozzles"].empty())
-            p["nozzles"].push_back(json { { "temp", s.nozzle_temp }, { "target", s.nozzle_target } });
         p["toolheads"]      = toolheads_json(c.heads);
         // Load / unload per toolhead, only on a U1 whose G-code help lists the commands.
         if (s.online && s.filament_macros)
@@ -1438,17 +1454,6 @@ void list_printers(json& printers)
         // What the phone's native printer screen may set on it (heaters with limits, speed factor,
         // cavity light, fans), only while it answers: an offline card offers nothing.
         if (s.online && !s.caps.heaters.empty()) p["controls"] = DeviceControls::to_json(s.caps);
-        // The predicates RemoteControl derives for any Moonraker printer, so the phone's Pause /
-        // Resume / Stop buttons work on a printer found over the LAN too. `task` already names the
-        // job, so no `stage`; the printer's message is an error only when its state says so.
-        p["print_status"]   = s.state;
-        p["can_pause"]      = s.online && s.state == "printing";
-        p["can_resume"]     = s.online && s.state == "paused";
-        p["can_stop"]       = s.online && (s.state == "printing" || s.state == "paused");
-        if (s.online && s.state == "error")
-            p["print_error"] = json { { "code", "error" }, { "message", s.message } };
-        else
-            p["print_error"] = nullptr;
         // Whether the phone may skip objects of the running print (skip objects v1).
         if (!s.online)
             p["skip_objects"] = SkipObjects::unavailable_json("offline", SkipObjects::Msg::OFFLINE);
@@ -1471,7 +1476,7 @@ void prefer_lan(json& printers)
             continue;
         const std::string lan_id = p["lan_id"].get<std::string>();
         for (json& q : printers)
-            if (q.is_object() && q.value("kind", std::string()) == "snapmaker" && q.value("id", std::string()) == lan_id) {
+            if (q.is_object() && q.value("kind", std::string()) == "snapmaker" && boost::iequals(q.value("id", std::string()), lan_id)) {
                 if (q.value("online", false))
                     drop[i] = true; // the LAN card covers this printer
                 else

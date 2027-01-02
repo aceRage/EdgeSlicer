@@ -11,6 +11,7 @@
 #include "Widgets/Button.hpp"
 #include "../Utils/WorkListPage.hpp"
 #include "format.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ToolSlots.hpp"
@@ -661,6 +662,7 @@ void U1LanSendDialog::show_printers(std::vector<U1Printers::Row> rows, const std
     const unsigned         ways   = before ? before->ways : 0;
     m_rows                       = std::move(rows);
     U1Printers::join_account(m_rows, printers);
+    U1Printers::add_addresses(m_rows);
     m_devices = devices();
     m_combo_devices->Set(device_labels());
 
@@ -690,6 +692,8 @@ void U1LanSendDialog::show_printers(std::vector<U1Printers::Row> rows, const std
 
 void U1LanSendDialog::log_in()
 {
+    if (AgentTestMode::refuse("Snapmaker sign-in"))
+        return;
     wxGetApp().sm_request_login(true);
     SnapmakerAccount::forget(); // whatever became of the sign-in before
     m_sign_in.Start(500);       // the answer about who signed in may come after the login window has closed
@@ -728,26 +732,29 @@ void U1LanSendDialog::update_buttons()
     };
     enable(wxID_OK, !pending && m_answered);
     enable(wxID_YES, !pending && !print_blocked());
-    // The Work List sends to a printer by its address only.
-    enable(ID_ADD_TO_WORK_LIST, !pending && row != nullptr && (row->ways & U1Printers::WAY_LAN));
+    // Nothing is sent yet. Without an address here the job can only be started by hand, and its sheet says where the file goes.
+    enable(ID_ADD_TO_WORK_LIST, !pending && row != nullptr);
 }
 
 // The list's "Offline", and the printer to start on when nobody has picked one.
 void U1LanSendDialog::ask_who_is_online()
 {
     std::vector<SnapmakerLan::Device> printers;
+    std::vector<std::string>          ids; // of their rows
     for (const U1Printers::Row& r : m_rows)
-        if (r.ways & U1Printers::WAY_LAN)
+        if (r.ways & U1Printers::WAY_LAN) {
             printers.push_back(r.lan);
+            ids.push_back(r.id);
+        }
     if (printers.size() < 2)
         return;
     std::weak_ptr<U1Printers::Reading> open = m_reading;
-    std::thread([this, open, printers]() {
+    std::thread([this, open, printers, ids]() {
         auto online = std::make_shared<std::map<std::string, bool>>();
         try {
             const std::vector<SnapmakerLan::Status> states = SnapmakerLan::status_all(printers, 6000);
             for (size_t i = 0; i < states.size() && i < printers.size(); ++i)
-                (*online)["sm:" + printers[i].id] = states[i].online;
+                (*online)[ids[i]] = states[i].online;
         } catch (...) {
             return;
         }

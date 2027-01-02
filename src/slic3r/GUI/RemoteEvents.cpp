@@ -8,6 +8,7 @@
 #include "RemoteControl.hpp"
 #include "RemoteHub.hpp"
 #include "SnapmakerLan.hpp"
+#include "U1AccountRows.hpp"
 
 #include <boost/log/trivial.hpp>
 
@@ -846,6 +847,34 @@ static void snapshot_snapmaker(Snapshot& s, std::string& slow)
     if (!note.empty()) slow += (slow.empty() ? "" : "; ") + note;
 }
 
+PrinterState state_of(const U1AccountRows::Printer& printer)
+{
+    PrinterState p;
+    p.id   = printer.id;
+    p.name = printer.name;
+    p.kind = "snapmaker";
+    // One missed answer is no gap: after one, the next state would only be remembered and not told.
+    p.online = p.watched = printer.fresh(U1AccountRows::EVENT_S);
+    p.raw_state          = printer.st.state;
+    p.state              = klipper_state(printer.st.state);
+    p.job                = printer.st.filename;
+    if (printer.st.state == "error") {
+        p.error_code = "error";
+        p.error_text = printer.st.message;
+    }
+    return p;
+}
+
+// The U1s only the Snapmaker account leads to, from what the hub's poll had read of them. Asks nothing.
+static void snapshot_account(Snapshot& s)
+{
+    for (const U1AccountRows::Printer& printer : U1AccountRows::board().printers())
+        if (printer.answered) s.printers.emplace(printer.id, state_of(printer));
+}
+
+// A printer in the log: never by the serial number of one of the account.
+static std::string log_name(const std::string& id) { return U1AccountRows::only_account(id) ? "a printer of the Snapmaker account" : id; }
+
 // Worker thread: the printer preset's print host and the Snapmaker connected on the PC's Device
 // tab, through the probe /api/printers already runs against them (RemoteControl::describe_hosts,
 // which caches and backs off for half a minute on an address that is not a Moonraker printer).
@@ -1001,6 +1030,7 @@ void heartbeat()
         try {
             const long long a = now_ms();
             snapshot_snapmaker(*snap, slow);
+            snapshot_account(*snap);
             const long long b = now_ms();
             snapshot_hosts(*snap, *targets);
             const long long c = now_ms();
@@ -1021,7 +1051,7 @@ void heartbeat()
             // of it (a dropped LAN session, a login timeout) or the printer really said something
             // different.
             for (const RawChange& rc : raw)
-                BOOST_LOG_TRIVIAL(info) << "RemoteEvents: raw-state at=" << rc.at << " " << rc.printer_id << ": " << rc.from
+                BOOST_LOG_TRIVIAL(info) << "RemoteEvents: raw-state at=" << rc.at << " " << log_name(rc.printer_id) << ": " << rc.from
                                         << " -> " << rc.to << (rc.was_visible ? "" : " (was not visible)")
                                         << (rc.visible ? "" : " (not visible)");
             const long pid = (long) wxGetProcessId();
@@ -1036,7 +1066,7 @@ void heartbeat()
                 }
                 mine["time"] = snap->at;
                 remember(mine);
-                BOOST_LOG_TRIVIAL(info) << "RemoteEvents: " << e.kind << " on " << e.printer_id << ": " << e.title;
+                BOOST_LOG_TRIVIAL(info) << "RemoteEvents: " << e.kind << " on " << log_name(e.printer_id) << ": " << e.title;
                 // Fire and forget: with no hub running this is a failed connect to a closed port
                 // and the event stays in this instance's own ring. Nothing waits on delivery.
                 RemoteHub::post_event(body);
