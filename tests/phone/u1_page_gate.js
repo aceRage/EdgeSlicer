@@ -89,6 +89,7 @@ function shim() {
         plate: () => ({ picture: svg('plate', 20) }),
         films: () => ({ files: [1, 2].map(n => ({ name: 'film ' + n, time: 1790000000, size: 5000000, length: '00:12', picture: svg('film ' + n, 90 * n), url: 'http://127.0.0.1:9/film' + n + '.mp4' })) }),
         camera: a => (a.action === 'start' ? { pace: 100 } : a.action === 'frame' ? { seq: ++M.frames, picture: svg('camera', 200) } : {}),
+        shown: () => ({ shown: !new URLSearchParams(location.search).has('behind') }), // ?behind=1: loaded behind another tab
         storage: () => { M.storage++; return {}; },
     };
     window.wx = { postMessage(m) {
@@ -294,6 +295,14 @@ async function main() {
         check('on screen again: read afresh, camera again', await js("window.__mock.calls.some(c => c.call === 'read' && c.args.refresh) && window.__mock.calls.some(c => c.args.action === 'start')"));
         check('it asks only about its own printer', await js(`window.__mock.calls.every(c => c.id === '${ID}')`));
 
+        await js('window.__printersActive(false); window.__mock.calls.length = 0; window.__printersActive(true)');
+        await until("window.__mock.calls.some(c => c.args.action === 'start')");
+        await js('window.__printersActive(false)');
+        await sleep(400);
+        check('let go while the camera starts: stopped', await js("window.__mock.calls.filter(c => c.call === 'camera').pop().args.action") === 'stop', await js('JSON.stringify(window.__mock.calls.map(c => c.args))'));
+        await S('Page.navigate', { url: `http://127.0.0.1:${port}/web/orca/u1.html?embed=1&theme=dark&mock=idle&behind=1&id=${encodeURIComponent(ID)}` });
+        await sleep(3500);
+        check('loaded behind another tab: nothing of the printer is asked', JSON.stringify(await js('window.__mock.calls.map(c => c.call)')) === '["texts","shown"]', await js('JSON.stringify(window.__mock.calls.map(c => c.call))'));
         // ---- printing, paused, offline ----
         await open('printing');
         check('the job', await text('u1-percent') === '42%' && await text('u1-layer') === '57/136' && await text('u1-left') === '-1h20m' && await shown('u1-plate'));

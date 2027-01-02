@@ -86,6 +86,7 @@ function say(text, isError = false) {
 }
 $('status-close').addEventListener('click', () => say(''));
 async function attempt(work) {
+  say(''); // what was said about the one before
   try {
     await work();
   } catch (error) {
@@ -130,7 +131,7 @@ const page = {
   caps: null, // what the printer has; kept while it is offline
   reading: null,
   asked: false, // it has answered, or not answered, once
-  active: true, // on screen
+  active: false, // on screen: asked for at the start, and said by the app at each change
   timer: 0,
   turn: 0,
   job: false, // Pause, Resume or Stop on its way
@@ -249,6 +250,7 @@ async function command(args, confirmed = false) {
   try {
     await call('command', { ...args, confirmed: true });
     say(t('Sent to the printer.'));
+    setTimeout(() => { if (!$('status-line').classList.contains('error')) say(''); }, 6000);
   } finally {
     if (job) page.job = false;
     watch(false, 300); // what it did is seen soon
@@ -625,7 +627,10 @@ function showCamera(kind, url) {
   const mine = () => camera.turn === turn;
   const failed = (error) => { if (mine()) cameraFailed(error.message); };
   if (kind === 'frames') {
-    call('camera', { action: 'start' }).then(({ pace }) => { if (mine()) nextFrame(turn, pace || 500); }, failed);
+    call('camera', { action: 'start' }).then(({ pace }) => {
+      if (mine()) nextFrame(turn, pace || 500);
+      else if (camera.kind !== 'frames') call('camera', { action: 'stop' }).catch(() => {}); // let go while it was starting
+    }, failed);
   } else if (kind === 'stream') {
     const img = $('u1-camera-img');
     img.onload = () => { if (mine()) cameraNote(''); };
@@ -803,6 +808,6 @@ async function editFilament(index) {
   label($('u1-e-up'), `${t('Extruder')} -10 mm`);
   label($('u1-e-down'), `${t('Extruder')} +10 mm`);
   label($('u1-xy'), `${t('Go Home')}: X, Y`);
-  draw({ said: t('Connecting...'), error: '' });
-  watch(true);
+  if (!page.asked) draw({ said: t('Connecting...'), error: '' });
+  window.__printersActive((await call('shown')).shown);
 })();

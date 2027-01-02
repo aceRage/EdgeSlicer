@@ -124,7 +124,7 @@ Identity identity(Link& link, std::string& why)
     const json& product = at(info, "product_info").is_object() ? at(info, "product_info") : info;
     if (!link.serial().empty() && text(at(product, "serial_number")) == link.serial())
         return Identity::Same;
-    why = Slic3r::format(_u8L("Another printer answers in the place of %1%, so nothing is sent to it. Add the printer again with its address of today."),
+    why = Slic3r::format(_u8L("Another printer answers in the place of %1%, so nothing is sent to it. Add the printer again at its current address."),
                          link.name());
     return Identity::Other;
 }

@@ -41,6 +41,11 @@ bool handle(const std::string& message, const std::string& id, std::weak_ptr<boo
     U1Page::Ask ask;
     if (!U1Page::parse_message(message, ask) || ask.id != id)
         return false;
+    if (ask.call == "shown") {
+        // Asked by a page that has just loaded: behind another tab it waits until it is looked at.
+        view.reply({ { "n", ask.n }, { "ok", true }, { "result", { { "shown", view.is_shown() } } } });
+        return true;
+    }
     if (ask.call == "storage") {
         view.show_storage();
         view.reply({ { "n", ask.n }, { "ok", true }, { "result", json::object() } });

@@ -6,6 +6,7 @@ film given on the command line, the second is not there). What is sent to it cha
 
   GET /fake/set?state=printing&serial=X&camera=0   the print's state (standby, printing, paused, ...), another serial
                                                    number, a camera that does not start
+  GET /fake/asked                                  how often each path was read
   GET /fake/log                                    every POST in order, and the websocket calls
 
 Binds 127.0.0.1 only; nothing here talks to a real printer. Needs Pillow for the pictures.
@@ -29,6 +30,7 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 18191
 FILM = sys.argv[2] if len(sys.argv) > 2 else ""
 S = {"state": "standby", "serial": "MOCKU1PAGE0001", "camera": True, "light": 0.5, "speed": 1.0, "fan": 0.0, "held": 0, "targets": {}}
 LOG = []
+ASKED = {}
 HEADS = ["extruder", "extruder1", "extruder2", "extruder3"]
 JOB = "calibration plate 0.20mm PLA.gcode"
 
@@ -139,6 +141,10 @@ class Handler(BaseHTTPRequestHandler):
             for key, value in q.items():
                 S[key] = value != "0" if key == "camera" else value
             return self.reply(S)
+        if path == "/fake/asked":
+            return self.reply(ASKED)
+        if not path.startswith("/fake/"):
+            ASKED[path] = ASKED.get(path, 0) + 1
         if path == "/fake/log":
             return self.reply(LOG)
         if path == "/server/files/camera/monitor.jpg":

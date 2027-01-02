@@ -828,8 +828,6 @@ void PrinterWebView::OnLoaded(wxWebViewEvent &evt)
         m_retry_count = 0;
     }
     SendAPIKey();
-    // A page loaded behind another tab waits until it is looked at.
-    set_device_page_active(m_view == View::Page && IsShownOnScreen());
 }
 
 wxString PrinterWebView::shared_device_page_url(const PrintHostDevices::Device& device, const std::string& preset_model,
@@ -1013,6 +1011,7 @@ void PrinterWebView::OnScriptMessage(wxWebViewEvent& evt) {
             if (!js.empty())
                 WebView::RunScript(m_browser, wxString::FromUTF8(js));
         };
+        view.is_shown = [this]() { return m_view == View::Page && IsShownOnScreen(); };
         // The Storage tab follows the picker, which may be on another printer than a page opened from the Printers tab.
         view.has_storage  = [this, id]() { return m_storage_has_source && u1_preset_selected() && SnapmakerLan::by_ip_pick() == id; };
         view.show_storage = [this, view]() {

@@ -18,6 +18,7 @@ namespace U1PageBridge {
 struct View
 {
     std::function<void(const nlohmann::json& answer)> reply;        // dropped by the view once it shows another printer
+    std::function<bool()>                             is_shown;     // the page is on screen
     std::function<bool()>                             has_storage;  // its Storage tab is this printer's
     std::function<void()>                             show_storage;
 };
