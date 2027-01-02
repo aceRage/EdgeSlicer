@@ -1,5 +1,4 @@
 #include <catch2/catch.hpp>
-#include <catch2/matchers/catch_matchers.hpp>
 
 #include "libslic3r/Point.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
@@ -9,7 +8,6 @@
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
-using Catch::Matchers::WithinAbs;
 
 namespace {
 
@@ -52,9 +50,9 @@ TEST_CASE("Paint patch positions layout stores three unique vertices", "[PaintPa
     REQUIRE(patch.patch_vertices.size() / 3 == 6);
     CHECK(patch.triangle_indices.empty());
 
-    CHECK_THAT(patch.patch_vertices[0], WithinAbs(0.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[3], WithinAbs(2.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[7], WithinAbs(2.f, 1e-6));
+    CHECK(patch.patch_vertices[0] == Approx(0.f).margin(1e-6));
+    CHECK(patch.patch_vertices[3] == Approx(2.f).margin(1e-6));
+    CHECK(patch.patch_vertices[7] == Approx(2.f).margin(1e-6));
 }
 
 TEST_CASE("Paint patch wireframe layout stores barycentric corners", "[PaintPatch]")
@@ -70,16 +68,16 @@ TEST_CASE("Paint patch wireframe layout stores barycentric corners", "[PaintPatc
     REQUIRE(patch.patch_vertices.size() / 6 == 3);
     CHECK(patch.triangle_indices.empty());
 
-    CHECK_THAT(patch.patch_vertices[0], WithinAbs(1.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[3], WithinAbs(1.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[4], WithinAbs(0.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[5], WithinAbs(0.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[9], WithinAbs(0.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[10], WithinAbs(1.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[11], WithinAbs(0.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[15], WithinAbs(0.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[16], WithinAbs(0.f, 1e-6));
-    CHECK_THAT(patch.patch_vertices[17], WithinAbs(1.f, 1e-6));
+    CHECK(patch.patch_vertices[0] == Approx(1.f).margin(1e-6));
+    CHECK(patch.patch_vertices[3] == Approx(1.f).margin(1e-6));
+    CHECK(patch.patch_vertices[4] == Approx(0.f).margin(1e-6));
+    CHECK(patch.patch_vertices[5] == Approx(0.f).margin(1e-6));
+    CHECK(patch.patch_vertices[9] == Approx(0.f).margin(1e-6));
+    CHECK(patch.patch_vertices[10] == Approx(1.f).margin(1e-6));
+    CHECK(patch.patch_vertices[11] == Approx(0.f).margin(1e-6));
+    CHECK(patch.patch_vertices[15] == Approx(0.f).margin(1e-6));
+    CHECK(patch.patch_vertices[16] == Approx(0.f).margin(1e-6));
+    CHECK(patch.patch_vertices[17] == Approx(1.f).margin(1e-6));
 }
 
 TEST_CASE("Paint patch gap area matches the indexed vertex walk", "[PaintPatch]")
@@ -105,11 +103,11 @@ TEST_CASE("Paint patch gap area matches the indexed vertex walk", "[PaintPatch]"
     const double indexed_positions = indexed_fragment_area(positions, 3, full_limit);
     const double indexed_wireframe = indexed_fragment_area(wireframe, 6, full_limit);
 
-    CHECK_THAT(positions_area, WithinAbs(expected, 1e-5));
-    CHECK_THAT(wireframe_area, WithinAbs(expected, 1e-5));
-    CHECK_THAT(positions_area, WithinAbs(indexed_positions, 1e-6));
-    CHECK_THAT(wireframe_area, WithinAbs(indexed_wireframe, 1e-6));
-    CHECK_THAT(positions_area, WithinAbs(wireframe_area, 1e-6));
+    CHECK(positions_area == Approx(expected).margin(1e-5));
+    CHECK(wireframe_area == Approx(expected).margin(1e-5));
+    CHECK(positions_area == Approx(indexed_positions).margin(1e-6));
+    CHECK(wireframe_area == Approx(indexed_wireframe).margin(1e-6));
+    CHECK(positions_area == Approx(wireframe_area).margin(1e-6));
 }
 
 TEST_CASE("Paint patch gap area stops at the fragment limit", "[PaintPatch]")
@@ -122,7 +120,7 @@ TEST_CASE("Paint patch gap area stops at the fragment limit", "[PaintPatch]")
     const double capped         = patch.fragment_area(3, float(first_triangle));
     const double full           = patch.fragment_area(3, 100.f);
 
-    CHECK_THAT(capped, WithinAbs(first_triangle, 1e-5));
+    CHECK(capped == Approx(first_triangle).margin(1e-5));
     CHECK(full > capped);
 }
 
