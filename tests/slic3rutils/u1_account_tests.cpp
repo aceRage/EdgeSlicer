@@ -7,6 +7,7 @@
 #include "fake_snapmaker_account.hpp"
 
 #include "slic3r/Utils/MqttTls.hpp"
+#include "slic3r/Utils/SystemRoots.hpp"
 
 #include <boost/log/core.hpp>
 #include <boost/log/sinks/sync_frontend.hpp>
@@ -306,6 +307,20 @@ TEST_CASE("Snapmaker account: a root the service names counts for its broker", "
     account->refresh();
     CHECK((query(*account->session_for("FAKE0001"), reply) == Sent::Answered) == good);
 }
+
+#ifdef _WIN32
+TEST_CASE("Snapmaker account: Windows' own roots can be read", "[SnapmakerAccount][MqttTls]")
+{
+    const std::vector<std::string> roots = windows_root_certificates();
+    CHECK(roots.size() > 5);
+    for (const std::string& der : roots) {
+        const unsigned char* p = reinterpret_cast<const unsigned char*>(der.data());
+        X509*                x = d2i_X509(nullptr, &p, long(der.size()));
+        CHECK(x != nullptr);
+        X509_free(x);
+    }
+}
+#endif
 
 TEST_CASE("Snapmaker account: a broker that does not let us in", "[SnapmakerAccount][MqttTls]")
 {

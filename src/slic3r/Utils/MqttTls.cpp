@@ -16,6 +16,7 @@
 #include <boost/asio/ssl.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/write.hpp>
+#include <boost/log/trivial.hpp>
 
 #include <openssl/err.h>
 #include <openssl/pem.h>
@@ -94,6 +95,19 @@ bool use_own(SSL_CTX* ctx, const std::string& cert_pem, const std::string& key_p
     return ok;
 }
 
+// What was wrong with the other side's certificate, and how far up its chain (0 = its own). The handshake's thread.
+thread_local int s_wrong = X509_V_OK, s_depth = 0;
+
+// Only looks: the verdict stays OpenSSL's.
+int note_verdict(int good, X509_STORE_CTX* ctx)
+{
+    if (!good) {
+        s_wrong = X509_STORE_CTX_get_error(ctx);
+        s_depth = X509_STORE_CTX_get_error_depth(ctx);
+    }
+    return good;
+}
+
 void trust_system(SSL_CTX* ctx)
 {
     X509_STORE* store = SSL_CTX_get_cert_store(ctx);
@@ -167,7 +181,7 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
         stream.emplace(io, tls);
         SSL*               s     = stream->native_handle();
         X509_VERIFY_PARAM* param = SSL_get0_param(s);
-        SSL_set_verify(s, SSL_VERIFY_PEER, nullptr);
+        SSL_set_verify(s, SSL_VERIFY_PEER, note_verdict);
         X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
         // Whose certificate it has to be. An address is no server name (RFC 6066): it goes without that extension.
         const bool named = literal ? X509_VERIFY_PARAM_set1_ip_asc(param, address.to_string().c_str()) == 1 :
@@ -479,6 +493,9 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
                 fault = Fault::Untrusted;
             else
                 fault = alert ? Fault::Certificate : Fault::Unreachable;
+            // Numbers only: enough to tell a missing root (20, 19) from an expired certificate (10) or a refused one of ours.
+            BOOST_LOG_TRIVIAL(warning) << "[MqttTls] the handshake failed: certificate error " << s_wrong << " at depth " << s_depth << ", TLS alert "
+                                       << (alert ? ERR_GET_REASON(static_cast<unsigned long>(ec.value())) - SSL_AD_REASON_OFFSET : 0);
         } else if (at == Stage::Connecting)
             fault = Fault::Unreachable;
         else if (at == Stage::Greeting) // with TLS 1.3 the broker's word on our certificate comes only now
