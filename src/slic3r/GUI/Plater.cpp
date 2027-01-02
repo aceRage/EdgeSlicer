@@ -5076,6 +5076,7 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
             }
             p_mainframe->load_printer_url(url, apikey);
             if (p_mainframe->m_printer_view) {
+                p_mainframe->m_printer_view->set_u1(false); // no Snapmaker account above this one's page
                 p_mainframe->m_printer_view->set_devices(ph_model_key, ph_devices, ph_pick);
                 const std::string preset_model = printer_model_opt ? printer_model_opt->value : std::string();
                 // The Storage tab shows the files of the printer the page is on (Orca #16156 part A).
