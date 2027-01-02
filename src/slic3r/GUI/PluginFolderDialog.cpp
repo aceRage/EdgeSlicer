@@ -75,7 +75,7 @@ protected:
         t->SetFont(::Label::Body_13);
         t->SetLabelText(text); // a name with "&" shows as it is
         t->Wrap(FromDIP(460));
-        content_sizer->Add(t, 0, wxBOTTOM, FromDIP(8));
+        content_sizer->Add(t, 0, wxBOTTOM | wxRIGHT, FromDIP(8));
     }
 
     void add_path(const wxString& path)
