@@ -92,10 +92,11 @@ std::map<std::string, Session> g_sessions; // under g_mutex
 // A copy of the project in a plugin's storage folder.
 struct StoredCopy
 {
-    std::wstring  storage, path; // where they really are
-    std::uint32_t volume = 0;
-    std::uint64_t id = 0, size = 0;
-    double        mtime = 0;
+    std::wstring              storage; // the plugin's storage folder
+    std::vector<std::wstring> rest;    // the parts below it
+    std::uint32_t             volume = 0;
+    std::uint64_t             id = 0, size = 0;
+    double                    mtime = 0;
 };
 constexpr std::size_t                          k_max_stored_copies = 1024; // per helper
 std::map<std::string, std::vector<StoredCopy>> g_stored_copies;            // under g_mutex
@@ -1235,28 +1236,45 @@ FilesOutcome copy_project(const FilesCall& call)
     return done(std::move(value));
 }
 
-// The helper names the file; only one that is in the plugin's own storage folder is remembered.
+// The helper names the file. Nothing is opened before the name is one below the plugin's own storage
+// folder (not a network path or a device), and then part by part, never through a link.
 FilesOutcome remember_project_copy(const FilesCall& call, const std::string& path)
 {
-    if (call.unconfined || path.empty())
-        return done(nlohmann::json::object());
+    const FilesOutcome seen = done(nlohmann::json::object()); // the plugin is not told what was remembered
+    const fs::path     p(boost::nowide::widen(path));
+    if (call.unconfined || path.size() < 3 || path[1] != ':' || !plugin_open::path_lexical_refusal(path, p).empty())
+        return seen;
     std::wstring storage;
     try {
-        storage = real_folder(fs::path(PluginManager::instance().get_storage_dir(call.plugin_key)).wstring());
-    } catch (const std::exception&) {}
-    const Handle h(::CreateFileW(fs::path(boost::nowide::widen(path)).c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                 nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    const EntryInfo    e    = h ? entry_info(h.get()) : EntryInfo{};
-    const std::wstring real = h ? plugin_import::opened_file_path(h.get()) : std::wstring();
-    if (storage.empty() || real.empty() || !e.ok || e.dir || e.reparse || !inside(lower(real), lower(storage)))
-        return done(nlohmann::json::object());
+        storage = fs::path(PluginManager::instance().get_storage_dir(call.plugin_key)).wstring();
+    } catch (const std::exception&) {
+        return seen;
+    }
+    const std::vector<std::wstring> given = parts_of(p.wstring());
+    std::size_t                     below = 0;
+    for (const std::wstring& root : {storage, real_folder(storage)}) {
+        const std::vector<std::wstring> r = parts_of(root);
+        if (!r.empty() && r.size() < given.size() &&
+            std::equal(r.begin(), r.end(), given.begin(), [](const std::wstring& a, const std::wstring& b) { return lower(a) == lower(b); }))
+            below = r.size();
+    }
+    if (below == 0)
+        return seen;
+    const Target target{storage, {given.begin() + std::ptrdiff_t(below), given.end()}};
+    const Folder folder = open_folder(target, target.rest.size() - 1);
+    if (!folder.handle || !name_ok(target.rest.back(), true))
+        return seen;
+    const std::optional<EntryInfo> e = look(folder, target.rest.back());
+    if (!e || !e->ok || e->dir || e->reparse)
+        return seen;
     std::lock_guard<std::mutex> lock(g_mutex);
     std::vector<StoredCopy>&    copies = g_stored_copies[call.plugin_key];
-    copies.erase(std::remove_if(copies.begin(), copies.end(), [&](const StoredCopy& c) { return lower(c.path) == lower(real); }), copies.end());
+    copies.erase(std::remove_if(copies.begin(), copies.end(), [&](const StoredCopy& c) { return c.id == e->id && c.volume == e->volume; }),
+                 copies.end());
     if (copies.size() >= k_max_stored_copies)
         copies.erase(copies.begin());
-    copies.push_back({storage, real, e.volume, e.id, e.size, e.mtime});
-    return done(nlohmann::json::object());
+    copies.push_back({target.root, target.rest, e->volume, e->id, e->size, e->mtime});
+    return seen;
 }
 
 } // namespace
@@ -1273,14 +1291,17 @@ void remove_project_copies(const std::string& plugin_key)
         g_stored_copies.erase(it);
     }
     for (const StoredCopy& c : copies) {
-        const Handle h(::CreateFileW(c.path.c_str(), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                                     OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        const Folder folder = open_folder({c.storage, c.rest}, c.rest.size() - 1);
+        if (!folder.handle)
+            continue;
+        DWORD        error = 0;
+        const Handle h     = open_in(folder.handle.get(), c.rest.back(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+                                     FILE_NON_DIRECTORY_FILE, error);
         if (!h)
             continue;
-        // The same file, still there and as it was written: a folder exchanged for a link leads to another one.
+        // The same file, as it was written.
         const EntryInfo e = entry_info(h.get());
-        if (!e.ok || e.dir || e.reparse || e.volume != c.volume || e.id != c.id || e.size != c.size || e.mtime != c.mtime ||
-            !inside(lower(plugin_import::opened_file_path(h.get())), lower(c.storage)))
+        if (!e.ok || e.dir || e.reparse || e.volume != c.volume || e.id != c.id || e.size != c.size || e.mtime != c.mtime)
             continue;
         FILE_DISPOSITION_INFO gone{TRUE};
         if (!::SetFileInformationByHandle(h.get(), FileDispositionInfo, &gone, sizeof(gone)))
