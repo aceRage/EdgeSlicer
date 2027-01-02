@@ -155,6 +155,8 @@ struct Project
             preset->description = known_text();
             preset->version     = Semver(1, 2, 3);
         }
+        printer.config.set_key_value("printer_settings_id", new ConfigOptionString(printer.name));
+        process.config.set_key_value("print_settings_id", new ConfigOptionString(process.name));
 
         ModelObject *object      = model.add_object();
         object->name             = "part " + known_text();
@@ -217,9 +219,9 @@ struct Project
         model.design_info->DesignerUserId = k_place + "-designer";
         model.model_info                  = std::make_shared<ModelInfo>();
         model.model_info->cover_file      = "C:\\" + k_place + "\\cover.png";
-        model.model_info->model_name      = "A model";
+        model.model_info->model_name      = "A model " + known_text(); // the title in the file
         model.model_info->description     = "about " + known_text();
-        model.model_info->metadata_items  = {{"Title", "A title " + known_text()}, {"SomethingElse", k_place}, {"DesignerUserId", k_place}};
+        model.model_info->metadata_items  = {{"Title", "Old title"}, {"SomethingElse", k_place}, {"DesignerUserId", k_place}};
         model.profile_info                = std::make_shared<ModelProfileInfo>();
         model.profile_info->ProfileUserId = k_place + "-profile";
         model.profile_info->ProfileUserName = k_place + "-profile-name";
@@ -314,7 +316,7 @@ TEST_CASE("A shared project copy has no login, address, serial number, account o
         return text;
     }();
     for (const char *kept : {"G28 ; code removed serial removed ip removed", "notes code removed", "part code removed", "volume code removed",
-                             "text code removed", "M117 code removed", "A title code removed", "plate code removed", "about code removed",
+                             "text code removed", "M117 code removed", "A model code removed", "plate code removed", "about code removed",
                              "pixels", "M0 0L1 1", "Designer", "~"}) {
         INFO(kept);
         CHECK(all.find(kept) != std::string::npos);
@@ -330,7 +332,10 @@ TEST_CASE("A shared project copy has no login, address, serial number, account o
     Semver                    version;
     const bool loaded = load_bbs_3mf(file.c_str(), &read_config, &substitutions, &read, &plates, &presets, &is_bbl, &version, nullptr,
                                      LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::Silence);
-    const size_t preset_count = presets.size();
+    std::vector<std::string> names;
+    for (const Preset *preset : presets)
+        names.push_back(preset->name);
+    std::sort(names.begin(), names.end());
     release_PlateData_list(plates);
     for (Preset *preset : presets)
         delete preset;
@@ -339,7 +344,9 @@ TEST_CASE("A shared project copy has no login, address, serial number, account o
     CHECK(read.objects[0]->volumes.size() == 3);
     CHECK(read.objects[0]->config.opt_int("wall_loops") == 3);
     CHECK(read_config.opt_float("layer_height") == 0.17);
-    CHECK(preset_count == 2);
+    REQUIRE(names.size() == 2);
+    CHECK(names[0].rfind("My printer removed", 0) == 0);
+    CHECK(names[1].rfind("My process", 0) == 0);
 }
 
 TEST_CASE("Writing a shared project copy changes nothing of the open project", "[3mf][SharedProjectCopy]")
