@@ -19,7 +19,7 @@ public:
     std::string    serial() const override;
     std::string    address() const override;
     U1Page::Answer request(const std::string& method, const nlohmann::json& params, int timeout_s) override;
-    std::string    picture(const std::string& path, std::string& error) override;
+    std::string    picture(const std::string& path, std::string& error, size_t limit = PICTURE_LIMIT) override;
 
 private:
     U1Page::Answer over_http(const std::string& method, const nlohmann::json& params, int timeout_s) const;

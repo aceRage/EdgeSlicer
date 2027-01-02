@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:19-0600\n"
+"POT-Creation-Date: 2027-01-02 00:33-0600\n"
 "PO-Revision-Date: 2025-03-27 19:32+0800\n"
 "Last-Translator: 5idereal <hi@5idereal.cc>\n"
 "Language-Team: \n"
@@ -15350,6 +15350,16 @@ msgstr "與熨燙表面相同"
 msgid "\"%1%\" did not report its toolheads."
 msgstr ""
 
+msgid "Snapmaker account"
+msgstr ""
+
+#, boost-format
+msgid "Asking \"%1%\" for its toolheads..."
+msgstr ""
+
+msgid "Login information expired. Please log in again."
+msgstr ""
+
 msgid "Click to collapse / expand"
 msgstr "點擊以摺疊 / 展開"
 
@@ -15499,9 +15509,6 @@ msgstr "欄置於底部"
 
 msgid "Back to the sidebar"
 msgstr "移回側邊欄"
-
-msgid "Snapmaker account"
-msgstr ""
 
 msgid "Pellet Configuration"
 msgstr "顆粒料配置"
@@ -16996,9 +17003,6 @@ msgstr "不再詢問（僅在您選擇「是，繼續」時）"
 msgid ""
 "The printer picked on the Device tab is not in the list of printers any "
 "more. Pick another one there."
-msgstr ""
-
-msgid "Login information expired. Please log in again."
 msgstr ""
 
 msgid "Open multiACE preflight"
@@ -41148,8 +41152,7 @@ msgstr "%1% 的列印設備（依位址）。一個列印板可傳送到其中�
 msgid ""
 "Snapmaker U1 printers on your network, added by IP address. A printer of "
 "your Snapmaker account can be added too.\n"
-"Once one is listed, the Device tab shows a list to choose between them and "
-"the Snapmaker account."
+"A printer listed here is used over your network."
 msgstr ""
 
 msgid "Find on network"
@@ -41246,10 +41249,19 @@ msgstr "multiACE 預檢"
 msgid "multiACE's preflight page: check the filament swaps and start the print"
 msgstr "multiACE 的預檢頁面：檢查線材更換並開始列印"
 
+msgid "Back to EdgeSlicer's page"
+msgstr ""
+
 msgid "Open in browser"
 msgstr "在瀏覽器中打開"
 
 msgid "The printer's own web page, if its firmware has one"
+msgstr ""
+
+msgid "Log in"
+msgstr ""
+
+msgid "Open Snapmaker's page"
 msgstr ""
 
 msgid "Snapmaker U1"
@@ -50918,6 +50930,9 @@ msgstr ""
 msgid "There is a print on the printer: its toolheads cannot be changed now."
 msgstr ""
 
+msgid "Needs the printer on your network."
+msgstr ""
+
 msgid ""
 "Before you go on, look at the printer: the bed and the space around the "
 "toolhead should be clear, and nobody's hands near it."
@@ -51016,6 +51031,9 @@ msgstr ""
 msgid "All files"
 msgstr "所有檔案"
 
+msgid "Add by IP address"
+msgstr ""
+
 msgid "Heated Bed"
 msgstr ""
 
@@ -51023,6 +51041,9 @@ msgid "Printing Task"
 msgstr ""
 
 msgid "Sent to the printer."
+msgstr ""
+
+msgid "Show it through the Snapmaker account instead"
 msgstr ""
 
 msgid "The film could not be played here."
@@ -51064,6 +51085,9 @@ msgstr ""
 msgid ""
 "The printer did not answer in time. The command may still run: look at the "
 "printer before you send it again."
+msgstr ""
+
+msgid "The command was not sent."
 msgstr ""
 
 #, boost-format
@@ -57284,12 +57308,6 @@ msgstr ""
 msgid "\"%1%\" answers."
 msgstr ""
 
-msgid "Log in"
-msgstr ""
-
-msgid "Add by IP address"
-msgstr ""
-
 msgid "Send through the Snapmaker account instead"
 msgstr ""
 
@@ -57369,6 +57387,32 @@ msgid ""
 msgstr ""
 
 msgid "The print was not started"
+msgstr ""
+
+msgid "Signing in to the Snapmaker account..."
+msgstr ""
+
+msgid "not refreshed"
+msgstr ""
+
+msgid ""
+"There is no Snapmaker U1 here yet. Log in to the Snapmaker account it is "
+"bound to, or add it by its IP address."
+msgstr ""
+
+msgid ""
+"The Snapmaker account has no U1. Bind the printer to it, or add it by its IP "
+"address."
+msgstr ""
+
+msgid ""
+"Nobody is logged in. Printers added by their IP address work without it."
+msgstr ""
+
+msgid "Snapmaker account: log in again"
+msgstr ""
+
+msgid "Logged in"
 msgstr ""
 
 #. hint:Precise wall

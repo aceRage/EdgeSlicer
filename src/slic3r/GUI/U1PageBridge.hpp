@@ -21,11 +21,17 @@ struct View
     std::function<bool()>                             is_shown;     // the page is on screen
     std::function<bool()>                             has_storage;  // its Storage tab is this printer's
     std::function<void()>                             show_storage;
+    std::function<nlohmann::json()>                   start;        // U1DeviceTab::start_page() for this page
+    std::function<void(const std::string& what)>      account;      // a button of that page: "login", "add", "again", "theirs"
+    std::function<void()>                             answered;     // the account may be another one than before the question
 };
 
 // GUI thread. `id`: the printer the page's address names, the only one it may ask about. False for a message that is
 // none, or that names another printer.
 bool handle(const std::string& message, const std::string& id, std::weak_ptr<bool> alive, View view);
+
+// The Device tab shows this printer now: another one's way through the account, chosen by a person, is over.
+void picked(const std::string& id);
 
 // The view goes away, or the app ends: no camera of a printer is left running. At most a few seconds.
 void stop();

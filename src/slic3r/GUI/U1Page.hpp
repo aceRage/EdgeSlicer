@@ -5,15 +5,16 @@
 //
 // Ported from our own Rust app (aceRage/EdgeSlicerRS, AGPL-3.0: crates/edge-devices/src/device/{mod,klipper,
 // u1_filament,u1_camera,u1_timelapse}.rs). No window and no address here: the printer is behind Link, which passes
-// one Moonraker call on. U1LanLink.hpp is the one for a printer reached by its IP address; another way to the same
-// printer is another Link, and neither this file nor the page changes for it.
+// one Moonraker call on. U1LanLink.hpp is the one for a printer reached by its IP address, U1AccountLink.hpp the one
+// through the Snapmaker account; which of them a call takes is U1DeviceTab.hpp's to say.
 //
 // The page's calls (Session::call), all answered off the GUI thread:
 //   texts                                  the page's words in the app's language, { "English": "translated" }
-//   read    { refresh }                    { online, name, said, error, caps, reading }
+//   read    { refresh }                    { online, name, way: "lan" | "account", said, error, caps, reading }
 //   command { action, ..., confirmed }     { confirm: { title, lines, ok } } without `confirmed`, { sent } with it
 //   files                                  { files: [{ name, size, modified }] }, newest first
 //   plate   { file }                       { picture: data URL | null }
+//   thumb   { file, width }                the same, for a row of the file list: the smallest one of that width
 //   films                                  { files: [{ name, time, size, length, picture, url }] }
 //   camera  { action: start|frame|stop|check }
 // Whatever cannot be done is a Refusal, whose text is for the person.
@@ -52,6 +53,7 @@ struct Answer
     enum class Kind {
         Ok,
         Silent,   // no answer, or none in time
+        Unsent,   // nothing left this computer: there is no way to the printer now
         Refused,  // the printer answered with an error
         NoMethod, // it does not know the call
     };
@@ -77,10 +79,16 @@ public:
     // "http://<host>[:port]" where the page may load from the printer itself (a webcam's stream, a time-lapse), else
     // empty: the page then does not offer those.
     virtual std::string address() const = 0;
+    // False for a way that leads past the local network and takes the plain calls only: no camera, no files.
+    virtual bool on_network() const { return true; }
+    // What is remembered about the printer itself goes by this: each way learns it for itself.
+    virtual std::string key() const { return id(); }
     // One Moonraker call by its JSON-RPC name ("printer.objects.query") and parameters, sent once.
     virtual Answer request(const std::string& method, const json& params, int timeout_s) = 0;
-    // A picture the printer serves, by its path ("server/files/gcodes/.thumbs/a.png"). Empty on failure, with `error`.
-    virtual std::string picture(const std::string& path, std::string& error) = 0;
+    // A picture the printer serves, by its path ("server/files/gcodes/.thumbs/a.png"). Empty on failure, with `error`; one
+    // over `limit` bytes is a failure.
+    virtual std::string picture(const std::string& path, std::string& error, size_t limit = PICTURE_LIMIT) = 0;
+    static constexpr size_t PICTURE_LIMIT = 8 * 1024 * 1024;
 };
 
 // Whether the printer that answers is the one `serial` names.
@@ -90,7 +98,9 @@ enum class Identity {
     Unknown, // it answers, but gives no serial number, or none is known to compare with
     Silent,
 };
-Identity identity(Link& link, std::string& why);
+// Through the account the serial number is part of every question's address, so a printer that does not name its own there
+// counts as the right one; one that names another does not.
+Identity identity(Link& link, std::string& why, int timeout_s = 5);
 
 // ---- what it has ----
 
@@ -106,6 +116,7 @@ struct Caps
     int                 tools { 0 };
     bool                slots { false };     // print_task_config: what the toolheads hold
     bool                timelapse { false };
+    bool                network { true };    // Link::on_network()
     Camera              camera { Camera::None };
     std::string         camera_url;          // Stream, Page
 };
@@ -253,7 +264,7 @@ private:
     json    read(Link& link, bool refresh);
     json    command(Link& link, const json& args);
     json    files(Link& link);
-    json    plate(Link& link, const std::string& file);
+    json    plate(Link& link, const std::string& file, int width, size_t limit);
     json    films(Link& link);
     json    camera(const std::shared_ptr<Link>& link, const std::string& action);
     Caps    caps_of(Link& link, bool refresh);

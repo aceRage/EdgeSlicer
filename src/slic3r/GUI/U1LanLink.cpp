@@ -126,14 +126,14 @@ Answer U1LanLink::over_socket(const std::string& method, const json& params, int
     return answer;
 }
 
-std::string U1LanLink::picture(const std::string& path, std::string& error)
+std::string U1LanLink::picture(const std::string& path, std::string& error, size_t limit)
 {
     std::string out;
     auto        http = Http::get(address() + "/" + PrinterStorage::encode_path(path));
     http.tls_policy(Http::TlsPolicy::PrintHost)
         .timeout_connect(3)
         .timeout_max(10)
-        .size_limit(8 * 1024 * 1024)
+        .size_limit(limit)
         .on_error([&error](std::string, std::string why, unsigned status) { error = why.empty() ? "HTTP " + std::to_string(status) : why; })
         .on_complete([&out](std::string body, unsigned) { out = std::move(body); })
         .perform_sync();

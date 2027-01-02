@@ -12,8 +12,14 @@
 #include "slic3r/GUI/PrinterRowsBridge.hpp"
 #include "slic3r/GUI/SkipObjectsDialog.hpp"
 #include "slic3r/GUI/format.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
+#include "slic3r/GUI/PrintHostDevicesDialog.hpp"
+#include "slic3r/GUI/RemoteAccess.hpp"
+#include "slic3r/GUI/SnapmakerAccount.hpp"
 #include "slic3r/GUI/SnapmakerLan.hpp"
+#include "slic3r/GUI/U1DeviceTab.hpp"
 #include "slic3r/GUI/U1PageBridge.hpp"
+#include "slic3r/GUI/U1Printers.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/RemoteControl.hpp"
@@ -27,12 +33,16 @@
 #include <wx/toolbar.h>
 #include <wx/textdlg.h>
 #include <wx/choice.h>
+#include <wx/menu.h>
 #include <wx/stattext.h>
 
+#include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
 
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include <wx/webview.h>
@@ -102,6 +112,8 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
         evt.Skip();
         if (evt.IsShown())
             release_startup_hold("the Device tab was opened");
+        if (evt.IsShown())
+            read_u1_account(false);
         // The shared device page polls only while it is on screen.
         set_device_page_active(evt.IsShown() && m_view == View::Page);
         // The CANVAS card reads the printer when the tab is opened (at most every 10 s).
@@ -160,6 +172,18 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     m_tab_storage->Hide();
     m_tab_multiace->Hide();
     m_tab_preflight->Hide();
+    // A U1 preset's: the Snapmaker account its printers may come from (set_u1).
+    m_account = new ::Button(m_device_bar, _L("Snapmaker account"), "drop_down", 0, 16);
+    m_account->SetName("snapmaker_account");
+    m_back_ours = new ::Button(m_device_bar, _L("Back to EdgeSlicer's page"));
+    m_back_ours->SetName("edgeslicer_page");
+    for (::Button* b : { m_account, m_back_ours }) {
+        b->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+        b->Hide();
+        bar_sizer->Add(b, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP | wxBOTTOM, FromDIP(4));
+    }
+    m_account->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { open_account_menu(); });
+    m_back_ours->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { account_entry(U1DeviceTab::Entry::OpenOurs); });
     m_device_label = new wxStaticText(m_device_bar, wxID_ANY, _L("Printer") + ":");
     bar_sizer->Add(m_device_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(8));
     m_device_choice = new wxChoice(m_device_bar, wxID_ANY);
@@ -310,6 +334,7 @@ void PrinterWebView::set_devices(const std::string& model_key, const std::vector
         return;
     }
     if (!same) {
+        m_bar_state = -1; // the choice is as wide as its longest row
         m_device_choice->Clear();
         for (const PrintHostDevices::Device& d : devices) {
             wxString label = from_u8(d.display_name());
@@ -324,12 +349,6 @@ void PrinterWebView::set_devices(const std::string& model_key, const std::vector
             sel = (int) i;
     m_device_choice->SetSelection(sel);
     update_bar();
-}
-
-void PrinterWebView::set_u1_devices(const std::vector<PrintHostDevices::Device>& rows, const std::string& select_id)
-{
-    set_devices("u1-by-ip", rows, select_id);
-    m_u1_rows = !rows.empty();
 }
 
 void PrinterWebView::set_browser_address(const std::string& address)
@@ -353,12 +372,225 @@ void PrinterWebView::refresh_u1_picker(const std::string& row_id)
         wxGetApp().plater()->sidebar().update_all_preset_comboboxes(true);
 }
 
+// ---- a Snapmaker U1's printers and account -------------------------------------------------------------------------
+
+static const char* const U1_PAGE_KEY = "u1_device_page"; // "edge" (also when it is not there) or "snapmaker"
+
+// GUI thread, as all that is kept here. There is one Device tab.
+static bool        s_u1_ours_for_now { false }; // a send brought the tab to its printer: our page, until the other is asked for
+static std::string s_u1_shown;                  // the printer the tab is on
+static bool        s_u1_reading { false };      // the account's printers are being asked for
+static std::string s_u1_account_drawn;
+static std::weak_ptr<SnapmakerAccount::Account> s_u1_read_of; // the account they were asked of last, and when
+static std::chrono::steady_clock::time_point    s_u1_read_at;
+
+struct U1AccountNow { U1DeviceTab::AccountState state; std::string trouble, sign; };
+static U1AccountNow u1_account_now()
+{
+    const std::shared_ptr<SnapmakerAccount::Account> account = SnapmakerAccount::current();
+    SnapmakerAccount::Account::List                  list;
+    if (account) {
+        list = account->list();
+        if (account->ended()) {
+            list.asked        = true;
+            list.trouble.kind = SnapmakerAccount::Trouble::Ended;
+        }
+    }
+    U1AccountNow now;
+    now.state   = U1DeviceTab::account_state(account != nullptr, wxGetApp().sm_silent_login_active(), list);
+    now.trouble = SnapmakerAccount::words(list.trouble);
+    if (now.state == U1DeviceTab::AccountState::Unreachable && s_u1_reading)
+        now.state = U1DeviceTab::AccountState::Reading;
+    now.sign = std::to_string(int(now.state)) + "|" + now.trouble;
+    for (const SnapmakerAccount::CloudPrinter& p : list.printers)
+        now.sign += "|" + p.serial + p.name + (p.online ? "1" : "0");
+    return now;
+}
+
+static bool snapmakers_page()
+{
+    return !s_u1_ours_for_now && wxGetApp().app_config != nullptr && wxGetApp().app_config->get(U1_PAGE_KEY) == "snapmaker";
+}
+
+static U1DeviceTab::Picker u1_picker(U1DeviceTab::AccountState account)
+{
+    std::vector<U1Printers::Row> rows;
+    std::string                  stored;
+    try {
+        rows = U1Printers::rows();
+        U1Printers::add_addresses(rows);
+        stored = SnapmakerLan::stored_pick();
+    } catch (const std::exception&) {
+        BOOST_LOG_TRIVIAL(error) << "[DevicePage] the list of printers could not be read";
+    }
+    return U1DeviceTab::picker(rows, stored, s_u1_shown, account);
+}
+
 wxString PrinterWebView::by_ip_page_url()
 {
-    if (!u1_preset_selected())
+    if (!u1_preset_selected() || snapmakers_page())
         return wxString();
-    const std::string pick = SnapmakerLan::by_ip_pick();
-    return pick.empty() ? wxString() : shared_device_page_url(pick);
+    const std::string id = u1_picker(u1_account_now().state).id;
+    return shared_device_page_url(id.empty() ? std::string(U1DeviceTab::NO_PRINTER) : id);
+}
+
+PrinterWebView::U1Shown PrinterWebView::u1_shown()
+{
+    U1Shown out;
+    out.snapmakers = snapmakers_page();
+    if (!out.snapmakers) {
+        out.id     = u1_picker(u1_account_now().state).id;
+        s_u1_shown = out.id;
+        U1PageBridge::picked(out.id);
+    }
+    U1Printers::set_device_pick(out.id);
+    return out;
+}
+
+void PrinterWebView::set_u1(bool u1)
+{
+    if (m_account == nullptr)
+        return;
+    m_account_shown = u1;
+    if (!u1) {
+        update_bar();
+        return;
+    }
+    const U1AccountNow                    now = u1_account_now();
+    std::vector<PrintHostDevices::Device> rows;
+    std::string                           on;
+    // Snapmaker's page has a list of its own.
+    if (!snapmakers_page()) {
+        const U1DeviceTab::Picker picker = u1_picker(now.state);
+        for (const U1DeviceTab::Choice& c : picker.rows) {
+            PrintHostDevices::Device d;
+            d.id    = c.id;
+            d.alias = c.label;
+            rows.push_back(d);
+        }
+        on = picker.id;
+    }
+    set_devices("u1", rows, on);
+    m_u1_rows = !rows.empty();
+
+    auto* const               user   = wxGetApp().sm_get_userinfo();
+    const U1DeviceTab::Button button = U1DeviceTab::account_button(now.state, user ? user->get_user_name() : std::string(), now.trouble);
+    const wxString            label  = from_u8(button.label);
+    if (m_account->GetLabel() != label) {
+        m_account->SetLabel(label);
+        m_bar_state = -1;
+    }
+    m_account->SetToolTip(from_u8(button.tip));
+    s_u1_account_drawn = now.sign;
+    update_bar();
+    if (IsShownOnScreen())
+        read_u1_account(false);
+}
+
+static void refresh_u1_tab()
+{
+    if (u1_preset_selected() && wxGetApp().plater() != nullptr)
+        wxGetApp().plater()->sidebar().update_all_preset_comboboxes(true);
+}
+
+void PrinterWebView::show_u1(const std::string& row_id)
+{
+    SnapmakerLan::set_by_ip_pick(row_id);
+    s_u1_ours_for_now = true;
+    wxGetApp().CallAfter([]() { refresh_u1_tab(); });
+}
+
+void PrinterWebView::u1_account_changed()
+{
+    wxGetApp().CallAfter([]() { refresh_u1_tab(); });
+}
+
+bool PrinterWebView::u1_account_pending()
+{
+    using State       = U1DeviceTab::AccountState;
+    const State state = u1_account_now().state;
+    return state != State::Out && state != State::Ready;
+}
+
+// Asks Snapmaker's service for the account's printers: for the tab somebody looks at, and not more often than every few
+// minutes unless a person wants it `now`.
+void PrinterWebView::read_u1_account(bool now)
+{
+    if (s_u1_reading || !u1_preset_selected())
+        return;
+    const std::shared_ptr<SnapmakerAccount::Account> account = SnapmakerAccount::current();
+    if (!account)
+        return;
+    const auto age = std::chrono::steady_clock::now() - s_u1_read_at;
+    if (!now && s_u1_read_of.lock() == account && (account->ended() || age < std::chrono::seconds(U1DeviceTab::LIST_KEEPS_S)))
+        return;
+    s_u1_reading = true;
+    s_u1_read_of = account;
+    s_u1_read_at = std::chrono::steady_clock::now();
+    std::thread([account]() {
+        try {
+            account->refresh();
+        } catch (const std::exception&) {
+            BOOST_LOG_TRIVIAL(error) << "[DevicePage] reading the account's printers failed";
+        }
+        RemoteAccess::post_to_app([]() {
+            s_u1_reading = false;
+            refresh_u1_tab();
+        });
+    }).detach();
+}
+
+void PrinterWebView::open_account_menu()
+{
+    using Entry = U1DeviceTab::Entry;
+    wxMenu menu;
+    for (const Entry entry : U1DeviceTab::account_menu(u1_account_now().state, snapmakers_page())) {
+        const wxString text = entry == Entry::LogIn      ? _L("Log in") :
+                              entry == Entry::Refresh    ? _L("Refresh") :
+                              entry == Entry::OpenTheirs ? _L("Open Snapmaker's page") :
+                              entry == Entry::OpenOurs   ? _L("Back to EdgeSlicer's page") :
+                                                           _L("Log out");
+        const int      id   = menu.Append(wxID_ANY, text)->GetId();
+        menu.Bind(wxEVT_MENU, [this, entry](wxCommandEvent&) { CallAfter([this, entry]() { account_entry(entry); }); }, id);
+    }
+    popup_menu(m_account, &menu, wxPoint(0, m_account->GetSize().GetHeight()));
+}
+
+void PrinterWebView::account_entry(U1DeviceTab::Entry entry)
+{
+    using Entry = U1DeviceTab::Entry;
+    switch (entry) {
+    case Entry::LogIn:
+        if (AgentTestMode::refuse("Snapmaker sign-in"))
+            return;
+        wxGetApp().sm_request_login(true);
+        SnapmakerAccount::forget(); // whatever became of the sign-in before
+        break;
+    case Entry::LogOut:
+        if (AgentTestMode::refuse("Snapmaker sign-out"))
+            return;
+        wxGetApp().sm_request_user_logout();
+        break;
+    case Entry::Refresh: read_u1_account(true); break;
+    case Entry::OpenTheirs:
+    case Entry::OpenOurs:
+        s_u1_ours_for_now = false;
+        wxGetApp().app_config->set(U1_PAGE_KEY, entry == Entry::OpenTheirs ? "snapmaker" : "edge");
+        show_view(View::Page);
+        break;
+    }
+    u1_account_changed();
+}
+
+void PrinterWebView::add_u1_by_address()
+{
+    PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr || !u1_preset_selected())
+        return;
+    DynamicPrintConfig& config = bundle->printers.get_edited_preset().config;
+    const std::string   model  = config.opt_string("printer_model");
+    PrintHostDevicesDialog(wxGetApp().mainframe, &config, model, from_u8(model)).ShowModal();
+    u1_account_changed();
 }
 
 std::string PrinterWebView::picked_device() const
@@ -551,8 +783,9 @@ void PrinterWebView::update_bar()
     // The preset comboboxes call in here often: lay out only when something changed.
     const bool skip_btn      = m_skip_objects != nullptr && m_skip_mode != SkipMode::None;
     const bool browser_btn   = m_open_browser != nullptr && !m_browser_address.empty();
+    const bool back_btn      = m_account_shown && snapmakers_page();
     const int state = (has_devices ? 1 : 0) | (storage_tab ? 2 : 0) | (multiace_tabs ? 4 : 0) | (skip_btn ? 8 : 0) | (int(m_view) << 4) |
-                      (browser_btn ? 256 : 0);
+                      (browser_btn ? 256 : 0) | (m_account_shown ? 512 : 0) | (back_btn ? 1024 : 0);
     if (state == m_bar_state)
         return;
     m_bar_state = state;
@@ -572,7 +805,9 @@ void PrinterWebView::update_bar()
         m_skip_objects->Show(skip_btn);
     if (m_open_browser != nullptr)
         m_open_browser->Show(browser_btn);
-    m_device_bar->Show(has_devices || storage_tab || multiace_tabs || skip_btn || browser_btn);
+    m_account->Show(m_account_shown);
+    m_back_ours->Show(back_btn);
+    m_device_bar->Show(has_devices || storage_tab || multiace_tabs || skip_btn || browser_btn || m_account_shown);
     m_device_bar->Layout();
     Layout();
 }
@@ -590,6 +825,8 @@ void PrinterWebView::sys_color_changed()
             m_skip_objects->Rescale();
         if (m_open_browser)
             m_open_browser->Rescale();
+        m_account->Rescale();
+        m_back_ours->Rescale();
         m_bar_state = -1;
         update_bar();
     }
@@ -620,6 +857,10 @@ void PrinterWebView::msw_rescale()
         if (m_open_browser) {
             m_open_browser->SetStyle(ButtonStyle::Regular, ButtonType::Window);
             m_open_browser->Rescale();
+        }
+        for (::Button* b : { m_account, m_back_ours }) {
+            b->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+            b->Rescale();
         }
         m_bar_state = -1;
         update_bar();
@@ -1013,10 +1254,27 @@ void PrinterWebView::OnScriptMessage(wxWebViewEvent& evt) {
         };
         view.is_shown = [this]() { return m_view == View::Page && IsShownOnScreen(); };
         // The Storage tab follows the picker, which may be on another printer than a page opened from the Printers tab.
-        view.has_storage  = [this, id]() { return m_storage_has_source && u1_preset_selected() && SnapmakerLan::by_ip_pick() == id; };
+        view.has_storage  = [this, id]() { return m_storage_has_source && u1_preset_selected() && U1Printers::device_pick() == id; };
         view.show_storage = [this, view]() {
             if (view.has_storage())
                 show_storage(true);
+        };
+        view.start = [id]() {
+            const U1AccountNow now = u1_account_now();
+            return U1DeviceTab::start_page(id, now.state, now.trouble);
+        };
+        view.account = [this](const std::string& what) {
+            using Entry = U1DeviceTab::Entry;
+            CallAfter([this, what]() { // a window of its own may follow, and the page is waiting for its answer
+                if (what == "add")
+                    add_u1_by_address();
+                else if (what == "login" || what == "again" || what == "theirs")
+                    account_entry(what == "login" ? Entry::LogIn : what == "again" ? Entry::Refresh : Entry::OpenTheirs);
+            });
+        };
+        view.answered = [this]() {
+            if (m_account_shown && u1_account_now().sign != s_u1_account_drawn)
+                u1_account_changed();
         };
         if (id.empty() || !U1PageBridge::handle(raw, id, m_alive, view))
             BOOST_LOG_TRIVIAL(warning) << "PrinterWebView: refused a u1_call message";

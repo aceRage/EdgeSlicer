@@ -10922,6 +10922,7 @@ void GUI_App::SMUserInfo::notify() {
     GUI::AccountStatus::refresh_async();
     // An account nobody is signed in to any more is asked nothing more.
     SnapmakerAccount::follow_sign_in();
+    PrinterWebView::u1_account_changed();
 }
 bool is_support_filament(int extruder_id)
 {

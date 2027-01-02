@@ -134,6 +134,8 @@ struct AccountPrinter
     std::set<std::string> silent;          // methods it takes and never answers
     std::set<std::string> late;            // methods it answers only with the next answer
     std::set<std::string> refuses;         // methods answered with an error
+    std::set<std::string> unknown;         // methods its Moonraker does not have
+    std::string           calls_itself;    // the serial number it names, "" = its own
 };
 
 class FakeBroker
@@ -320,6 +322,14 @@ private:
                 late                    = printer.late.count(method) != 0;
                 if (printer.refuses.count(method))
                     answer["error"] = { { "code", 400 }, { "message", "refused" } };
+                else if (printer.unknown.count(method))
+                    answer["error"] = { { "code", -32601 }, { "message", "Method not found" } };
+                else if (method == "machine.system_info")
+                    answer["result"] = { { "system_info", { { "product_info", { { "machine_type", "Snapmaker U1" },
+                                                                                { "serial_number", printer.calls_itself.empty() ? serial : printer.calls_itself } } } } } };
+                else if (method == "printer.objects.list")
+                    answer["result"] = { { "objects", { "gcode", "extruder", "extruder1", "extruder2", "extruder3", "heater_bed", "fan", "led cavity_led",
+                                                        "print_task_config", "toolhead", "print_stats" } } };
                 else if (method == "printer.objects.query")
                     answer["result"] = { { "status", status(printer) } };
                 else if (method == "server.files.metadata")

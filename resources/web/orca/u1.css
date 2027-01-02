@@ -155,6 +155,10 @@ dialog label.fill-row { flex-direction: row; align-items: center; justify-conten
 #u1-camera-note button { flex: none; width: auto; height: auto; }
 #u1-camera-said { white-space: pre-line; overflow-wrap: anywhere; }
 
+#u1-start { display: flex; flex-direction: column; gap: var(--space-4); max-width: 520px; margin: var(--space-5) auto; padding: var(--space-5); }
+#u1-start-said { white-space: pre-line; overflow-wrap: anywhere; }
+#u1-start .row { flex-wrap: wrap; }
+
 .u1-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .u1-panel { display: flex; flex-direction: column; min-width: 0; padding: 0; overflow: clip; }
 .u1-panel > * + * { border-top: 0; }
@@ -229,6 +233,13 @@ button.u1-reading:hover:not(:disabled), button.u1-reading[aria-expanded="true"] 
 .u1-state.paused { color: var(--warn); }
 .u1-state.error { color: var(--danger); }
 #u1-message { white-space: pre-line; overflow-wrap: anywhere; }
+#u1-way { flex: none; margin-left: auto; font-size: var(--size-small); }
+#device.offline .u1-who { flex-wrap: wrap; }
+.u1-again { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
+#u1-way:not([hidden]) + .u1-again { margin-left: 0; }
+/* Why it is offline and what to do take the room of the plate, which nobody knows then. */
+#device.offline .u1-plate { width: 88px; height: 88px; }
+#device.offline .u1-job { grid-template-columns: 88px minmax(0, 1fr); }
 .u1-job { display: grid; grid-template: "plate file" auto "plate percent" 1fr "plate rest" auto / 132px minmax(0, 1fr); gap: var(--space-1) var(--space-4); }
 .u1-plate { grid-area: plate; display: grid; place-items: center; width: 132px; height: 132px; border: 1px solid var(--line-2); border-radius: var(--radius-m); background: var(--surface-well); overflow: hidden; }
 .u1-plate img { width: 100%; height: 100%; object-fit: contain; }
@@ -243,8 +254,17 @@ button.u1-reading:hover:not(:disabled), button.u1-reading[aria-expanded="true"] 
 
 .u1-files { flex: 1 1 0; display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; padding: var(--space-2); }
 #u1-files { flex: 1 1 200px; min-height: 0; overflow: auto; }
-.u1-file { display: flex; flex-direction: column; align-items: stretch; justify-content: center; width: 100%; height: auto; min-height: var(--control-m); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-m); background: none; text-align: left; }
+@media (max-width: 749px) {
+  .u1-files { flex: none; }
+  #u1-files { flex: none; max-height: 320px; }
+}
+.u1-file { display: flex; align-items: center; gap: var(--space-2); width: 100%; height: auto; min-height: var(--control-m); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-m); background: none; text-align: left; }
 .u1-file:hover { background: var(--fill-hover); }
+.u1-file-said { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+/* Its plate, or the sign for one: the same room either way. */
+.u1-thumb { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border: 1px solid var(--line-1); border-radius: var(--radius-s); background: var(--surface-well); overflow: hidden; }
+.u1-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.u1-thumb svg { width: 22px; height: 22px; stroke-width: 0.9; color: var(--text-off); }
 .u1-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u1-file-more { font-size: var(--size-small); font-variant-numeric: tabular-nums; }
 #u1-files-note { margin: 0; padding: 0 var(--space-2); white-space: pre-line; overflow-wrap: anywhere; }
