@@ -12,6 +12,7 @@
 #include "slic3r/GUI/PrinterRowsBridge.hpp"
 #include "slic3r/GUI/SkipObjectsDialog.hpp"
 #include "slic3r/GUI/format.hpp"
+#include "slic3r/GUI/AgentMenu.hpp"
 #include "slic3r/GUI/PrintHostDevicesDialog.hpp"
 #include "slic3r/GUI/RemoteAccess.hpp"
 #include "slic3r/GUI/SnapmakerAccount.hpp"
@@ -552,7 +553,7 @@ void PrinterWebView::open_account_menu()
         const int      id   = menu.Append(wxID_ANY, text)->GetId();
         menu.Bind(wxEVT_MENU, [this, entry](wxCommandEvent&) { CallAfter([this, entry]() { account_entry(entry); }); }, id);
     }
-    m_account->PopupMenu(&menu, 0, m_account->GetSize().GetHeight());
+    popup_menu(m_account, &menu, wxPoint(0, m_account->GetSize().GetHeight()));
 }
 
 void PrinterWebView::account_entry(U1DeviceTab::Entry entry)
