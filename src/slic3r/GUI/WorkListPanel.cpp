@@ -232,8 +232,11 @@ void WorkListPanel::OnScriptMessage(wxWebViewEvent& evt)
     const WLP::Message m   = WLP::parse_message(raw);
     switch (m.kind) {
     case WLP::Message::Kind::Get:
+        // The page asks once as it loads, at the app's start. To the hub that would be somebody looking at the printers,
+        // and it would ask them all. A page that is shown asks again (SetPageActive).
+        if (!m_shown) break;
         // The Snapmaker printers on this network, as the phone's list looks for them: while the tab is open.
-        if (m_shown && !RemoteHub::no_hub()) SnapmakerLan::search_in_background();
+        if (!RemoteHub::no_hub()) SnapmakerLan::search_in_background();
         get_list();
         break;
     case WLP::Message::Kind::AddAddress: add_address(m.address); break;
