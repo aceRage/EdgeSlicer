@@ -182,6 +182,7 @@ add_executable(${_TEST_NAME}_tests
     bambu_config_compat_tests.cpp
     preset_quarantine_tests.cpp
     test_flow_variant_edit.cpp
+    test_extruder_sync.cpp
     change_opt_value_tests.cpp
     test_config_value_formatter.cpp
     option_group_line_tests.cpp
