@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:16-0600\n"
+"POT-Creation-Date: 2027-01-01 20:05-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -16505,6 +16505,10 @@ msgstr "Taip pat kaip sienos"
 msgid "Same as the ironed surface"
 msgstr "Taip pat kaip lyginamas paviršius"
 
+#, boost-format
+msgid "\"%1%\" did not report its toolheads."
+msgstr ""
+
 msgid "Click to collapse / expand"
 msgstr "Spustelėkite, kad suskleistumėte / išskleistumėte"
 
@@ -17054,6 +17058,11 @@ msgstr ""
 "Nuskaityti iš multiACE: užpildyti gijas pagal spausdintuve įdėtas rites"
 
 msgid ""
+"No filaments detected on the printer. Please preload the filaments before "
+"syncing."
+msgstr "Spausdintuve gijų neaptikta. Prieš sinchronizuodami įdėkite gijas."
+
+msgid ""
 "No printer is connected. Please connect your U1 from the Device page before "
 "syncing."
 msgstr ""
@@ -17069,11 +17078,6 @@ msgid ""
 msgstr ""
 "Prijungtas spausdintuvas nėra U1. Nepavyksta sinchronizuoti gijų "
 "informacijos. Perjunkite į U1 ir bandykite dar kartą."
-
-msgid ""
-"No filaments detected on the printer. Please preload the filaments before "
-"syncing."
-msgstr "Spausdintuve gijų neaptikta. Prieš sinchronizuodami įdėkite gijas."
 
 msgid ""
 "This printer has no address yet. Add one in its connection settings, then "
@@ -21252,6 +21256,9 @@ msgstr "Nepavyko atsijungti."
 msgid "Bambu defaults"
 msgstr "Bambu numatytosios reikšmės"
 
+msgid "Copy this extruder's settings to the other extruders"
+msgstr ""
+
 #. TRN "Save current Settings"
 #, c-format
 msgid "Save current %s"
@@ -22674,6 +22681,12 @@ msgstr "Z šuolis"
 
 msgid "Retraction when switching material"
 msgstr "Įtraukimas keičiant medžiagą"
+
+msgid "No parameters need to be copied."
+msgstr ""
+
+msgid "Copy parameters"
+msgstr ""
 
 msgid "Ending sound"
 msgstr "Pabaigos garsas"
@@ -50668,6 +50681,18 @@ msgstr "Spausdinimo galvutė T%d"
 msgid "nozzle rack"
 msgstr "purkštukų stovas"
 
+#, c-format
+msgid "Copy the following parameters of %s to %s?"
+msgstr ""
+
+msgid "Only show modified values"
+msgstr ""
+
+msgid ""
+"Some settings differ but cannot be copied: the extruders have a different "
+"drive or nozzle flow type."
+msgstr ""
+
 msgid "The printer move out of range.Please go home again!"
 msgstr ""
 "Spausdintuvo judesys išeina už ribų. Grąžinkite ašis į pradinę padėtį dar "
@@ -62742,22 +62767,61 @@ msgstr ""
 msgid "\"%1%\" does not say what it is doing, so no print is started on it."
 msgstr ""
 
-msgid "Nothing was sent."
+#, boost-format
+msgid "A print is already being sent to \"%1%\"."
 msgstr ""
 
-#, boost-format
-msgid "\"%1%\" did not report its toolheads."
+msgid "Nothing was sent."
 msgstr ""
 
 msgid "The file was uploaded, but the print was not started."
 msgstr ""
 
 #, boost-format
+msgid ""
+"\"%1%\" did not confirm the start of the print. Look at the printer before "
+"sending again: it may have taken the file."
+msgstr ""
+
+#, boost-format
 msgid "\"%1%\" answers."
+msgstr ""
+
+msgid "Snapmaker account (Snapmaker's print dialog)"
+msgstr ""
+
+msgid "Print Preferences"
+msgstr ""
+
+msgid "Auto Leveling"
+msgstr ""
+
+msgid "The printer measures the bed before this print."
+msgstr ""
+
+msgid "Flow Calibration"
+msgstr ""
+
+msgid ""
+"The printer calibrates the flow of the toolheads this print uses before it "
+"starts."
+msgstr ""
+
+msgid "The printer records a time-lapse of this print with its camera."
+msgstr ""
+
+msgid "Send to a Snapmaker U1"
+msgstr ""
+
+msgid "Snapmaker's print dialog opens next."
 msgstr ""
 
 #, boost-format
 msgid "Send to \"%1%\" (%2%)"
+msgstr ""
+
+#, boost-format
+msgid "To %1%, over your network."
 msgstr ""
 
 msgid ""

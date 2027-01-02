@@ -24,6 +24,17 @@ namespace SnapmakerLan {
 // given, so sending exactly this many flags is both safe and complete.
 constexpr int TOOLHEAD_COUNT = 4;
 
+// What one print asks the printer to do before and while it runs (SET_PRINT_PREFERENCES). Nothing by itself.
+struct PrintPreferences
+{
+    bool bed_level { false };
+    bool flow_calibrate { false };
+    bool time_lapse { false };
+};
+// "SET_PRINT_PREFERENCES BED_LEVEL=0 FLOW_CALIBRATE=0 TIME_LAPSE_CAMERA=0", all three always named: the firmware keeps
+// what the last print asked for. As EdgeSlicerRS writes it (crates/edge-devices/src/hosts/snapmaker.rs).
+std::string preferences_command(const PrintPreferences& preferences);
+
 // The END_UNLOAD_FILAMENT=[..] parameter for a print that uses `used_toolheads`: a 1 for each of
 // them and an explicit 0 for the rest, TOOLHEAD_COUNT entries, no spaces (a Klipper parameter value
 // ends at a space, and the firmware parses the list with ast.literal_eval).

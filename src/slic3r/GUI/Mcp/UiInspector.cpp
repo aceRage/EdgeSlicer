@@ -2954,7 +2954,10 @@ void pick_row(wxWindow* w, int index)
         return;
     }
     items->SetSelection(index);
-    const wxEventType type = dynamic_cast<wxChoice*>(w) != nullptr ? wxEVT_CHOICE : dynamic_cast<wxListBox*>(w) != nullptr ? wxEVT_LISTBOX : wxEVT_COMBOBOX;
+    // wxComboBox first: on Windows it is a wxChoice as well.
+    const wxEventType type = dynamic_cast<wxComboBox*>(w) != nullptr ? wxEVT_COMBOBOX :
+                             dynamic_cast<wxChoice*>(w) != nullptr   ? wxEVT_CHOICE :
+                             dynamic_cast<wxListBox*>(w) != nullptr  ? wxEVT_LISTBOX : wxEVT_COMBOBOX;
     send_pick_event(w->GetEventHandler(), w, w->GetId(), type, index, text);
 }
 
