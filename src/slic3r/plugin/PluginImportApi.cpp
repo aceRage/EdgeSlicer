@@ -129,6 +129,8 @@ bool parse_import_args(const nlohmann::json& args, ImportRequest& out, std::stri
         if (s.size() <= k_max_source_bytes && untrusted::parse_url(s, u) && (u.scheme == "https" || u.scheme == "http") && !u.has_userinfo)
             out.source = s;
     }
+    if (const auto via = args.find("via"); via != args.end() && (*via == "window" || *via == "program"))
+        out.via = via->get<std::string>();
     return true;
 }
 
@@ -155,7 +157,7 @@ bool needs_dialog(bool always_allowed, const std::vector<StagedFile>& files)
     return false;
 }
 
-ImportOutcome run_import(const ImportCall& call)
+static ImportOutcome run_import_checked(const ImportCall& call, std::string& failure)
 {
     ImportOutcome out;
     auto          refuse = [&out](const std::string& reason) {
@@ -199,11 +201,17 @@ ImportOutcome run_import(const ImportCall& call)
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
         state = ui.state();
     }
-    if (const std::string why = ui_state_refusal(state); !why.empty())
+    const bool tell_user = !req.via.empty();
+    if (const std::string why = ui_state_refusal(state); !why.empty()) {
+        if (tell_user && state.window_shown)
+            failure = why;
         return refuse(why);
+    }
 
-    StageResult staged = stage_files(call.plugin_key, call.storage_dir, req.paths);
+    StageResult staged = stage_files(call.plugin_key, SourceAccess{call.storage_dir, call.may_read}, req.paths);
     if (!staged.ok) {
+        if (tell_user)
+            failure = staged.error;
         out.error = "bad import_files call: " + staged.error;
         return out;
     }
@@ -217,6 +225,8 @@ ImportOutcome run_import(const ImportCall& call)
     if (staged.files.empty()) {
         BOOST_LOG_TRIVIAL(info) << "plugin " << call.plugin_key << ": import_files: nothing usable (" << staged.skipped.size()
                                 << " skipped)";
+        if (tell_user && !staged.skipped.empty())
+            failure = staged.skipped.front().name + ": " + staged.skipped.front().reason;
         out.ok    = true;
         out.value = std::move(value);
         return out;
@@ -265,6 +275,8 @@ ImportOutcome run_import(const ImportCall& call)
     boost::filesystem::path              session;
     if (!commit_batch(staged, call.plugin_key, final_paths, session, error)) {
         out.error = "the files could not be kept for import: " + error;
+        if (tell_user)
+            failure = out.error;
         return out;
     }
     LoadRequest load;
@@ -277,6 +289,8 @@ ImportOutcome run_import(const ImportCall& call)
         load.kinds.push_back(f.kind);
     if (!ui.load(load, error)) {
         out.error = "EdgeSlicer could not load the files: " + error;
+        if (tell_user)
+            failure = out.error;
         return out;
     }
     for (const StagedFile& f : staged.files)
@@ -285,6 +299,16 @@ ImportOutcome run_import(const ImportCall& call)
                             << staged.skipped.size() << (asked ? "" : " (always allowed)");
     out.ok    = true;
     out.value = std::move(value);
+    return out;
+}
+
+ImportOutcome run_import(const ImportCall& call)
+{
+    // At most one per call that passed the gate, so the rate limit holds for these too.
+    std::string         failure;
+    const ImportOutcome out = run_import_checked(call, failure);
+    if (!failure.empty())
+        current_ui().report_failure(call.plugin_name.empty() ? call.plugin_key : call.plugin_name, failure);
     return out;
 }
 

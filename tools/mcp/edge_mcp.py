@@ -7,7 +7,7 @@ What it does, and never more than this:
 
 * starts ``EdgeSlicer.exe --mcp --datadir <scratch>`` on a private Win32 desktop that is never shown, so no window
   of the copy reaches the visible desktop, takes the focus or sees a mouse or a key; the sandboxed Python plugin
-  helper gets one right on that desktop (``let_plugin_helpers_in``), without which Windows does not start it there;
+  helper gets two rights on that desktop (``let_plugin_helpers_in``): to start there, and to make its hidden window;
 * puts the copy in a job object that ends with this script, so nothing it started outlives the run;
 * refuses a data folder inside ``%APPDATA%`` or the portable ``data_dir`` next to the executable (the app refuses
   the same on its side, before it reads anything);
@@ -332,6 +332,7 @@ if IS_WINDOWS:
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     WM_CLOSE = 0x0010
     PW_RENDERFULLCONTENT = 2
+    DESKTOP_CREATEWINDOW = 0x0002
     DESKTOP_WRITEOBJECTS = 0x0080
     OWNER_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION = 0x1, 0x4, 0x10
 
@@ -363,15 +364,17 @@ def object_security(handle, information=0x4):
 
 
 def let_plugin_helpers_in(desktop):
-    """Adds one entry to the access list of `desktop`, the private one made for a copy: DESKTOP_WRITEOBJECTS for the
-    capability of EdgeSlicer's sandboxed plugin helpers.
+    """Adds one entry to the access list of `desktop`, the private one made for a copy: DESKTOP_WRITEOBJECTS and
+    DESKTOP_CREATEWINDOW for the capability of EdgeSlicer's sandboxed plugin helpers.
 
     The helper runs in an AppContainer and inherits the copy's desktop. As soon as a process loads user32.dll, Windows
     opens its desktop, and that needs DESKTOP_READOBJECTS and DESKTOP_WRITEOBJECTS. A new desktop already gives every
     AppContainer the first (with ENUMERATE and SWITCHDESKTOP, taken over from the window station), but not the second,
-    so the helper ended with 0xC0000142 before its first line. The visible desktop gives every AppContainer all rights
-    but SWITCHDESKTOP; here the helper may still not create a window or a menu, set a hook, or record or play back input, any other
-    AppContainer gets nothing new, and the helper's own job object keeps it from using the copy's windows.
+    so the helper ended with 0xC0000142 before its first line. CREATEWINDOW is for the helper's one hidden window, which
+    takes model files from the plugin itself (PluginHandoffWindow.hpp); without it the helper runs on without that window.
+    The visible desktop gives every AppContainer all rights but SWITCHDESKTOP; here the helper may still not create a menu,
+    set a hook, or record or play back input, any other AppContainer gets nothing new, and the helper's own job object keeps
+    it from using the copy's windows.
 
     The window station and the visible desktop are not touched, and the entry goes with the desktop."""
     sid = capability_sid(PLUGIN_HELPER_CAPABILITY)
@@ -379,7 +382,7 @@ def let_plugin_helpers_in(desktop):
     if sid in current:
         return
     changed = ctypes.c_void_p()
-    if not TextToSecurity("%s(A;;0x%x;;;%s)" % (current, DESKTOP_WRITEOBJECTS, sid), 1, ctypes.byref(changed), None):
+    if not TextToSecurity("%s(A;;0x%x;;;%s)" % (current, DESKTOP_WRITEOBJECTS | DESKTOP_CREATEWINDOW, sid), 1, ctypes.byref(changed), None):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         if not SetUserObjectSecurity(desktop, ctypes.byref(wintypes.DWORD(DACL_SECURITY_INFORMATION)), changed):

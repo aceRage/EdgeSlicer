@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:33-0600\n"
+"POT-Creation-Date: 2027-01-02 01:18-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -55542,6 +55542,10 @@ msgstr ""
 "Файли STL, STEP та OBJ із цього плагіна надалі додаються без цього "
 "запитання. Про файли 3MF та ZIP запитується завжди. Ви можете відкликати "
 "дозвіл на картці плагіна."
+
+#, c-format
+msgid "The plugin \"%s\" could not add a file. %s"
+msgstr ""
 
 #, c-format
 msgid "Added %d file from the plugin \"%s\"."

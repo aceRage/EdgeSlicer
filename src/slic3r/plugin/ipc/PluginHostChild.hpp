@@ -29,10 +29,21 @@ int run_child(Channel& channel);
 
 // The open shim (PluginOpenShim.cpp): webbrowser / os.startfile / subprocess "open" commands become
 // host.open.* calls. Installed in every helper after the sandbox, before any plugin is imported.
-// slicer_only (an unconfined helper, design 2.5): only a Popen / os.system of the slicer executable
-// with model files is routed (to import_files); webbrowser, os.startfile and other commands are
-// left to the OS.
+// slicer_only (an unconfined helper, design 2.5): only the slicer is routed: a Popen / os.system /
+// os.startfile of it with model files (to import_files) and a shutil.which for it that finds nothing;
+// webbrowser, other files and other commands are left to the OS.
 bool install_open_shim(std::string& error, bool slicer_only = false);
+// Hands over what the plugin has sent to the helper's window so far (PluginHandoffWindow.hpp) and
+// waits for the answer; nothing when there is no window. Not with the GIL held.
+void flush_handoff_window();
+
+// What shutil.which("orca-slicer") answers when there is no such program (sandboxed: always): the path
+// of a small text file named orca-slicer(.exe) in a new folder of the helper's temp folder. Plugins
+// check that the file exists before they "start" it; the shim takes that start, and the file itself
+// cannot run. Made on first use, "" when it could not be made.
+std::string handoff_program_path();
+std::string existing_handoff_program(); // "" when it was not made yet
+void        remove_handoff_program();
 // Tests: the shim's plan for one command line in a mode ("open", "reveal", "import" or "none") and
 // the names that mode patches, from a scratch copy of the shim that patches nothing.
 bool open_shim_plan_for_testing(const std::vector<std::string>& argv, bool slicer_only, std::string& kind,

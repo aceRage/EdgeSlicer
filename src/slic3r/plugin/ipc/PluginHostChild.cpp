@@ -1,4 +1,5 @@
 #include "PluginHostChild.hpp"
+#include "PluginHandoffWindow.hpp"
 #include "PluginLocalhostRelay.hpp"
 
 #include "PluginIpcChannel.hpp"
@@ -8,6 +9,7 @@
 #include <libslic3r/PrintConfig.hpp>
 #include <libslic3r/Utils.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
+#include <slic3r/plugin/PluginImportApi.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/PyPluginTrampoline.hpp>
@@ -216,7 +218,8 @@ private:
     std::atomic<bool>                                  m_stopping{false};
 };
 
-ChildMux* g_mux = nullptr;
+ChildMux*            g_mux     = nullptr;
+PluginHandoffWindow* g_handoff = nullptr;
 
 nlohmann::json rpc_roundtrip(nlohmann::json request, int timeout_ms = k_default_timeout_ms)
 {
@@ -602,6 +605,12 @@ ExecutionResult run_layer_geometry(const nlohmann::json& msg, std::string& error
 
 } // namespace
 
+void flush_handoff_window()
+{
+    if (g_handoff != nullptr)
+        g_handoff->flush();
+}
+
 std::unique_lock<std::recursive_mutex> lock_child_request(bool& active)
 {
     if (g_io_mutex == nullptr) {
@@ -903,6 +912,23 @@ int run_child(Channel& channel)
         return 2;
     child_diag("ready");
 
+    // The window plugins look for to hand a model to the slicer (PluginHandoffWindow.hpp). Best effort:
+    // without it the helper works as before. Every check is EdgeSlicer's; this only names the files.
+    PluginHandoffWindow handoff;
+    {
+        PluginHandoffWindow::Options options;
+        options.log     = child_diag;
+        options.deliver = [](const std::vector<std::string>& paths) {
+            (void) call_host(plugin_import::k_method_import_files, {{"paths", paths}, {"via", "window"}});
+        };
+        std::string window_error;
+        if (handoff.start(std::move(options), window_error)) {
+            child_diag("hand-off window ready");
+            g_handoff = &handoff;
+        } else
+            child_diag("no hand-off window: " + window_error);
+    }
+
     // Writes a reply and ends the request: from here on EdgeSlicer is not reading this channel
     // until it sends the next one.
     // Written through the mux (its single writer); the request ends under the channel lock the
@@ -1006,6 +1032,7 @@ int run_child(Channel& channel)
                     reply = {{"type", k_type_error}, {"message", std::string("window events failed: ") + ex.what()}};
                 }
             }
+            handoff.flush();
             stamp_request_id(reply, msg);
             if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
@@ -1063,6 +1090,9 @@ int run_child(Channel& channel)
                 else
                     reply = execution_result_json(completion.result, completion.cancelled, msg);
             }
+            // What the run sent to the window belongs to it: handed over and answered before the result,
+            // as import_files would be (a slicing step is refused there, as it is for import_files).
+            handoff.flush();
             stamp_request_id(reply, msg);
             if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
@@ -1075,9 +1105,13 @@ int run_child(Channel& channel)
     }
 
     child_diag("stopping");
+    handoff.request_stop();
     PluginManager::instance().shutdown();
+    g_handoff = nullptr;
+    remove_handoff_program();
     g_mux = nullptr;
     mux.stop();
+    handoff.join(); // a call in progress has failed by now: the channel is closed
     child_diag("stopped");
     g_channel  = nullptr;
     g_io_mutex = nullptr;

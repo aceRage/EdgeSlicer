@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:33-0600\n"
+"POT-Creation-Date: 2027-01-02 01:18-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -53340,6 +53340,10 @@ msgid ""
 msgstr ""
 "그러면 이 플러그인의 STL, STEP, OBJ 파일은 묻지 않고 추가합니다. 3MF와 ZIP 파"
 "일은 항상 묻습니다. 플러그인 카드에서 취소할 수 있습니다."
+
+#, c-format
+msgid "The plugin \"%s\" could not add a file. %s"
+msgstr ""
 
 #, c-format
 msgid "Added %d file from the plugin \"%s\"."

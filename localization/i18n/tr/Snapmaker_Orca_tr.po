@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:33-0600\n"
+"POT-Creation-Date: 2027-01-02 01:18-0600\n"
 "PO-Revision-Date: 2025-09-14 23:43+0300\n"
 "Last-Translator: GlauTech\n"
 "Language-Team: \n"
@@ -55101,6 +55101,10 @@ msgstr ""
 "Bu eklentiden gelen STL, STEP ve OBJ dosyaları bundan sonra bu soru "
 "sorulmadan eklenir. 3MF ve ZIP dosyaları için her zaman sorulur. Bunu "
 "eklentinin kartından geri alabilirsiniz."
+
+#, c-format
+msgid "The plugin \"%s\" could not add a file. %s"
+msgstr ""
 
 #, c-format
 msgid "Added %d file from the plugin \"%s\"."

@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:33-0600\n"
+"POT-Creation-Date: 2027-01-02 01:18-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -50292,6 +50292,10 @@ msgid ""
 msgstr ""
 "之后来自此插件的STL、STEP和OBJ文件会直接添加，不再询问。3MF和ZIP文件总是会询"
 "问。您可以在插件卡片上撤销此授权。"
+
+#, c-format
+msgid "The plugin \"%s\" could not add a file. %s"
+msgstr ""
 
 #, c-format
 msgid "Added %d file from the plugin \"%s\"."

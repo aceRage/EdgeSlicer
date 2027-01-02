@@ -182,6 +182,20 @@ public:
 
     bool on_ui_thread() const override { return wxTheApp != nullptr && wxIsMainThread(); }
 
+    void report_failure(const std::string& plugin_name, const std::string& reason) override
+    {
+        if (wxTheApp == nullptr)
+            return;
+        plugin_host::run_on_ui_blocking([plugin_name, reason]() {
+            Plater* plater = wxGetApp().plater();
+            if (NotificationManager* notifications = plater != nullptr ? plater->get_notification_manager() : nullptr; notifications != nullptr)
+                notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                                                 into_u8(wxString::Format(_L("The plugin \"%s\" could not add a file. %s"), from_u8(plugin_name),
+                                                                          from_u8(reason))));
+            return true;
+        });
+    }
+
     bool project_has_object_settings(const boost::filesystem::path& path) override
     {
         try {

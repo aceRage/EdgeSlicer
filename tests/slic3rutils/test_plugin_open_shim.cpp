@@ -690,7 +690,7 @@ TEST_CASE("Open shim: a slow answer to the link question does not count against 
     manager.unload_plugin("OpenShim_Page");
 }
 
-TEST_CASE("Open shim: in an unconfined helper only the slicer-with-model-files case is routed", "[PluginOpenShim][PluginUnconfined][Python]")
+TEST_CASE("Open shim: in an unconfined helper only the slicer is routed", "[PluginOpenShim][PluginUnconfined][Python]")
 {
     // Design 2.5: everything else goes to the OS directly. The plan comes from a scratch copy of the
     // shim that patches nothing in this process.
@@ -735,7 +735,11 @@ TEST_CASE("Open shim: in an unconfined helper only the slicer-with-model-files c
     std::string              kind, error;
     std::vector<std::string> patched;
     REQUIRE(plugin_ipc::open_shim_plan_for_testing({"x"}, true, kind, patched, error));
-    CHECK(patched == std::vector<std::string>{"subprocess.Popen", "os.system"});
+#ifdef _WIN32
+    CHECK(patched == std::vector<std::string>{"os.startfile", "subprocess.Popen", "os.system", "shutil.which"});
+#else
+    CHECK(patched == std::vector<std::string>{"subprocess.Popen", "os.system", "shutil.which"});
+#endif
     REQUIRE(plugin_ipc::open_shim_plan_for_testing({"x"}, false, kind, patched, error));
     CHECK(std::find(patched.begin(), patched.end(), "webbrowser.open") != patched.end());
     CHECK(std::find(patched.begin(), patched.end(), "subprocess.Popen") != patched.end());

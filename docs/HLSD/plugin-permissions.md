@@ -177,12 +177,19 @@ Some access needs no grant because it is part of the plugin system's normal oper
 
 ### Plugin imports
 
-`orca.host.plater().import_files(paths, title=None, source=None)` hands files in the
-plugin's storage folder to the plate (Edge extension, tests/design_plugin_downloads.md):
+`orca.host.plater().import_files(paths, title=None, source=None)` hands files the
+plugin may read to the plate (Edge extension, tests/design_plugin_downloads.md):
 
-- Only regular files inside the storage folder are accepted: no links, junctions, hard
-  links, devices or folders, opened without following links and checked again on the
-  open handle. STL, 3MF, STEP, OBJ and ZIP only, content checked on EdgeSlicer's copy.
+- From where: the plugin's storage folder, and files and folders the user granted it
+  (`fs_read`, `fs_readwrite`). A plugin that runs without the sandbox: any folder but
+  EdgeSlicer's own secret stores. EdgeSlicer decides this from the saved grants and its own
+  record of the mode; what the helper says about either is not used. A file the plugin may
+  not read and a file that does not exist get the same answer.
+- Only regular files: no hard links, devices, folders, network paths, device paths, short
+  names that lead elsewhere or alternate streams. The file is opened once, the path of the
+  open file is what is checked, and the copy is made from that open file. A link inside the
+  storage folder is refused; a folder link inside a granted folder counts as what it leads to.
+  STL, 3MF, STEP, OBJ and ZIP only, content checked on EdgeSlicer's copy.
   Caps: 32 files, 500 MB each, 1 GiB per call, 6 calls a minute, one dialog at a time.
 - EdgeSlicer copies the files to `<cache>/EdgeSlicer/PluginImports/<key>` (a secret
   store for plugins: neither readable nor writable by them) and loads that copy.
@@ -200,6 +207,31 @@ plugin's storage folder to the plate (Edge extension, tests/design_plugin_downlo
   2 GiB. The plugin card offers "Open imports folder" and "Clear plugin data" (the storage
   folder's size; the helper is stopped first, links are removed as links). Deleting a plugin
   offers to remove its storage folder and its imports, and forgets its import decision.
+
+#### Hand-off as to OrcaSlicer
+
+Many plugins give a finished model to OrcaSlicer by sending its window the command line of a
+second instance, or by starting `orca-slicer` with the file. Both end in `import_files` above,
+with its question, limits and refusals:
+
+- Window (Windows): the helper has one hidden window of class `wxWindowNR` with the
+  `Instance_Hash_Minor` / `Instance_Hash_Major` properties (random values). It takes
+  `WM_COPYDATA` with `dwData` 1 and a command line of at most 512 KiB, 32 files; the first
+  item (the program), options and links are dropped. It takes a message only when one of the
+  helper's own threads is the one that waits for it (Wait Chain Traversal; window hooks do
+  not tell the sender's process). What cannot be checked is dropped, and so is everything in
+  the second after a message from another program. Files sent together
+  are one import, and a run's result waits until its files are answered.
+- Program: `shutil.which("orca-slicer")` (and `OrcaSlicer`, `orca_slicer`, `edgeslicer`)
+  gives the path of a small text file, not a program. `subprocess`, `os.system` and
+  `os.startfile` of it with model files are an import, with anything else a
+  `PermissionError`. No program is started. Without the sandbox a real OrcaSlicer on the
+  PATH is found as always, and a start of it with model files is an import too.
+- The plugin gets no answer in these two ways, so a file that is refused is told to the user
+  in a notification. Refusals by the rate limit, or because the plugin is switched off, are not.
+- Not covered: plugins that need a visible window or a title, G-code files, programs the
+  plugin starts that send the message themselves, and OrcaSlicer's D-Bus (Linux) and
+  notification (macOS) routes.
 
 ### Denied paths
 

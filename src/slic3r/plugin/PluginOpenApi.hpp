@@ -77,6 +77,10 @@ bool is_executable_name(const std::string& file_name);
 // for everything else, executables included.
 PathAction action_for_file_name(const std::string& file_name);
 
+// The lexical part of check_path on its own (`path` is `utf8` as a path), nothing on disk is looked
+// at: "" when fine, else the reason. The import of files outside the storage folder uses it too.
+std::string path_lexical_refusal(const std::string& utf8, const boost::filesystem::path& path);
+
 struct PathCheck
 {
     bool                    ok{false};

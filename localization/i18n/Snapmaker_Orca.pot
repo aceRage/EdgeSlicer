@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:33-0600\n"
+"POT-Creation-Date: 2027-01-02 01:18-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -45579,6 +45579,10 @@ msgid ""
 "STL, STEP and OBJ files from this plugin are then added without this "
 "question. 3MF and ZIP files are always asked about. You can revoke this on "
 "the plugin's card."
+msgstr ""
+
+#, possible-c-format
+msgid "The plugin \"%s\" could not add a file. %s"
 msgstr ""
 
 #, possible-c-format

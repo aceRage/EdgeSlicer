@@ -3,12 +3,12 @@
 
 // Files a plugin hands to EdgeSlicer to put on the plate (orca.host.plater.import_files,
 // tests/design_plugin_downloads.md section 3). The plugin's files are hostile input: this module
-// checks each path against the plugin's own storage folder, opens it without following links,
-// copies it into a folder no plugin can write (the imports root in the OS cache folder), and
+// checks each path against the plugin's own storage folder (and, when the caller allows more, the
+// folders the plugin may read), opens it without following links, copies it into a folder no plugin can write (the imports root in the OS cache folder), and
 // checks the copy. Nothing that happens to the plugin's file after the copy matters.
 //
-// Plain C++ (no wx, no Python, no PluginManager): the caller passes the plugin key and its
-// storage folder, so every rule here can be unit tested on its own.
+// Plain C++ (no wx, no Python, no PluginManager): the caller passes the plugin key, its storage
+// folder and the answer to "may this plugin read that path", so every rule here can be unit tested on its own.
 
 #include <chrono>
 #include <cstdint>
@@ -105,13 +105,32 @@ struct StageResult
     std::vector<SkippedFile> skipped;
 };
 
-// Checks and copies `paths` (each must be a file inside storage_dir) into a new batch folder.
+// Where the files of a call may come from. Set by EdgeSlicer, never from the helper's message.
+struct SourceAccess
+{
+    boost::filesystem::path storage_dir;
+    // Files outside the storage folder: true for a path the plugin may read (sandboxed: a folder or
+    // file the user granted it; without the sandbox: anything but EdgeSlicer's secret stores). Asked
+    // for the path as written out in full and again for where the opened file really is. Empty: the
+    // storage folder only.
+    std::function<bool(const boost::filesystem::path&)> may_read;
+};
+
+// Checks and copies `paths` into a new batch folder.
+// A file outside the storage folder (only with may_read): an absolute local path without "." / "..",
+// ':' after the drive, device names or names ending in a dot or space; no network drive; short 8.3
+// names written out; no symbolic link on the way; then opened, and where the open file really is
+// must be local and covered too. All refusals that depend on what is on the disk read the same, so a
+// plugin cannot use them to look for files it may not read.
+// For every file:
 // Per file, fail closed: lexical check, no-follow open, a regular file with one link that is
 // really where the path says (no symlink, junction or reparse point on the way), a v1 type, at
 // most limits().max_file_bytes (also while copying: a growing file is cut off and refused), the
 // call total at most limits().max_total_bytes, then content_matches_extension on the copy.
 // A call with no paths or more than limits().max_files, a bad plugin key, or a storage folder
 // that cannot be resolved is refused as a whole.
+StageResult stage_files(const std::string& plugin_key, const SourceAccess& access, const std::vector<std::string>& paths);
+// The storage folder only.
 StageResult stage_files(const std::string& plugin_key, const boost::filesystem::path& storage_dir, const std::vector<std::string>& paths);
 
 // Moves the staged files into a new session folder <plugin imports dir>/import_<yyyymmdd-hhmmss>[_n]
