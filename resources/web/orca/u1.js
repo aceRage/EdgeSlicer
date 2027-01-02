@@ -11,6 +11,9 @@
 const $ = (id) => document.getElementById(id);
 const PRINTER = new URLSearchParams(location.search).get('id') || '';
 const EVERY = 2500; // ms between two readings
+// Over the account every question goes through Snapmaker's broker: fewer, and ever fewer while the printer is silent.
+const EVERY_ACCOUNT = 5000;
+const SILENT_ACCOUNT = [5000, 10000, 20000, 30000];
 
 // ---- the app ----
 
@@ -122,6 +125,7 @@ const icons = {
   dial: '<circle cx="10" cy="10" r="7"/><path d="M10,10l3.2-3.2M5.8,12.5a4.9,4.9,0,0,1,6.3-6.9"/><circle cx="10" cy="10" r="0.8"/>',
   edit: '<path d="M4,16l.8-3.4L13.2,4.2l2.6,2.6L7.4,15.2zM11.6,5.8l2.6,2.6"/>',
   more: '<path d="M8,5.5l4.5,4.5L8,14.5"/>',
+  plate: '<path d="M10,2.5l6.5,3.7v7.6L10,17.5l-6.5-3.7V6.2zM3.5,6.2L10,10l6.5-3.8M10,10v7.5"/>',
   head: '<path class="cable" d="M24,1h12v13H24z"/><rect class="body" x="4" y="13" width="52" height="86" rx="7"/><path class="edge" d="M4,86h52"/><path class="tip" d="M23,99h14v5l-4.5,5h-5l-4.5-5z"/>',
 };
 
@@ -131,6 +135,8 @@ const page = {
   caps: null, // what the printer has; kept while it is offline
   reading: null,
   asked: false, // it has answered, or not answered, once
+  way: '', // 'lan' or 'account': how the last answer came
+  silent: 0, // answers in a row that were none
   active: false, // on screen: asked for at the start, and said by the app at each change
   timer: 0,
   turn: 0,
@@ -142,7 +148,12 @@ const page = {
 };
 const looking = () => page.active && !document.hidden;
 
-function watch(refresh, after = refresh ? 0 : EVERY) {
+function pause() {
+  if (page.way !== 'account') return EVERY;
+  return page.silent ? SILENT_ACCOUNT[Math.min(page.silent, SILENT_ACCOUNT.length) - 1] : EVERY_ACCOUNT;
+}
+
+function watch(refresh, after = refresh ? 0 : pause()) {
   clearTimeout(page.timer);
   if (refresh) {
     page.turn += 1;
@@ -160,6 +171,13 @@ function watch(refresh, after = refresh ? 0 : EVERY) {
     }
     if (turn !== page.turn) return;
     page.asked = true;
+    page.silent = answer.online ? 0 : page.silent + 1;
+    // Another way to the printer is another list of what can be done over it.
+    if (answer.way !== undefined && answer.way !== page.way) {
+      page.way = answer.way;
+      page.caps = null;
+      files.of = null;
+    }
     if (answer.caps) page.caps = answer.caps;
     page.reading = answer.reading || null;
     draw(answer);
@@ -198,7 +216,27 @@ const places = () => ({
   speed: {},
 });
 
+// Nothing to show: signed out, signing in, a session that is over. Else null.
+const STARTS = { login: 'Log in', again: 'Try again', add: 'Add by IP address', theirs: 'Open Snapmaker\'s page' };
+function drawStart(start) {
+  const box = $('u1-start');
+  $('u1').hidden = Boolean(start);
+  box.hidden = !start;
+  const of = JSON.stringify(start || null);
+  if (box.dataset.for === of) return;
+  box.dataset.for = of;
+  if (!start) return;
+  say(''); // about a printer that is not shown any more
+  $('u1-start-said').textContent = start.text;
+  $('u1-start-buttons').replaceChildren(...start.buttons.filter((what) => STARTS[what]).map((what, index) => {
+    const button = el('button', { type: 'button', className: index ? '' : 'primary', textContent: t(STARTS[what]) });
+    button.addEventListener('click', () => attempt(() => call('account', { what })));
+    return button;
+  }));
+}
+
 function draw(answer) {
+  drawStart(answer.start || null);
   const r = page.reading;
   const caps = page.caps || places();
   $('device').classList.toggle('offline', !r && page.asked);
@@ -475,6 +513,9 @@ function drawTask(caps, r, answer) {
   $('u1-message').textContent = r ? message : (message || '').split('\n')[0];
   $('u1-message').title = message || '';
   $('u1-message').className = r ? 'quiet' : 'error';
+  $('u1-way').hidden = page.way !== 'account';
+  $('u1-again').hidden = Boolean(r) || !page.asked;
+  $('u1-instead').hidden = !answer.instead;
   $('u1-info').classList.toggle('none', !job);
   $('u1-file').textContent = job ? r.file : t('N/A');
   $('u1-file').title = job ? r.file : '';
@@ -493,11 +534,18 @@ function drawTask(caps, r, answer) {
 }
 $('u1-pause').addEventListener('click', () => attempt(() => command({ action: page.reading && page.reading.state === 'paused' ? 'resume' : 'pause' })));
 $('u1-stop').addEventListener('click', () => attempt(() => command({ action: 'stop' })));
+$('u1-try').addEventListener('click', () => watch(true));
+// For this printer and until it answers at its address again: the app decides that, not this page.
+$('u1-instead').addEventListener('click', () => attempt(async () => {
+  await call('instead');
+  watch(true);
+}));
 
 // The picture the printer keeps beside the file it prints, asked for once for each.
 const plate = { of: null };
 function drawPlate(r) {
-  const file = (r && r.file) || '';
+  // The printer serves pictures on its own network only.
+  const file = (r && page.caps && page.caps.network && r.file) || '';
   if (!r || plate.of === file) return;
   plate.of = file;
   const show = (picture) => {
@@ -516,8 +564,9 @@ function drawFiles(r) {
   const storage = Boolean(page.caps && page.caps.storage);
   $('u1-files-all').hidden = !storage;
   for (const button of $('u1-files').children) button.disabled = !storage;
+  pumpThumbs();
   if (!r || $('u1-files-pane').hidden) return;
-  const of = JSON.stringify([onJob(r), r.file]);
+  const of = JSON.stringify([onJob(r), r.file, page.way]);
   if (files.of === of) return;
   files.of = of;
   readFiles();
@@ -528,6 +577,11 @@ async function readFiles() {
     $('u1-files-note').textContent = text;
     $('u1-files-note').hidden = !text;
   };
+  if (page.caps && !page.caps.network) {
+    $('u1-files').replaceChildren();
+    said(t('Needs the printer on your network.'));
+    return;
+  }
   if (!$('u1-files').childElementCount) said(t('Loading...'));
   let list = [];
   try {
@@ -538,14 +592,72 @@ async function readFiles() {
     if (turn !== files.turn) return;
     said(`${t('The printer\'s files could not be listed.')}\n${error.message}`);
   }
+  forgetThumbs();
   $('u1-files').replaceChildren(...list.map((file) => {
-    const button = el('button', { type: 'button', className: 'u1-file', title: file.name },
-      el('span', { className: 'u1-file-name', textContent: file.name }),
-      el('span', { className: 'quiet u1-file-more', textContent: [when(file.modified), file.size ? sizeText(file.size) : ''].filter(Boolean).join(' · ') }));
+    const thumb = el('span', { className: 'u1-thumb' }, svg(icons.plate));
+    const button = el('button', { type: 'button', className: 'u1-file', title: file.name }, thumb,
+      el('span', { className: 'u1-file-said' },
+        el('span', { className: 'u1-file-name', textContent: file.name }),
+        el('span', { className: 'quiet u1-file-more', textContent: [when(file.modified), file.size ? sizeText(file.size) : ''].filter(Boolean).join(' · ') })));
     button.disabled = !(page.caps && page.caps.storage);
     button.addEventListener('click', openStorage);
+    watchThumb(thumb, file);
     return button;
   }));
+}
+
+// The plates of the files listed: those of the rows in sight, two at a time, and each asked for once. Kept by printer, file,
+// date and size, so that a file sent again under its name gets its new picture.
+const THUMBS_AT_ONCE = 2;
+const THUMBS_KEPT = 90;
+const THUMB_WIDTH = 40;
+const thumbs = { kept: new Map(), rows: new Map(), busy: 0, turn: 0 };
+const inSight = new IntersectionObserver((seen) => {
+  for (const { target, isIntersecting } of seen) {
+    const row = thumbs.rows.get(target);
+    if (row) row.seen = isIntersecting;
+  }
+  pumpThumbs();
+}, { root: $('u1-files') });
+
+function forgetThumbs() {
+  thumbs.turn += 1;
+  inSight.disconnect();
+  thumbs.rows.clear();
+}
+function watchThumb(place, file) {
+  const key = JSON.stringify([PRINTER, file.name, file.modified, file.size]);
+  if (thumbs.kept.has(key)) {
+    showThumb(place, thumbs.kept.get(key));
+    return;
+  }
+  thumbs.rows.set(place, { file: file.name, key, seen: false });
+  inSight.observe(place);
+}
+// Only a picture the app has looked at; a file without one keeps its sign.
+function showThumb(place, picture) {
+  if (!/^data:image\/(png|jpeg);base64,/.test(picture || '')) return;
+  place.replaceChildren(el('img', { src: picture, alt: '', decoding: 'async' }));
+}
+function pumpThumbs() {
+  if (!looking() || !page.reading || $('u1-files-pane').hidden || !(page.caps && page.caps.network)) return;
+  for (const [place, row] of thumbs.rows) {
+    if (thumbs.busy >= THUMBS_AT_ONCE) return;
+    if (!row.seen) continue;
+    thumbs.rows.delete(place);
+    inSight.unobserve(place);
+    const { turn } = thumbs;
+    thumbs.busy += 1;
+    const width = Math.ceil(THUMB_WIDTH * (Number(document.body.style.zoom) || 1) * (window.devicePixelRatio || 1));
+    call('thumb', { file: row.file, width }).then(({ picture }) => {
+      thumbs.kept.set(row.key, picture || '');
+      if (thumbs.kept.size > THUMBS_KEPT) thumbs.kept.delete(thumbs.kept.keys().next().value);
+      if (turn === thumbs.turn) showThumb(place, picture);
+    }, () => { /* The printer did not say: asked again with the next list. */ }).finally(() => {
+      thumbs.busy -= 1;
+      pumpThumbs();
+    });
+  }
 }
 // Printing, downloading and deleting a file are in the Storage tab beside this page.
 const openStorage = () => attempt(() => call('storage'));
@@ -610,7 +722,8 @@ function drawCamera(r) {
     cameraNote('');
   } else if (!r || !kind) {
     stopCamera();
-    cameraNote(r ? t('N/A') : page.asked ? t('Offline') : t('Loading...'));
+    const none = page.caps && !page.caps.network ? t('Needs the printer on your network.') : t('N/A');
+    cameraNote(r ? none : page.asked ? t('Offline') : t('Loading...'));
   } else if (camera.failed) {
     cameraNote(camera.failed, true);
   } else {

@@ -70,13 +70,30 @@ struct Route
 // `lan_answers`: the printer with this very serial number just answered at its address.
 Route route_for(const Row& row, bool lan_answers, AccountUse account = AccountUse::No);
 
+// The printer's address on this network, whoever found it: added by hand, or seen there. A printer that has one is read and
+// told there, whatever the account says of it.
+bool at_address(const std::string& id, SnapmakerLan::Device& out);
+// Rows of the account whose printer has such an address, turned into rows of the LAN.
+void add_addresses(std::vector<Row>& rows);
+
+// The printer the Device tab shows ("sm:<serial>"), whichever way leads to it; "" while it shows Snapmaker's page, whose
+// own connection counts then. Said by the tab; before that, the printer added by address that was picked last. Any thread.
+std::string device_pick();
+void        set_device_pick(const std::string& id);
+void        forget_device_pick(); // tests
+
 // The printer picked on the Device tab, for a printer preset of `printer_model`: false for another model than a U1, and
-// while the pick is the Snapmaker account. What Sync, the nozzle sync and the Work List's "selected printer" follow.
+// while the pick has no address here. What Sync, the nozzle sync and the Work List's "selected printer" follow.
 bool picked_on_lan(const std::string& printer_model, SnapmakerLan::Device& out);
+// The same for a printer the Snapmaker account alone leads to.
+bool picked_on_account(const std::string& printer_model, Row& out);
 
 // The [multiace] setting that holds the multiACE address a person typed: one per printer picked on the Device tab by its
 // address ("host_<serial>"), and "host" for everything else.
 std::string multiace_host_key();
+// That address: `stored` reads the setting of a key. A printer only seen on the network had none of its own before, so
+// what stands under "host" still counts for it, unless that is another U1's.
+std::string multiace_typed(const std::function<std::string(const std::string& key)>& stored);
 
 // Its toolheads as the filament sync dialog takes them (named as the Device page's own report is, SSWCP.cpp), an empty one
 // as "NONE", and as the nozzle sync takes them: one size per toolhead, "" = not reported; empty when none is.

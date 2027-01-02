@@ -44,6 +44,7 @@ class Button;
 namespace Slic3r {
 namespace GUI {
 
+namespace U1DeviceTab { enum class Entry; }
 class ElegooCanvasPanel;
 class SkipObjectsWatch;
 class MultiAceDevicePanel;
@@ -81,16 +82,30 @@ public:
     void set_devices(const std::string& model_key, const std::vector<PrintHostDevices::Device>& devices, const std::string& select_id);
     // The device the picker is on, "" when there is none.
     std::string picked_device() const;
-    // The picker of a Snapmaker U1 preset: the printers added by IP address, then the "Snapmaker account" row
-    // (SnapmakerLan::picker_rows; no rows hide it). A choice is stored as the pick (SnapmakerLan::set_by_ip_pick)
-    // and the printer presets' row is brought up to date, which loads that row's page.
-    void set_u1_devices(const std::vector<PrintHostDevices::Device>& rows, const std::string& select_id);
+
+    // What the Device tab of a Snapmaker U1 preset is on (U1DeviceTab.hpp). GUI thread, as all about it.
+    struct U1Shown
+    {
+        bool        snapmakers { false }; // Snapmaker's page, with its own connection
+        std::string id;                   // else the printer, "sm:<serial>"; "" = none yet
+    };
+    // Looks again, and tells everything that follows the pick (U1Printers::device_pick).
+    static U1Shown u1_shown();
+    // The picker with one row per U1, and the account button beside it, for a U1 preset; `u1` false hides the button. A
+    // choice is stored as the pick (SnapmakerLan::set_by_ip_pick) and the printer presets' row is brought up to date,
+    // which loads that printer's page.
+    void set_u1(bool u1);
+    // Brings the Device tab to this printer, on EdgeSlicer's own page, without changing which page a person chose.
+    static void show_u1(const std::string& row_id);
+    // Somebody signed in to the Snapmaker account or out of it.
+    static void u1_account_changed();
+    // The account's printers are not known yet, or not any more.
+    static bool u1_account_pending();
     // The "Open in browser" button beside the picker: the printer's own web page. Empty hides it.
     void set_browser_address(const std::string& address);
-    // The page of the U1 printer added by IP address that the Device tab is on (the shared device page), for a U1
-    // printer preset. Empty: Snapmaker's page is the one to show.
+    // EdgeSlicer's page for the U1 the Device tab is on, for a U1 printer preset. Empty: Snapmaker's page is the one to show.
     static wxString by_ip_page_url();
-    // A LAN Snapmaker's row ("sm:<serial>") was renamed or removed elsewhere: brings the picker up to date for a U1
+    // A Snapmaker's row ("sm:<serial>") was renamed or removed elsewhere: brings the picker up to date for a U1
     // printer preset. Does nothing for another row or preset. GUI thread.
     static void refresh_u1_picker(const std::string& row_id);
 
@@ -171,7 +186,15 @@ private:
     wxChoice*     m_device_choice { nullptr };
     ::Button*     m_open_browser { nullptr };
     std::string   m_browser_address;
-    bool          m_u1_rows { false }; // the picker holds set_u1_devices()' rows
+    bool          m_u1_rows { false }; // the picker holds the U1s
+    // The Snapmaker account's button, its menu, and the way back from Snapmaker's page.
+    void account_entry(U1DeviceTab::Entry entry);
+    void open_account_menu();
+    void add_u1_by_address();
+    void read_u1_account(bool now);
+    ::Button*     m_account { nullptr };
+    ::Button*     m_back_ours { nullptr };
+    bool          m_account_shown { false };
     ::Button*     m_tab_page { nullptr };
     ::Button*     m_tab_storage { nullptr };
     ::Button*     m_tab_multiace { nullptr };

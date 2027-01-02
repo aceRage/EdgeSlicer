@@ -757,7 +757,16 @@ bool Account::listen(const LinkPtr& link, const std::string& serial, bool news, 
                 continue;
             link->step = Link::Hearing;
         }
-        switch (link->wire->subscribe(topic, m_options.times.first_ms)) {
+        const MqttTls::Heard heard = link->wire->subscribe(topic, m_options.times.first_ms);
+        if (heard != MqttTls::Heard::Yes) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            BOOST_LOG_TRIVIAL(warning) << "[SnapmakerAccount] printer #" << number(serial) << ": its answers cannot be listened to ("
+                                       << (heard == MqttTls::Heard::No       ? "the broker says no" :
+                                           heard == MqttTls::Heard::NoAnswer ? "no answer" :
+                                                                               "the connection broke")
+                                       << ")";
+        }
+        switch (heard) {
         case MqttTls::Heard::Yes: break;
         case MqttTls::Heard::No: why = _u8L("Snapmaker's broker does not let this account hear the printer."); return false;
         case MqttTls::Heard::NoAnswer: why = words(MqttTls::Fault::TimedOut); return false;

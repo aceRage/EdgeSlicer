@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -97,6 +98,15 @@ bool use_own(SSL_CTX* ctx, const std::string& cert_pem, const std::string& key_p
 
 // What was wrong with the other side's certificate, and how far up its chain (0 = its own). The handshake's thread.
 thread_local int s_wrong = X509_V_OK, s_depth = 0;
+
+// The way to a broker, and how far it came: what the log says of a connection that was not made. Numbers and these words only.
+enum Step { STEP_PREPARE, STEP_LOOK_UP, STEP_CONNECT, STEP_HANDSHAKE, STEP_SIGN_IN };
+
+void log_step(int step, const char* what, long long number)
+{
+    static const char* const names[] = { "preparing", "looking up the broker", "connecting", "TLS handshake", "signing in" };
+    BOOST_LOG_TRIVIAL(warning) << "[MqttTls] step " << step << " of 4 (" << names[step] << ") failed: " << what << " " << number;
+}
 
 // Only looks: the verdict stays OpenSSL's.
 int note_verdict(int good, X509_STORE_CTX* ctx)
@@ -221,8 +231,8 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
                 break;
             lock.unlock();
             const bool unwanted = stop && stop();
-            if (late || unwanted)
-                end(unwanted ? Fault::Stopped : Fault::TimedOut);
+            if ((late || unwanted) && end(unwanted ? Fault::Stopped : Fault::TimedOut) && !unwanted)
+                log_step(step, "no answer after ms", connect_ms);
             lock.lock();
         }
         return stage == Stage::Open ? Fault::None : why;
@@ -291,14 +301,17 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
             return;
         }
         auto self = shared_from_this();
+        step      = STEP_LOOK_UP;
         resolver.async_resolve(host, std::to_string(port), tcp::resolver::numeric_service, [self](const Error& ec, tcp::resolver::results_type found) {
             if (ec || self->ended())
                 return self->fail(ec);
+            self->step = STEP_CONNECT;
             asio::async_connect(self->stream->lowest_layer(), found, [self](const Error& ec, const tcp::endpoint&) {
                 if (ec || self->ended())
                     return self->fail(ec);
                 Error ignored;
                 self->stream->lowest_layer().set_option(tcp::no_delay(true), ignored);
+                self->step = STEP_HANDSHAKE;
                 self->stream->async_handshake(ssl::stream_base::client, [self](const Error& ec) {
                     if (ec || self->ended())
                         return self->fail(ec, true);
@@ -316,6 +329,7 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
                 return;
             stage = Stage::Greeting;
         }
+        step = STEP_SIGN_IN;
         heard = spoke = Clock::now();
         auto self = shared_from_this();
         writing   = true;
@@ -379,6 +393,7 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
         case Kind::ConnAck:
             if (p.code != 0) {
                 lock.unlock();
+                log_step(STEP_SIGN_IN, "the broker's answer", p.code);
                 end(Fault::Refused);
                 return true;
             }
@@ -497,13 +512,19 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
                 fault = Fault::Untrusted;
             else
                 fault = alert ? Fault::Certificate : Fault::Unreachable;
+            if (at != Stage::Ended)
+                log_step(STEP_HANDSHAKE, "error", ec.value());
             // Numbers only: enough to tell a missing root (20, 19) from an expired certificate (10) or a refused one of ours.
             BOOST_LOG_TRIVIAL(warning) << "[MqttTls] the handshake failed: certificate error " << s_wrong << " at depth " << s_depth << ", TLS alert "
                                        << (alert ? ERR_GET_REASON(static_cast<unsigned long>(ec.value())) - SSL_AD_REASON_OFFSET : 0);
-        } else if (at == Stage::Connecting)
+        } else if (at == Stage::Connecting) {
             fault = Fault::Unreachable;
-        else if (at == Stage::Greeting) // with TLS 1.3 the broker's word on our certificate comes only now
+            log_step(step, "error", ec.value());
+        } else if (at == Stage::Greeting) { // with TLS 1.3 the broker's word on our certificate comes only now
             fault = alert ? Fault::Certificate : Fault::Refused;
+            log_step(step, alert ? "TLS alert" : "error",
+                     alert ? ERR_GET_REASON(static_cast<unsigned long>(ec.value())) - SSL_AD_REASON_OFFSET : ec.value());
+        }
         ERR_clear_error();
         end(fault);
     }
@@ -545,6 +566,7 @@ struct MqttTls::Impl : std::enable_shared_from_this<MqttTls::Impl>
     uint64_t               out_ticket { 0 };
     Clock::time_point      heard, spoke, pinged { Clock::now() };
 
+    std::atomic<int>             step { STEP_PREPARE };
     mutable std::mutex           mutex; // what follows
     std::condition_variable      cv;
     Stage                        stage { Stage::Connecting };
@@ -567,8 +589,10 @@ std::unique_ptr<MqttTls> MqttTls::open(const Config& config, OnMessage on_messag
     try {
         auto impl = std::make_shared<Impl>(config, std::move(on_message), std::move(on_end));
         fault     = impl->prepare(config);
-        if (fault != Fault::None)
+        if (fault != Fault::None) {
+            log_step(STEP_PREPARE, fault == Fault::Address ? "the address, fault" : "the certificate or its key, fault", int(fault));
             return nullptr;
+        }
         impl->start();
         fault = impl->wait_open(config.connect_ms, stop);
         return fault == Fault::None ? std::unique_ptr<MqttTls>(new MqttTls(impl)) : nullptr;

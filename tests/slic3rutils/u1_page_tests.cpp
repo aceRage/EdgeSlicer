@@ -57,6 +57,8 @@ struct FakeLink : Link
     std::vector<std::string> asked;        // the methods
     std::vector<json>        params;
     std::string              bytes { JPEG };
+    bool                     network { true };
+    std::vector<std::pair<std::string, size_t>> pictures; // what was fetched, and how much at most
     mutable std::mutex       mutex;
     std::function<void(const std::string&)> on_ask;
 
@@ -64,6 +66,7 @@ struct FakeLink : Link
     std::string name() const override { return "Workshop U1"; }
     std::string serial() const override { return m_serial; }
     std::string address() const override { return m_address; }
+    bool        on_network() const override { return network; }
     Answer      request(const std::string& method, const json& p, int) override
     {
         if (on_ask)
@@ -87,9 +90,10 @@ struct FakeLink : Link
             return Answer::good("ok");
         return Answer::bad(Answer::Kind::NoMethod, "Method not found");
     }
-    std::string picture(const std::string&, std::string& error) override
+    std::string picture(const std::string& path, std::string& error, size_t limit) override
     {
         std::lock_guard<std::mutex> lock(mutex);
+        pictures.emplace_back(path, limit);
         if (bytes.empty())
             error = "gone";
         return bytes;
@@ -517,6 +521,86 @@ TEST_CASE("U1 page: the page's messages and words", "[U1Page]")
     CHECK(session.call(nullptr, "texts", json::object()).contains("Printing Task"));
     CHECK_FALSE(refusal_of(session, nullptr, "read", json::object()).empty());
     CHECK_FALSE(refusal_of(session, std::make_shared<FakeLink>(), "elsewhere", json::object()).empty());
+}
+
+TEST_CASE("U1 page: the pictures of the file list", "[U1Page]")
+{
+    Session session;
+    auto    link = std::make_shared<FakeLink>();
+    link->answers["server.files.metadata"] = Answer::good(json::parse(R"({"thumbnails":[
+        {"width":32,"height":32,"relative_path":".thumbs/a-32.png"},{"width":96,"height":96,"relative_path":".thumbs/a-96.png"},
+        {"width":300,"height":300,"relative_path":".thumbs/a-300.png"}]})"));
+    const auto thumb = [&](const std::string& file, int width) { return session.call(link, "thumb", { { "file", file }, { "width", width } })["picture"]; };
+
+    // The smallest that is large enough, never the G-code itself.
+    CHECK_THAT(thumb("dir/a b.gcode", 40).get<std::string>(), Contains("data:image/jpeg;base64,"));
+    thumb("dir/a b.gcode", 20);
+    thumb("dir/a b.gcode", 5000);
+    REQUIRE(link->pictures.size() == 3);
+    CHECK(link->pictures[0].first == "server/files/gcodes/dir/.thumbs/a-96.png");
+    CHECK(link->pictures[1].first == "server/files/gcodes/dir/.thumbs/a-32.png");
+    CHECK(link->pictures[2].first == "server/files/gcodes/dir/.thumbs/a-300.png");
+    CHECK(link->pictures[0].second <= 1024 * 1024);
+
+    link->bytes = "<svg onload=\"x\">";
+    CHECK(thumb("a.gcode", 40).is_null());
+    link->bytes = std::string(JPEG) + std::string(1024 * 1024, 'x');
+    CHECK(thumb("a.gcode", 40).is_null());
+    CHECK(thumb("../a.gcode", 40).is_null());
+    link->bytes = JPEG;
+    link->answers["server.files.metadata"] = Answer::good(json::object());
+    CHECK(thumb("a.gcode", 40).is_null());
+    CHECK(link->pictures.size() == 5);
+
+    // Not known is not "has none": the page asks again another time.
+    link->answers["server.files.metadata"] = Answer::bad(Answer::Kind::Silent, "");
+    CHECK_FALSE(refusal_of(session, link, "thumb", { { "file", "a.gcode" }, { "width", 40 } }).empty());
+}
+
+TEST_CASE("U1 page: what is left away from the printer's network", "[U1Page]")
+{
+    Session session;
+    auto    link     = std::make_shared<FakeLink>();
+    link->network    = false;
+    link->m_address  = "";
+    link->answers_as = "fake0001"; // spelled another way, and still the one that was asked
+    const json read  = session.call(link, "read", json::object());
+    REQUIRE(read["online"] == true);
+    CHECK(read["way"] == "account");
+    CHECK(read["caps"]["network"] == false);
+    CHECK(read["caps"]["timelapse"] == false);
+    CHECK(read["caps"]["tools"] == 4);
+    CHECK(link->count("server.webcams.list") == 0);
+    for (const char* call : { "files", "films" })
+        CHECK_THAT(refusal_of(session, link, call, json::object()), Contains("on your network"));
+    CHECK_THAT(refusal_of(session, link, "camera", { { "action", "start" } }), Contains("on your network"));
+    CHECK(session.call(link, "plate", { { "file", "cube.gcode" } })["picture"].is_null());
+    CHECK(link->pictures.empty());
+    CHECK(link->count("server.files.list") == 0);
+
+    link->status = status_json("printing");
+    session.call(link, "command", yes({ { "action", "pause" } }));
+    CHECK(link->sent() == std::vector<std::string> { "printer.print.pause" });
+
+    SECTION("one that does not say its serial number is the one that was asked")
+    {
+        link->answers["machine.system_info"] = Answer::bad(Answer::Kind::Refused, "no");
+        CHECK(session.call(link, "read", { { "refresh", true } })["online"] == true);
+    }
+    SECTION("one that names another is not")
+    {
+        link->answers_as = "FAKE0002";
+        CHECK_THAT(refusal_of(session, link, "command", yes({ { "action", "stop" } })), Contains("Another printer"));
+        CHECK(link->sent().size() == 1);
+    }
+    SECTION("nothing left this computer")
+    {
+        link->answers["printer.print.cancel"] = Answer::bad(Answer::Kind::Unsent, "signed out");
+        const std::string why = refusal_of(session, link, "command", yes({ { "action", "stop" } }));
+        CHECK_THAT(why, Contains("was not sent"));
+        CHECK_THAT(why, Contains("signed out"));
+        CHECK_THAT(why, !Contains("may still run"));
+    }
 }
 
 TEST_CASE("U1 page: a U1 on the network", "[U1Page]")

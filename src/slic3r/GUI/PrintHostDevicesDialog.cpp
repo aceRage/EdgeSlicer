@@ -18,6 +18,7 @@
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
 #include "PhysicalPrinterDialog.hpp"
+#include "PrinterWebView.hpp"
 #include "ElegooCanvasUI.hpp"
 #include "CrealityDiscoveryDialog.hpp"
 #include "RemoteHub.hpp"
@@ -366,7 +367,7 @@ PrintHostDevicesDialog::PrintHostDevicesDialog(wxWindow* parent, DynamicPrintCon
                                         format_wxstr(_L("The printers of %1%, by address. One plate can go to any of them."), model_label));
     if (m_u1)
         header->SetLabel(_L("Snapmaker U1 printers on your network, added by IP address. A printer of your Snapmaker account can be added too.\n"
-                            "Once one is listed, the Device tab shows a list to choose between them and the Snapmaker account."));
+                            "A printer listed here is used over your network."));
     top->Add(header, 0, wxEXPAND | wxALL, FromDIP(10));
 
     m_list = new wxDataViewListCtrl(this, wxID_ANY);
@@ -553,7 +554,7 @@ void PrintHostDevicesDialog::on_add_u1()
     SnapmakerLan::by_ip_add(dlg.device());
     store_u1_name(row_id, dlg.name(), dlg.device().name);
     // The Device tab goes to the printer that was just added.
-    SnapmakerLan::set_by_ip_pick(row_id);
+    PrinterWebView::show_u1(row_id);
     reload();
     read_u1_status();
 }

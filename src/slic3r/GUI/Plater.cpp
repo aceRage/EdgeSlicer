@@ -2647,11 +2647,11 @@ static std::vector<std::string> multiace_addresses(const std::vector<PrintHostDe
     AppConfig*               app_cfg = wxGetApp().app_config;
     try {
         SnapmakerLan::Device picked;
-        if (SnapmakerLan::by_ip_find(SnapmakerLan::by_ip_pick(), picked))
+        if (U1Printers::at_address(U1Printers::device_pick(), picked))
             sources[1] = SnapmakerLan::address_of(picked);
     } catch (...) {}
     if (app_cfg != nullptr) {
-        sources[0] = app_cfg->get("multiace", U1Printers::multiace_host_key());
+        sources[0] = U1Printers::multiace_typed([app_cfg](const std::string& key) { return app_cfg->get("multiace", key); });
         for (const DeviceInfo& d : app_cfg->get_devices())
             if (d.connected && (d.model_name.empty() || PrintHostDevices::is_snapmaker_u1_model(d.model_name)))
                 sources.push_back(d.ip);
@@ -2685,6 +2685,46 @@ static bool read_picked_u1(wxWindow* parent, const SnapmakerLan::Device& printer
     if (!why.empty())
         MessageDialog(parent, from_u8(why), _L("Note"), wxOK | wxICON_WARNING).ShowModal();
     return why.empty();
+}
+
+// The same for a U1 that only the Snapmaker account leads to. Its first answer takes a few seconds: a person can give up.
+static bool read_account_u1(wxWindow* parent, const U1Printers::Row& printer, std::vector<SnapmakerLan::Toolhead>& heads)
+{
+    struct Read
+    {
+        std::atomic<bool>          done { false };
+        SnapmakerCloudRoute::State state;
+        std::string                why;
+    };
+    const auto read    = std::make_shared<Read>();
+    const auto account = SnapmakerAccount::current();
+    const auto session = account ? account->session_for(printer.account_serial) : nullptr;
+    if (session) {
+        std::thread([read, session, serial = printer.account_serial]() {
+            try {
+                read->state = SnapmakerCloudRoute::read_state(*session, serial, 15000);
+                if (!read->state.answered)
+                    read->why = session->why();
+            } catch (const std::exception&) {
+                BOOST_LOG_TRIVIAL(error) << "Reading the toolheads through the Snapmaker account failed";
+            }
+            read->done = true;
+        }).detach();
+        wxProgressDialog progress(_L("Snapmaker account"), format_wxstr(_L("Asking \"%1%\" for its toolheads..."), from_u8(printer.name)), 100, parent,
+                                  wxPD_APP_MODAL | wxPD_AUTO_HIDE | wxPD_SMOOTH | wxPD_CAN_ABORT);
+        while (!read->done) {
+            if (!progress.Pulse())
+                return false;
+            wxMilliSleep(80);
+        }
+    } else
+        read->why = _u8L("Login information expired. Please log in again.");
+    heads = read->state.heads;
+    if (!heads.empty())
+        return true;
+    const wxString why = read->why.empty() ? format_wxstr(_L("\"%1%\" did not report its toolheads."), from_u8(printer.name)) : from_u8(read->why);
+    MessageDialog(parent, why, _L("Note"), wxOK | wxICON_WARNING).ShowModal();
+    return false;
 }
 
 // U1 multiACE step 4: multiACE's preflight page in the Device tab's multiACE preflight tab, with the Device tab brought
@@ -2845,10 +2885,13 @@ Sidebar::Sidebar(Plater *parent)
                 sync_nozzle_sizes_from_bambu_printer();
                 return;
             }
-            // The U1 added by IP address the Device tab is on answers for itself, not the account's printer.
+            // The U1 the Device tab is on answers for itself, not the one Snapmaker's page is connected to.
+            const std::string    model = wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_string("printer_model");
             SnapmakerLan::Device picked;
-            const bool           by_ip = U1Printers::picked_on_lan(wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_string("printer_model"), picked);
-            bool hasConnectDevice = by_ip;
+            U1Printers::Row      account_u1;
+            const bool           by_ip      = U1Printers::picked_on_lan(model, picked);
+            const bool           by_account = !by_ip && U1Printers::picked_on_account(model, account_u1);
+            bool hasConnectDevice = by_ip || by_account;
             auto devices = wxGetApp().app_config->get_devices();
             for (const auto& device : devices) {
                 if (device.connected)
@@ -2871,9 +2914,9 @@ Sidebar::Sidebar(Plater *parent)
             std::vector<std::string>   nozzle_diameters;
             std::string                device_name = "";
             bool                       got_machine_info = false;
-            if (by_ip) {
+            if (by_ip || by_account) {
                 std::vector<SnapmakerLan::Toolhead> heads;
-                if (!read_picked_u1(wxGetApp().mainframe, picked, heads))
+                if (!(by_ip ? read_picked_u1(wxGetApp().mainframe, picked, heads) : read_account_u1(wxGetApp().mainframe, account_u1, heads)))
                     return;
                 machine_type     = "Snapmaker U1";
                 nozzle_diameters = U1Printers::nozzle_diameters(heads);
@@ -2885,7 +2928,7 @@ Sidebar::Sidebar(Plater *parent)
             }
 
             const auto& sync_nozzle_slots = wxGetApp().preset_bundle->m_connect_machine_info_list;
-            if (!by_ip && !sync_nozzle_slots.empty()) {
+            if (!by_ip && !by_account && !sync_nozzle_slots.empty()) { // what Snapmaker's page last said of its printer
                 nozzle_diameters.clear();
                 for (const auto& slot : sync_nozzle_slots) {
                     std::string nd = slot.nozzle_info;
@@ -4943,19 +4986,14 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
         const auto& edit_preset = preset_bundle.printers.get_edited_preset();
 
         static bool is_sm_page = false;
-        // A U1 added by IP address (the Devices window): the one the Device tab is on, none for the Snapmaker account.
         static std::string sm_page_pick; // what is_sm_page's page was loaded for
-        SnapmakerLan::Device by_ip;
-        std::string          by_ip_pick;
-        bool                 by_ip_picked = false;
-        if (is_snapmaker_u1) {
-            try {
-                by_ip_pick   = SnapmakerLan::by_ip_pick();
-                by_ip_picked = SnapmakerLan::by_ip_find(by_ip_pick, by_ip);
-            } catch (...) {}
-            if (!by_ip_picked)
-                by_ip_pick.clear();
-        }
+        // The U1 the Device tab is on, or Snapmaker's page.
+        const PrinterWebView::U1Shown u1 = is_snapmaker_u1 ? PrinterWebView::u1_shown() : PrinterWebView::U1Shown();
+        SnapmakerLan::Device          u1_at;
+        bool                          u1_on_lan = false;
+        try {
+            u1_on_lan = U1Printers::at_address(u1.id, u1_at);
+        } catch (...) {}
 
         // A print-host preset gets the print-host row (the connection icon, the device list, Send)
         // whatever some *other* machine's connection did. Testing use_new_connection on its own
@@ -5038,6 +5076,7 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
             }
             p_mainframe->load_printer_url(url, apikey);
             if (p_mainframe->m_printer_view) {
+                p_mainframe->m_printer_view->set_u1(false); // no Snapmaker account above this one's page
                 p_mainframe->m_printer_view->set_devices(ph_model_key, ph_devices, ph_pick);
                 const std::string preset_model = printer_model_opt ? printer_model_opt->value : std::string();
                 // The Storage tab shows the files of the printer the page is on (Orca #16156 part A).
@@ -5066,44 +5105,27 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
             // The device picker belongs to the print-host row only: coming back from an Elegoo to a
             // U1 must not leave the Elegoo's devices listed above the Snapmaker page.
             if (p_mainframe->m_printer_view) {
-                // A U1 has a picker when a printer was added by IP address: those, then the Snapmaker account.
-                std::vector<PrintHostDevices::Device> u1_rows;
-                if (is_snapmaker_u1) {
-                    try {
-                        std::string account_printer;
-                        for (const DeviceInfo& d : appconfig->get_devices())
-                            if (d.connected)
-                                account_printer = d.dev_name;
-                        for (const SnapmakerLan::PickerRow& r : SnapmakerLan::picker_rows(SnapmakerLan::by_ip_devices(), account_printer)) {
-                            PrintHostDevices::Device d;
-                            d.id      = r.id;
-                            d.alias   = r.id == SnapmakerLan::ACCOUNT_ROW ? into_u8(_L("Snapmaker account")) : r.name;
-                            d.address = r.address;
-                            u1_rows.push_back(d);
-                        }
-                    } catch (...) { u1_rows.clear(); }
-                }
-                if (u1_rows.empty())
+                if (!is_snapmaker_u1)
                     p_mainframe->m_printer_view->set_devices(std::string(), {}, std::string());
-                else
-                    p_mainframe->m_printer_view->set_u1_devices(u1_rows, by_ip_picked ? by_ip_pick : SnapmakerLan::ACCOUNT_ROW);
-                // A U1's Storage tab lists the Snapmaker printers this PC knows on the LAN (Moonraker
-                // over HTTP, as SnapmakerLan reaches them); a page that is not a print host's has none.
-                if (by_ip_picked)
+                p_mainframe->m_printer_view->set_u1(is_snapmaker_u1);
+                // The Storage tab shows the files of the U1 the tab is on, over Moonraker's HTTP; one that only the account
+                // leads to has none. Beside Snapmaker's page it lists the Snapmaker printers this PC knows on the LAN. A page
+                // that is not a print host's has none.
+                if (u1_on_lan)
                     p_mainframe->m_printer_view->set_storage_source(PrinterStoragePanel::fixed_source(
-                        PrinterStorage::target_for_snapmaker(by_ip.ip, by_ip.port, by_ip.name, by_ip_pick)));
-                else if (is_snapmaker_u1)
+                        PrinterStorage::target_for_snapmaker(u1_at.ip, u1_at.port, u1_at.name, "sm:" + u1_at.id)));
+                else if (u1.snapmakers)
                     p_mainframe->m_printer_view->set_storage_source(PrinterStoragePanel::snapmaker_source());
                 else if (!takes_printhost_row)
                     p_mainframe->m_printer_view->set_storage_source(PrinterStoragePanel::Source());
                 if (!takes_printhost_row)
                     p_mainframe->m_printer_view->set_canvas_device(PrintHostDevices::Device(), std::string());
-                // Skip objects: the U1 page's printer (the Device tab's connect); nothing for any other
-                // page that is not a print host's (a print-host row keeps what it was given).
+                // Skip objects: the U1 the tab is on, or the one Snapmaker's page is connected to; nothing for any
+                // other page that is not a print host's (a print-host row keeps what it was given).
                 if (!takes_printhost_row) {
-                    if (by_ip_picked)
-                        p_mainframe->m_printer_view->set_skip_lan(by_ip_pick, by_ip.name);
-                    else if (is_snapmaker_u1)
+                    if (u1_on_lan)
+                        p_mainframe->m_printer_view->set_skip_lan("sm:" + u1_at.id, u1_at.name);
+                    else if (u1.snapmakers)
                         p_mainframe->m_printer_view->set_skip_snapmaker();
                     else
                         p_mainframe->m_printer_view->set_skip_none();
@@ -5121,18 +5143,19 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
                     }
                 }
 
-                // The icon speaks of the account's connection, which is not the printer picked by IP address.
-                if (hasOnlineMachine && !by_ip_picked)
+                // The icon speaks of the connection of Snapmaker's page.
+                if (hasOnlineMachine && u1.snapmakers)
                     p->combo_printer->set_show_machine_connecting_button(true);
     
                 wxString url = wxString::FromUTF8(wxGetApp().page_url("/web/flutter_web/index.html?path=2"));
                 auto real_url = wxGetApp().get_international_url(url);
                 
-                // load_printer_url() puts the picked printer's page in the place of Snapmaker's.
-                if ((!is_sm_page || sm_page_pick != by_ip_pick) && reload_printer_view) {
+                // load_printer_url() puts EdgeSlicer's page for the picked printer in the place of Snapmaker's.
+                const std::string page_of = u1.snapmakers ? std::string("snapmaker") : u1.id;
+                if ((!is_sm_page || sm_page_pick != page_of) && reload_printer_view) {
                     wxGetApp().mainframe->load_printer_url(real_url);
                     is_sm_page   = true;
-                    sm_page_pick = by_ip_pick;
+                    sm_page_pick = page_of;
                 }
             }
 
@@ -5142,7 +5165,7 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
             }
         }
         if (p_mainframe->m_printer_view)
-            p_mainframe->m_printer_view->set_browser_address(by_ip_picked ? SnapmakerLan::address_of(by_ip) : std::string());
+            p_mainframe->m_printer_view->set_browser_address(u1_on_lan ? SnapmakerLan::address_of(u1_at) : std::string());
     }
 
     // U1 multiACE (docs/wiki/U1-multiACE.md, steps 4-5): the Device tab's multiACE and multiACE preflight tabs, for a
@@ -12156,12 +12179,16 @@ void Sidebar::show_sync_filament_dialog()
         dlg.ShowModal();
     };
 
-    // The U1 added by IP address the Device tab is on answers for itself, not the account's printer.
+    // The U1 the Device tab is on answers for itself, not the one Snapmaker's page is connected to.
+    const std::string    model = wxGetApp().preset_bundle ? wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_string("printer_model") :
+                                                            std::string();
     SnapmakerLan::Device picked;
-    if (wxGetApp().preset_bundle &&
-        U1Printers::picked_on_lan(wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_string("printer_model"), picked)) {
+    U1Printers::Row      account_u1;
+    const bool           by_ip = U1Printers::picked_on_lan(model, picked);
+    if (by_ip || U1Printers::picked_on_account(model, account_u1)) {
         std::vector<SnapmakerLan::Toolhead> heads;
-        if (!read_picked_u1(column_window(SidebarSections::Section::Filaments), picked, heads))
+        wxWindow* const                     window = column_window(SidebarSections::Section::Filaments);
+        if (!(by_ip ? read_picked_u1(window, picked, heads) : read_account_u1(window, account_u1, heads)))
             return;
         std::vector<FilamentData> loaded = U1Printers::machine_filaments(heads);
         if (nonEmptyFilaments(loaded))
@@ -31079,14 +31106,16 @@ std::unique_ptr<PrintHostSendDialog> Plater::send_to_u1_by_ip(int plate_idx, con
 {
     const std::vector<U1Printers::Row> rows = U1Printers::rows();
     U1LanSendDialog::Start             start;
-    start.pick      = SnapmakerLan::by_ip_pick();
+    const PrinterWebView::U1Shown      shown = PrinterWebView::u1_shown();
+    start.pick      = shown.id;
     start.last_sent = SnapmakerLan::last_sent_to();
-    if (!start.pick.empty() && U1Printers::find(rows, start.pick) == nullptr) { // removed in another window
+    // Removed in another window; one the account may still come up with is waited for by the dialog.
+    if (!start.pick.empty() && U1Printers::find(rows, start.pick) == nullptr && !PrinterWebView::u1_account_pending()) {
         show_error(this, _L("The printer picked on the Device tab is not in the list of printers any more. Pick another one there."), false);
         return nullptr;
     }
     // With Snapmaker's page on the Device tab: the printer that page is connected to.
-    start.snapmakers_dialog = start.pick.empty();
+    start.snapmakers_dialog = shown.snapmakers;
     if (start.snapmakers_dialog)
         for (const DeviceInfo& d : wxGetApp().app_config->get_devices())
             if (d.connected) {
@@ -31165,18 +31194,16 @@ std::unique_ptr<PrintHostSendDialog> Plater::send_to_u1_by_ip(int plate_idx, con
     job.upload_data.use_3mf     = false;
     job.upload_data.upload_path = fs::path(name);
     job.upload_data.post_action = dlg.post_action();
-    // The Device tab shows a printer by its address, or the one Snapmaker's page is connected to, and no other one yet.
-    job.switch_to_device_tab    = dlg.switch_to_device_tab() && (!dlg.through_account() || row_id == page_row);
+    job.switch_to_device_tab    = dlg.switch_to_device_tab();
     // unload_at_end and history_plates stay unset: the send itself does both, after it has checked the printer.
     job.device_id   = row_id;
     job.device_name = printer.name;
-    const bool follow = job.switch_to_device_tab && !dlg.through_account() && SnapmakerLan::by_ip_pick() != row_id;
+    // Snapmaker's page stays when it is connected to that very printer.
+    const bool follow = job.switch_to_device_tab && (shown.snapmakers ? !dlg.through_account() || row_id != page_row : shown.id != row_id);
     p->export_gcode(fs::path(), false, std::move(job));
     SnapmakerLan::set_last_sent_to(row_id);
-    if (follow) { // the Device tab comes up on the printer that prints, as after a pick there
-        SnapmakerLan::set_by_ip_pick(row_id);
-        CallAfter([this]() { sidebar().update_all_preset_comboboxes(true); });
-    }
+    if (follow) // the Device tab comes up on the printer that prints, as after a pick there
+        PrinterWebView::show_u1(row_id);
     return nullptr;
 }
 

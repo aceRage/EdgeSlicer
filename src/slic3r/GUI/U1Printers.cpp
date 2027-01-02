@@ -141,15 +141,95 @@ Route route_for(const Row& row, bool lan_answers, AccountUse account)
     return route;
 }
 
+bool at_address(const std::string& id, SnapmakerLan::Device& out)
+{
+    if (id.compare(0, 3, "sm:") != 0 || id.size() <= 3)
+        return false;
+    const std::string serial = id.substr(3);
+    for (const std::vector<SnapmakerLan::Device>& list : { SnapmakerLan::by_ip_devices(), SnapmakerLan::devices() })
+        for (const SnapmakerLan::Device& d : list)
+            if (!d.ip.empty() && boost::iequals(d.id, serial)) { // the account spells a serial number its own way
+                out = d;
+                return true;
+            }
+    return false;
+}
+
+void add_addresses(std::vector<Row>& rows)
+{
+    for (Row& r : rows)
+        if (!(r.ways & WAY_LAN) && at_address(r.id, r.lan)) {
+            r.ways |= WAY_LAN;
+            r.presence = Presence::Unknown;
+        }
+}
+
+static std::mutex  s_pick_mutex;
+static std::string s_pick;
+static bool        s_pick_said { false };
+
+std::string device_pick()
+{
+    {
+        std::lock_guard<std::mutex> lock(s_pick_mutex);
+        if (s_pick_said)
+            return s_pick;
+    }
+    return SnapmakerLan::by_ip_pick();
+}
+
+void set_device_pick(const std::string& id)
+{
+    std::lock_guard<std::mutex> lock(s_pick_mutex);
+    s_pick      = id;
+    s_pick_said = true;
+}
+
+void forget_device_pick()
+{
+    std::lock_guard<std::mutex> lock(s_pick_mutex);
+    s_pick.clear();
+    s_pick_said = false;
+}
+
 bool picked_on_lan(const std::string& printer_model, SnapmakerLan::Device& out)
 {
-    return PrintHostDevices::is_snapmaker_u1_model(printer_model) && SnapmakerLan::by_ip_find(SnapmakerLan::by_ip_pick(), out);
+    return PrintHostDevices::is_snapmaker_u1_model(printer_model) && at_address(device_pick(), out);
+}
+
+bool picked_on_account(const std::string& printer_model, Row& out)
+{
+    if (!PrintHostDevices::is_snapmaker_u1_model(printer_model))
+        return false;
+    const std::vector<Row> all = rows();
+    const Row*             row = find(all, device_pick());
+    SnapmakerLan::Device   at;
+    if (row == nullptr || row->ways != WAY_ACCOUNT || at_address(row->id, at))
+        return false;
+    out = *row;
+    return true;
 }
 
 std::string multiace_host_key()
 {
     SnapmakerLan::Device picked;
-    return SnapmakerLan::by_ip_find(SnapmakerLan::by_ip_pick(), picked) ? "host_" + picked.id : std::string("host");
+    return at_address(device_pick(), picked) ? "host_" + picked.id : std::string("host");
+}
+
+std::string multiace_typed(const std::function<std::string(const std::string& key)>& stored)
+{
+    const std::string    key   = multiace_host_key();
+    const std::string    typed = stored(key);
+    SnapmakerLan::Device picked, added;
+    if (!typed.empty() || !at_address(device_pick(), picked) || SnapmakerLan::by_ip_find("sm:" + picked.id, added))
+        return typed;
+    const std::string before = stored("host");
+    const std::string host   = SnapmakerLan::host_of(before);
+    for (const std::vector<SnapmakerLan::Device>& list : { SnapmakerLan::by_ip_devices(), SnapmakerLan::devices() })
+        for (const SnapmakerLan::Device& d : list)
+            if (!d.ip.empty() && d.ip == host && !boost::iequals(d.id, picked.id))
+                return {};
+    return before;
 }
 
 std::vector<FilamentData> machine_filaments(const std::vector<SnapmakerLan::Toolhead>& heads)

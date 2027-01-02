@@ -8,7 +8,8 @@
 // It checks: what stands in the four panels idle, printing, paused and offline; that every control asks first and
 // sends once, with the arguments U1Page::command_of reads; that a question answered with Cancel sends nothing; that
 // printer texts are never markup; that nothing is asked while the page is off screen and the camera is stopped then;
-// the files, the time-lapses, Edit Filament; the app's language; no overflow from 390 to 1700 px; text contrast.
+// the files with their pictures, the time-lapses, Edit Filament; a printer shown through the Snapmaker account, and the
+// page without a printer; the app's language; no overflow from 390 to 1700 px; text contrast.
 //
 // Run: node tests/phone/u1_page_gate.js        (skips, exit 0, when no Chromium is found)
 //      SHOTS=<folder> ...                      also writes a picture of each state there
@@ -56,8 +57,19 @@ function shim() {
         light: true, speed: { min: 50, max: 150 }, tools: 4, timelapse: true, storage: true,
         filaments: [['Snapmaker', 'PLA', 'Matte', 'Matte PLA'], ['Snapmaker', 'PLA', 'Silk', 'Silk PLA'], ['Generic', 'PETG', '', 'PETG'], ['Generic', 'PLA', '', 'PLA']]
             .map(f => ({ vendor: f[0], type: f[1], sub: f[2], name: f[3] })),
-        camera: { kind: 'frames', url: '' },
+        camera: { kind: 'frames', url: '' }, network: true,
     };
+    const q = new URLSearchParams(location.search);
+    // What is left through the Snapmaker account (U1Page::Session::caps_of).
+    const less = Object.assign({}, caps, { network: false, storage: false, timelapse: false, camera: { kind: '', url: '' } });
+    // U1DeviceTab::start_page.
+    const starts = {
+        out: { text: 'There is no Snapmaker U1 here yet. Log in to the Snapmaker account it is bound to, or add it by its IP address.', buttons: ['login', 'add', 'theirs'] },
+        signing: { text: 'Signing in to the Snapmaker account...', buttons: ['add'] },
+        ended: { text: 'Login information expired. Please log in again.', buttons: ['login', 'add'] },
+        unreachable: { text: "Snapmaker's service could not be reached.", buttons: ['again', 'add'] },
+    };
+    const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
     const slot = (n, type, color, detail, more) => Object.assign({ name: 'T' + n, type, color, detail, loaded: !!type, active: false, held: false, edit: true }, more);
     const reading = (state, said, more) => Object.assign({
         state, said, file: '', message: '', percent: null, left_text: '', layer: 0, total_layers: 0, speed: 100, light: true,
@@ -71,21 +83,26 @@ function shim() {
     const states = { idle: reading('idle', 'Idle'), printing: reading('printing', 'Printing', job), paused: reading('paused', 'Paused', job) };
     states.printing.slots[0].active = true;
     const svg = (text, hue) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="hsl(${hue},30%,35%)"/><text x="320" y="190" fill="#fff" font-size="40" text-anchor="middle">${text}</text></svg>`);
-    const M = window.__mock = { state: new URLSearchParams(location.search).get('mock') || 'idle', calls: [], sent: [], fail: null, words: {}, storage: 0, frames: 0, caps, states };
+    const M = window.__mock = { state: new URLSearchParams(location.search).get('mock') || 'idle', calls: [], sent: [], fail: null, words: {}, storage: 0, frames: 0, caps, states,
+        way: q.get('way') || 'lan', start: starts[q.get('start')] || null, instead: q.has('instead'), account: [], files: Number(q.get('files')) || 3, thumb: PNG, busy: 0, most: 0 };
     // ?words=1: a language in which every word ends in #.
     const marked = new Proxy({}, { ownKeys: () => WORDS, getOwnPropertyDescriptor: (o, k) => ({ value: k + '#', enumerable: true, configurable: true }), get: (o, k) => (typeof k === 'string' && WORDS.includes(k) ? k + '#' : undefined) });
     if (new URLSearchParams(location.search).has('words')) M.words = Object.assign({}, marked);
     const answers = {
         texts: () => M.words,
-        read: () => (M.state === 'offline' ? { online: false, name: 'Workshop U1', said: 'Offline', error: 'Workshop U1 does not answer.\ncurl: timed out', caps: null, reading: null }
-            : { online: true, name: 'Workshop U1', said: states[M.state].said, error: '', caps, reading: states[M.state] }),
+        read: () => (M.start ? { online: false, name: '', way: '', said: '', error: '', caps: null, reading: null, start: M.start }
+            : M.state === 'offline' ? { online: false, name: 'Workshop U1', way: M.way, said: 'Offline', error: 'Workshop U1 does not answer.\ncurl: timed out', caps: null, reading: null, instead: M.instead && M.way === 'lan' }
+            : { online: true, name: 'Workshop U1', way: M.way, said: states[M.state].said, error: '', caps: M.way === 'lan' ? caps : less, reading: states[M.state] }),
+        instead: () => { M.way = 'account'; M.state = 'idle'; return {}; },
+        account: a => { M.account.push(a.what); return {}; },
+        thumb: () => ({ picture: M.thumb }),
         command: a => {
             if (M.fail) throw new Error(M.fail);
             if (!a.confirmed) return { confirm: { title: 'Confirm', lines: ['About to ' + a.action + ' on Workshop U1?', 'Look at the printer first.'], ok: 'Confirm' } };
             M.sent.push(a);
             return { sent: a.action };
         },
-        files: () => ({ files: [1, 2, 3].map(n => ({ name: 'folder/file <i>' + n + '</i>.gcode', size: n * 1234567, modified: 1790000000 + n * 86400 })) }),
+        files: () => ({ files: Array.from({ length: M.files }, (o, i) => i + 1).map(n => ({ name: 'folder/file <i>' + n + '</i>.gcode', size: n * 1234567, modified: 1790000000 + n * 86400 })) }),
         plate: () => ({ picture: svg('plate', 20) }),
         films: () => ({ files: [1, 2].map(n => ({ name: 'film ' + n, time: 1790000000, size: 5000000, length: '00:12', picture: svg('film ' + n, 90 * n), url: 'http://127.0.0.1:9/film' + n + '.mp4' })) }),
         camera: a => (a.action === 'start' ? { pace: 100 } : a.action === 'frame' ? { seq: ++M.frames, picture: svg('camera', 200) } : {}),
@@ -95,7 +112,9 @@ function shim() {
     window.wx = { postMessage(m) {
         const ask = JSON.parse(m.slice('u1_call:'.length));
         M.calls.push(ask);
+        if (ask.call === 'thumb') M.most = Math.max(M.most, ++M.busy);
         setTimeout(() => {
+            if (ask.call === 'thumb') M.busy--;
             const out = { n: ask.n, ok: true };
             try { out.result = JSON.parse(JSON.stringify(answers[ask.call](ask.args))); } catch (e) { out.ok = false; out.error = e.message; }
             window.__u1Answer(out);
@@ -271,7 +290,25 @@ async function main() {
         check('files are asked for only when opened', await js("window.__mock.calls.every(c => c.call !== 'files' && c.call !== 'films')"));
         await click('#u1-tab-files');
         check('the files are listed, names as text', await js("document.querySelectorAll('.u1-file').length") === 3 && await js("document.querySelector('.u1-file-name').textContent") === 'folder/file <i>1</i>.gcode');
+        const thumbs = () => js("window.__mock.calls.filter(c => c.call === 'thumb').length");
+        const pictured = () => js("document.querySelectorAll('.u1-thumb img').length");
+        const again = async () => { await js('files.of = null; watch(true)'); await sleep(500); };
+        await until("document.querySelectorAll('.u1-thumb img').length === 3");
+        check('each file has the picture of its plate, asked for once and small', await pictured() === 3 && await thumbs() === 3 &&
+            await js("window.__mock.calls.filter(c => c.call === 'thumb').every(c => c.args.width >= 40 && c.args.width <= 120 && c.args.file.startsWith('folder/file <i>'))"));
+        const box = () => js("JSON.stringify([...document.querySelectorAll('.u1-thumb')].map(n => { const r = n.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }))");
+        const sized = await box();
         await shot('files');
+        await again();
+        check('listed again: the pictures are kept', await pictured() === 3 && await thumbs() === 3, await thumbs());
+        await js("say(''); thumbs.kept.clear(); window.__mock.thumb = null");
+        await again();
+        check('a file without a picture: a sign of the same size, nothing said', await pictured() === 0 && await js("document.querySelectorAll('.u1-thumb svg').length") === 3 &&
+            await box() === sized && !await shown('status-line') && !await shown('u1-files-note'));
+        await shot('files_no_pictures');
+        await js("thumbs.kept.clear(); window.__mock.thumb = 'data:image/svg+xml,<svg onload=alert(1)>'");
+        await again();
+        check('a picture of another kind is not shown', await pictured() === 0 && await thumbs() === 9);
         await click('.u1-file');
         check('a file opens the Storage tab', await js('window.__mock.storage') === 1);
         await click('#u1-tab-lapse');
@@ -303,6 +340,84 @@ async function main() {
         await S('Page.navigate', { url: `http://127.0.0.1:${port}/web/orca/u1.html?embed=1&theme=dark&mock=idle&behind=1&id=${encodeURIComponent(ID)}` });
         await sleep(3500);
         check('loaded behind another tab: nothing of the printer is asked', JSON.stringify(await js('window.__mock.calls.map(c => c.call)')) === '["texts","shown"]', await js('JSON.stringify(window.__mock.calls.map(c => c.call))'));
+        // ---- many files ----
+        await open('idle&files=30');
+        await click('#u1-tab-files');
+        await sleep(900);
+        const seen = await thumbs();
+        check('a long list: pictures of the rows in sight only, two at a time', seen > 0 && seen < 30 && await js('window.__mock.most') <= 2, seen);
+        check('its rows stay low, and scroll in their panel', await js(`(() => { const l = document.getElementById('u1-files'); return l.scrollHeight > l.clientHeight &&
+            [...l.children].every(n => n.getBoundingClientRect().height <= 54); })()`), await js("document.querySelector('.u1-file').getBoundingClientRect().height"));
+        await shot('files_many');
+        await js("document.getElementById('u1-files').scrollTop = 1e6");
+        await sleep(700);
+        check('scrolled: the others follow', await thumbs() > seen && await js("Boolean(document.querySelector('.u1-file:last-child .u1-thumb img'))"));
+        for (const [width, height] of [[390, 900], [750, 900], [1280, 740], [1920, 1040], [3440, 1300]]) {
+            await size(width, height);
+            await sleep(150);
+            const over = await js(`(() => { const p = document.getElementById('u1-task').getBoundingClientRect(), d = document.getElementById('device');
+                return { wide: d.scrollWidth > d.clientWidth, tall: innerWidth >= 1100 && d.scrollHeight > d.clientHeight + 1, past: [...document.querySelectorAll('.u1-file, .u1-file span, #u1-files-all')].filter(n => n.getBoundingClientRect().right > p.right + 0.5).length,
+                    below: document.getElementById('u1-files-all').getBoundingClientRect().bottom > p.bottom + 0.5 }; })()`);
+            check(`the long list fits its panel at ${width} x ${height}`, !over.wide && !over.tall && !over.past && !over.below, JSON.stringify(over));
+        }
+        await size(1280, 900);
+        // ---- through the Snapmaker account ----
+        await open('printing&way=account');
+        check('through the account: said, and read as ever', await shown('u1-way') && await text('u1-percent') === '42%' && await js("document.querySelector('[data-key=extruder]').textContent") === '1220 / 220 °C');
+        check('no camera and no time-lapses there: one line', (await text('u1-camera-note')).trim().startsWith('Needs the printer on your network.') && await shown('u1-camera-note') && !await shown('u1-tab-lapse'));
+        await shot('account_dark');
+        await asks('pause, through the account', () => click('#u1-pause'), { action: 'pause' });
+        await click('#u1-tab-files');
+        check('no files there: the same line, and nothing asked', await text('u1-files-note') === 'Needs the printer on your network.' && !await shown('u1-files-all') &&
+            await js("window.__mock.calls.every(c => !['files', 'thumb', 'plate', 'films', 'camera'].includes(c.call) || c.args.action === 'stop')"), await js("JSON.stringify(window.__mock.calls.map(c => c.call))"));
+        await shot('account_files');
+        await js('window.__mock.calls.length = 0');
+        await sleep(6000);
+        const reads = await js("window.__mock.calls.filter(c => c.call === 'read').length");
+        check('read at half the pace', reads >= 1 && reads <= 2, reads);
+        for (const width of [390, 750, 1280]) {
+            await size(width, 900);
+            await sleep(150);
+            check(`the account's mark fits at ${width} px`, await js(`(() => { const d = document.getElementById('device'), p = document.getElementById('u1-task').getBoundingClientRect(); return d.scrollWidth <= d.clientWidth && document.getElementById('u1-way').getBoundingClientRect().right <= p.right; })()`));
+        }
+        await size(1280, 740);
+        await open('offline&instead=1', 'light');
+        check('silent on the network: try again, or the account', await shown('u1-try') && await shown('u1-instead') && await js("window.__mock.calls.every(c => c.call !== 'instead')"));
+        check('and it still fits', await js("(() => { const d = document.getElementById('device'); return d.scrollHeight <= d.clientHeight + 1; })()"));
+        await shot('offline_instead');
+        await js('window.__mock.calls.length = 0');
+        await click('#u1-try');
+        await sleep(200);
+        check('try again reads the printer where it was', await js("window.__mock.calls.some(c => c.call === 'read' && c.args.refresh) && window.__mock.way") === 'lan');
+        await click('#u1-instead');
+        await until("page.way === 'account' && page.reading");
+        check('the account only after the click', await shown('u1-way') && !await shown('u1-again') && (await text('u1-camera-note')).trim().startsWith('Needs the printer on your network.'));
+        await js("window.__mock.way = 'lan'; watch(true)");
+        await until("page.way === 'lan'");
+        await sleep(300);
+        check('back on the network: all of it again', !await shown('u1-way') && await shown('u1-camera-img') && await shown('u1-tab-lapse'));
+        await open('offline&way=account');
+        check('silent through the account: no other way offered', await shown('u1-try') && !await shown('u1-instead'));
+        // ---- no printer ----
+        await size(1280, 900);
+        for (const [state, first] of [['out', 'login'], ['signing', 'add'], ['ended', 'login'], ['unreachable', 'again']]) {
+            await open('idle&start=' + state, state === 'ended' ? 'light' : 'dark');
+            check(`no printer, ${state}: why, and what to do`, await shown('u1-start') && !await shown('u1') && (await text('u1-start-said')).length > 10 && await js("window.__mock.calls.every(c => ['texts', 'shown', 'read'].includes(c.call))"),
+                await js("JSON.stringify(window.__mock.calls.map(c => c.call))"));
+            const low = await js(`(${lowContrast})()`);
+            check(`no printer, ${state}: contrast`, low.length === 0, low.join('; '));
+            await shot('start_' + state);
+            await click('#u1-start-buttons button');
+            check(`no printer, ${state}: its button is the app's`, JSON.stringify(await js('window.__mock.account')) === JSON.stringify([first]));
+        }
+        await size(390, 700);
+        await sleep(150);
+        check('it fits a narrow window', await js("(() => { const d = document.getElementById('device'); return d.scrollWidth <= d.clientWidth; })()"));
+        await size(1280, 900);
+        await js('window.__mock.start = null; watch(true)');
+        await until("!document.getElementById('u1').hidden && page.reading");
+        check('a printer after that: its page', !await shown('u1-start') && await text('u1-state') === 'Idle');
+
         // ---- printing, paused, offline ----
         await open('printing');
         check('the job', await text('u1-percent') === '42%' && await text('u1-layer') === '57/136' && await text('u1-left') === '-1h20m' && await shown('u1-plate'));
@@ -324,6 +439,7 @@ async function main() {
         check('offline: every control off', await text('u1-state') === 'Offline' &&
             await js("[...document.querySelectorAll('.dv-control, #u1-pause, #u1-stop')].every(n => n.disabled)"));
         check('offline: the camera is off', !await shown('u1-camera-img'));
+        check('offline: try again, and no account it is not in', await shown('u1-try') && !await shown('u1-instead'));
         await shot('offline_light');
         await open('offline');
         check('never there: its places stand, off', await js("document.querySelectorAll('.u1-reading').length") === 8 && await js("[...document.querySelectorAll('.dv-control')].every(n => n.disabled)"));
@@ -364,6 +480,7 @@ async function main() {
         // ---- the app's words ----
         await size(1280, 900);
         await open('idle&words=1');
+        await js("drawStart({ text: '#', buttons: ['login', 'add', 'again', 'theirs'] })");
         await js("document.getElementById('u1-filament-dialog').showModal()");
         const english = await js(`(() => { const out = []; const own = /^(XY|T[1-4]|T[1-4]:? .*|Bed: .*|[1-4]|[0-9.]+ ?mm|[0-9].*|×|PLA|PETG|PLA Matte|Snapmaker.*|Generic|Workshop U1|Part|Cham|Idle|)$/;
             for (const n of document.querySelectorAll('main *, dialog *')) {
