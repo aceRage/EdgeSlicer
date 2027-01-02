@@ -481,7 +481,6 @@ bool add(const std::string& ip_in, int port, Device& out, std::string& error)
 
 // ------------------------------------------------- added by IP address ----
 
-const char* const ACCOUNT_ROW = "account";
 
 std::string address_of(const Device& d) { return d.ip + (d.port > 0 && d.port != 80 ? ":" + std::to_string(d.port) : ""); }
 
@@ -646,18 +645,20 @@ bool by_ip_remove(const std::string& row_id)
 // This window's pick, and the file it was read from (another data folder has its own).
 static std::string s_pick, s_pick_file;
 
+std::string stored_pick()
+{
+    std::lock_guard<std::mutex> lock(s_store_mutex);
+    if (s_pick_file != store_path()) {
+        s_pick_file = store_path();
+        s_pick      = str_of(load_store(), "by_ip_pick");
+    }
+    return s_pick;
+}
+
 std::string by_ip_pick()
 {
-    std::string pick;
-    {
-        std::lock_guard<std::mutex> lock(s_store_mutex);
-        if (s_pick_file != store_path()) {
-            s_pick_file = store_path();
-            s_pick      = str_of(load_store(), "by_ip_pick");
-        }
-        pick = s_pick;
-    }
-    Device d;
+    const std::string pick = stored_pick();
+    Device            d;
     return by_ip_find(pick, d) ? pick : std::string();
 }
 
@@ -693,16 +694,6 @@ void set_last_sent_to(const std::string& row_id)
         return;
     store["by_ip_last_sent"] = row_id;
     save_store(store);
-}
-
-std::vector<PickerRow> picker_rows(const std::vector<Device>& by_ip, const std::string& account_printer)
-{
-    std::vector<PickerRow> rows;
-    for (const Device& d : by_ip)
-        rows.push_back({ "sm:" + d.id, d.name, address_of(d) });
-    if (!rows.empty())
-        rows.push_back({ ACCOUNT_ROW, std::string(), account_printer });
-    return rows;
 }
 
 void merge_app_devices()

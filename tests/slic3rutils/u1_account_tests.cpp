@@ -552,6 +552,62 @@ TEST_CASE("Snapmaker account: a certificate that is over is asked for once more"
     CHECK(fake.broker->connections() == 2);
 }
 
+TEST_CASE("Snapmaker account: the log says at which step a connection was not made", "[SnapmakerAccount]")
+{
+    const auto logged = [](FakeAccount& fake, bool trusted = true) {
+        Logged     log;
+        const auto account = fake.sign_in(trusted);
+        account->refresh();
+        json reply;
+        query(*account->session_for("FAKE0001"), reply);
+        return log.text();
+    };
+    std::string text;
+    SECTION("nobody listens")
+    {
+        FakeAccount fake;
+        {
+            const unsigned short port = fake.broker->port();
+            fake.broker.reset();
+            fake.instead["GET getMqttCert"] = FakeAccount::good({ { "endpoint", fake.host }, { "port", port }, { "clientId", "cert-0815" }, { "cert", fake.client.cert },
+                { "key", fake.client.key }, { "topics", { { "publish", { "/request" } }, { "subscribe", { "/response", "/notification" } } } } });
+            fake.instead["GET checkAuth FAKE0001"] = FakeAccount::good(true);
+        }
+        text = logged(fake);
+        CHECK(text.find("step 2 of 4 (connecting) failed: error ") != std::string::npos);
+    }
+    SECTION("a certificate nobody trusts")
+    {
+        FakeAccount fake;
+        text = logged(fake, false);
+        CHECK(text.find("step 3 of 4 (TLS handshake) failed: error ") != std::string::npos);
+    }
+    SECTION("the broker does not let it in")
+    {
+        FakeAccount fake;
+        fake.broker->refuse_sign_in(true);
+        text = logged(fake);
+        CHECK(text.find("step 4 of 4 (signing in) failed: the broker's answer 5") != std::string::npos);
+    }
+    SECTION("a certificate that cannot be read")
+    {
+        FakeAccount fake;
+        fake.client.cert = "nothing";
+        text = logged(fake);
+        CHECK(text.find("(preparing) failed: the certificate or its key") != std::string::npos);
+    }
+    SECTION("the printer's answers cannot be listened to")
+    {
+        FakeAccount fake;
+        fake.broker->refuse_listening(true);
+        text = logged(fake);
+        CHECK(text.find("printer #1: its answers cannot be listened to (the broker says no)") != std::string::npos);
+    }
+    CAPTURE(text);
+    for (const char* secret : { "FAKE000", FakeAccount::TOKEN, "Garage", "127.0.0.1", "cert-0815", "service.example", "BEGIN" })
+        CHECK(text.find(secret) == std::string::npos);
+}
+
 TEST_CASE("Snapmaker account: the log names no printer and no secret", "[SnapmakerAccount]")
 {
     Logged            log;

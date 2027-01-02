@@ -40,6 +40,8 @@ the app for everything (u1.js call(), src/slic3r/GUI/U1Page.hpp).
 </head>
 <body>
 <main id="device">
+    <!-- No printer to show: why, and what can be done about it. -->
+    <section id="u1-start" class="card" hidden><p id="u1-start-said" role="status"></p><div class="row" id="u1-start-buttons"></div></section>
     <div id="u1" class="u1-grid">
       <section class="card u1-panel" id="u1-camera" aria-labelledby="u1-camera-name">
         <header class="u1-bar"><h3 id="u1-camera-name">Camera</h3><div role="tablist" aria-labelledby="u1-camera-name"><button type="button" role="tab" class="icon u1-tab" id="u1-tab-live" aria-selected="true" title="Camera" aria-label="Camera"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="5.5" width="10" height="9" rx="1.5"/><path d="M12.5,9.2l5-2.7v7l-5-2.7"/><circle cx="6" cy="8.5" r="0.7"/></svg></button><button type="button" role="tab" class="icon u1-tab" id="u1-tab-lapse" aria-selected="false" title="Time-lapse" aria-label="Time-lapse"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="1.5"/><path class="solid" d="M8.2,7.2l5,2.8-5,2.8z"/></svg></button></div></header>
@@ -80,8 +82,9 @@ the app for everything (u1.js call(), src/slic3r/GUI/U1Page.hpp).
       <section class="card u1-panel" id="u1-task" aria-labelledby="u1-task-name">
         <header class="u1-bar"><h3 id="u1-task-name">Printing Task</h3><div role="tablist" aria-labelledby="u1-task-name"><button type="button" role="tab" class="icon u1-tab" id="u1-tab-info" aria-selected="true" title="Info" aria-label="Info"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10,9.2v4.3M10,6.4v.2"/></svg></button><button type="button" role="tab" class="icon u1-tab" id="u1-tab-files" aria-selected="false" title="Files" aria-label="Files"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5,15.5v-11h5l1.8,2h8.2v9zM2.5,9h15"/></svg></button></div></header>
         <div id="u1-info" class="u1-info" role="tabpanel" aria-labelledby="u1-tab-info">
-          <p class="u1-who"><span id="u1-state" class="u1-state"></span><b id="u1-name"></b></p>
+          <p class="u1-who"><span id="u1-state" class="u1-state"></span><b id="u1-name"></b><span id="u1-way" class="quiet" hidden>Snapmaker account</span></p>
           <p id="u1-message" hidden></p>
+          <div class="u1-again" id="u1-again" hidden><button type="button" id="u1-try">Try again</button><button type="button" id="u1-instead">Show it through the Snapmaker account instead</button></div>
           <div class="u1-job">
             <div class="u1-plate"><img id="u1-plate" alt="" hidden><svg viewBox="0 0 20 20" aria-hidden="true" id="u1-plate-none"><path d="M10,2.5l6.5,3.7v7.6L10,17.5l-6.5-3.7V6.2zM3.5,6.2L10,10l6.5-3.8M10,10v7.5"/></svg></div>
             <p id="u1-file"></p>

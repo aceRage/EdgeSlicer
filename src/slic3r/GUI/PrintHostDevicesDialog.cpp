@@ -18,6 +18,7 @@
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
 #include "PhysicalPrinterDialog.hpp"
+#include "PrinterWebView.hpp"
 #include "ElegooCanvasUI.hpp"
 #include "CrealityDiscoveryDialog.hpp"
 #include "RemoteHub.hpp"
@@ -553,7 +554,7 @@ void PrintHostDevicesDialog::on_add_u1()
     SnapmakerLan::by_ip_add(dlg.device());
     store_u1_name(row_id, dlg.name(), dlg.device().name);
     // The Device tab goes to the printer that was just added.
-    SnapmakerLan::set_by_ip_pick(row_id);
+    PrinterWebView::show_u1(row_id);
     reload();
     read_u1_status();
 }

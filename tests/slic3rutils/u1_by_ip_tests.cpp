@@ -259,23 +259,6 @@ TEST_CASE("U1 by IP: removing", "[SnapmakerLan][U1ByIp]")
     }
 }
 
-TEST_CASE("U1 by IP: the picker lists the printers, then the account", "[SnapmakerLan][U1ByIp]")
-{
-    CHECK(SnapmakerLan::picker_rows({}, "My U1").empty()); // nothing added: no picker, as before
-
-    Device on_port = u1("FAKE0002", "192.0.2.6", "Right");
-    on_port.port   = 8080;
-    const auto rows = SnapmakerLan::picker_rows({ u1("FAKE0001", "192.0.2.5", "Left"), on_port }, "Left");
-    REQUIRE(rows.size() == 3);
-    CHECK(rows[0].id == "sm:FAKE0001");
-    CHECK(rows[0].name == "Left");
-    CHECK(rows[0].address == "192.0.2.5");
-    CHECK(rows[1].address == "192.0.2.6:8080");
-    // The same printer may be in both on purpose.
-    CHECK(rows[2].id == SnapmakerLan::ACCOUNT_ROW);
-    CHECK(rows[2].address == "Left");
-}
-
 TEST_CASE("U1 by IP: the pick", "[SnapmakerLan][U1ByIp]")
 {
     ScratchStore store;
@@ -297,8 +280,12 @@ TEST_CASE("U1 by IP: the pick", "[SnapmakerLan][U1ByIp]")
     CHECK(SnapmakerLan::by_ip_pick().empty());
 
     SnapmakerLan::set_by_ip_pick("sm:FAKE0001");
-    SnapmakerLan::set_by_ip_pick(SnapmakerLan::ACCOUNT_ROW);
+    // One of the account only is kept as picked, and is none added by address.
+    SnapmakerLan::set_by_ip_pick("sm:FAKE0009");
     CHECK(SnapmakerLan::by_ip_pick().empty());
+    CHECK(SnapmakerLan::stored_pick() == "sm:FAKE0009");
+    SnapmakerLan::set_by_ip_pick("");
+    CHECK(SnapmakerLan::stored_pick().empty());
     CHECK_FALSE(store.read().contains("by_ip_pick"));
 }
 

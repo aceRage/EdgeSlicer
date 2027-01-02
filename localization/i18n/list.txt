@@ -490,3 +490,5 @@ src/slic3r/GUI/SnapmakerAccount.cpp
 src/slic3r/GUI/U1AccountSend.cpp
 src/slic3r/GUI/U1LanSend.cpp
 src/slic3r/GUI/U1Printers.cpp
+src/slic3r/GUI/U1AccountLink.cpp
+src/slic3r/GUI/U1DeviceTab.cpp

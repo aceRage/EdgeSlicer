@@ -6,6 +6,7 @@
 #include "slic3r/Utils/HomeTabLogic.hpp" // base64
 #include "slic3r/Utils/PrinterStorage.hpp"
 
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
@@ -28,6 +29,7 @@ constexpr int ASK_S = 5, LIST_S = 15, SEND_S = 30, HOME_S = 120, TOOL_S = 60;
 constexpr int    LOWEST         = 20;
 constexpr double COLD_EXTRUSION = 170.0;
 constexpr size_t LISTED_FILES   = 30;
+constexpr size_t THUMB_LIMIT    = 512 * 1024; // of a picture in the file list
 
 const json& at(const json& j, const std::string& key)
 {
@@ -71,6 +73,7 @@ bool word(const std::string& s)
 std::string not_here() { return _u8L("This printer cannot do that from here."); }
 std::string moving() { return _u8L("The printer is printing: the axes and the extruder cannot be moved now."); }
 std::string changing() { return _u8L("There is a print on the printer: its toolheads cannot be changed now."); }
+std::string needs_network() { return _u8L("Needs the printer on your network."); }
 std::string check_first()
 {
     return _u8L("Before you go on, look at the printer: the bed and the space around the toolhead should be clear, and nobody's hands near it.");
@@ -113,16 +116,21 @@ std::string why_of(const Answer& a, const std::string& printer)
 
 // ---- who it is ------------------------------------------------------------------------------------------------------
 
-Identity identity(Link& link, std::string& why)
+Identity identity(Link& link, std::string& why, int timeout_s)
 {
-    const Answer a = link.request("machine.system_info", json::object(), ASK_S);
+    const Answer a = link.request("machine.system_info", json::object(), timeout_s);
     if (!a.ok()) {
+        const bool answered = a.kind == Answer::Kind::Refused || a.kind == Answer::Kind::NoMethod;
+        if (answered && !link.on_network() && !link.serial().empty())
+            return Identity::Same;
         why = why_of(a, link.name());
-        return a.kind == Answer::Kind::Silent ? Identity::Silent : Identity::Unknown;
+        return answered ? Identity::Unknown : Identity::Silent;
     }
     const json& info    = at(a.result, "system_info").is_object() ? at(a.result, "system_info") : a.result;
     const json& product = at(info, "product_info").is_object() ? at(info, "product_info") : info;
     const std::string serial = text(at(product, "serial_number"));
+    if (!link.on_network() && !link.serial().empty() && (serial.empty() || boost::iequals(serial, link.serial())))
+        return Identity::Same; // the account spells a serial number its own way
     if (serial.empty() || link.serial().empty()) {
         why = Slic3r::format(_u8L("%1% cannot be told from another printer: its serial number is not known. Nothing is sent to it."), link.name());
         return Identity::Unknown;
@@ -205,6 +213,7 @@ json caps_json(const Caps& caps)
              { "tools", caps.tools },
              { "filaments", caps.slots ? filament_list() : json::array() },
              { "timelapse", caps.timelapse },
+             { "network", caps.network },
              { "camera", { { "kind", camera }, { "url", caps.camera_url } } } };
 }
 
@@ -624,9 +633,11 @@ json texts()
 {
     static const char* const words[] = {
         L("All files"), L("Back"), L("Bed"), L("Camera"), L("Cancel"), L("Close"), L("Color"), L("Confirm"), L("Connecting..."), L("Control"),
-        L("Edit Filament"), L("Empty"), L("Extruder"), L("Fan"), L("Filament"), L("Files"), L("Go Home"), L("Heated Bed"), L("Info"), L("Lamp"), L("Layer"),
-        L("Loading file list..."), L("Loading..."), L("N/A"), L("No files"), L("Offline"), L("Park Extruder"), L("Pause"),
-        L("Pick Extruder"), L("Play"), L("Printing Task"), L("Refresh"), L("Remaining Time"), L("Resume"), L("Sent to the printer."), L("Speed"),
+        L("Add by IP address"), L("Edit Filament"), L("Empty"), L("Extruder"), L("Fan"), L("Filament"), L("Files"), L("Go Home"), L("Heated Bed"), L("Info"),
+        L("Lamp"), L("Layer"), L("Loading file list..."), L("Loading..."), L("Log in"), L("N/A"), L("Needs the printer on your network."), L("No files"),
+        L("Offline"), L("Open Snapmaker's page"), L("Park Extruder"), L("Pause"),
+        L("Pick Extruder"), L("Play"), L("Printing Task"), L("Refresh"), L("Remaining Time"), L("Resume"), L("Sent to the printer."),
+        L("Show it through the Snapmaker account instead"), L("Snapmaker account"), L("Speed"),
         L("Step"), L("Stop"), L("The film could not be played here."), L("The printer's files could not be listed."),
         L("There are no G-code files on the printer."), L("Time-lapse"), L("Tool"), L("Toolheads"), L("Try again"), L("Vendor"),
     };
@@ -847,7 +858,9 @@ json Session::call(const std::shared_ptr<Link>& link, const std::string& name, c
     if (name == "files")
         return files(*link);
     if (name == "plate")
-        return plate(*link, text(at(args, "file")));
+        return plate(*link, text(at(args, "file")), 300, Link::PICTURE_LIMIT);
+    if (name == "thumb")
+        return plate(*link, text(at(args, "file")), std::min(300, std::max(16, whole_arg(args, "width"))), THUMB_LIMIT);
     if (name == "films")
         return films(*link);
     if (name == "camera")
@@ -859,17 +872,24 @@ Caps Session::caps_of(Link& link, bool refresh)
 {
     if (!refresh) {
         std::lock_guard<std::mutex> lock(m_mutex);
-        const Known&                k = m_known[link.id()];
+        const Known&                k = m_known[link.key()];
         if (k.has_caps)
             return k.caps;
     }
     const Answer objects = link.request("printer.objects.list", json::object(), ASK_S);
     if (!objects.ok())
         throw Refusal(why_of(objects, link.name()));
-    const Answer webcams = link.request("server.webcams.list", json::object(), ASK_S);
-    const Caps   caps    = parse_caps(objects.result, webcams.result, link.address());
+    Caps caps;
+    if (link.on_network()) {
+        const Answer webcams = link.request("server.webcams.list", json::object(), ASK_S);
+        caps                 = parse_caps(objects.result, webcams.result, link.address());
+    } else {
+        caps         = parse_caps(objects.result, json(), std::string());
+        caps.camera  = Caps::Camera::None;
+        caps.network = false;
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
-    Known&                      k = m_known[link.id()];
+    Known&                      k = m_known[link.key()];
     k.caps                        = caps;
     k.has_caps                    = true;
     return caps;
@@ -890,7 +910,7 @@ Reading Session::reading_of(Link& link, const Caps& caps)
     bool                        ask = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        Known&                      k = m_known[link.id()];
+        Known&                      k = m_known[link.key()];
         if (k.meta_file != file) {
             k.meta_file  = file;
             k.meta_tries = 0;
@@ -905,7 +925,7 @@ Reading Session::reading_of(Link& link, const Caps& caps)
         if (m.ok()) {
             meta = MoonrakerProgress::parse_metadata(m.result);
             std::lock_guard<std::mutex> lock(m_mutex);
-            Known&                      k = m_known[link.id()];
+            Known&                      k = m_known[link.key()];
             if (k.meta_file == file)
                 k.meta = meta;
         }
@@ -915,7 +935,8 @@ Reading Session::reading_of(Link& link, const Caps& caps)
 
 json Session::read(Link& link, bool refresh)
 {
-    const std::string id = link.id();
+    const std::string id  = link.key();
+    const char*       way = link.on_network() ? "lan" : "account";
     bool              same;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -931,7 +952,7 @@ json Session::read(Link& link, bool refresh)
         }
         const Caps    caps    = caps_of(link, refresh || !same);
         const Reading reading = reading_of(link, caps);
-        return { { "online", true }, { "name", link.name() }, { "said", state_said(reading.state) }, { "error", "" },
+        return { { "online", true }, { "name", link.name() }, { "way", way }, { "said", state_said(reading.state) }, { "error", "" },
                  { "caps", caps_json(caps) }, { "reading", reading_json(caps, reading) } };
     } catch (const Refusal& e) {
         why = e.what();
@@ -939,7 +960,8 @@ json Session::read(Link& link, bool refresh)
     // Asked who it is again when it is back: another printer may have its address by then.
     std::lock_guard<std::mutex> lock(m_mutex);
     m_known[id].same = false;
-    return { { "online", false }, { "name", link.name() }, { "said", _u8L("Offline") }, { "error", why }, { "caps", nullptr }, { "reading", nullptr } };
+    return { { "online", false }, { "name", link.name() }, { "way", way }, { "said", _u8L("Offline") }, { "error", why }, { "caps", nullptr },
+             { "reading", nullptr } };
 }
 
 json Session::command(Link& link, const json& args)
@@ -993,6 +1015,8 @@ json Session::command(Link& link, const json& args)
     BOOST_LOG_TRIVIAL(info) << "U1Page: command " << text(at(args, "action")) << (a.ok() ? " sent" : " not confirmed by the printer");
     if (a.kind == Answer::Kind::Silent)
         throw Refusal(_u8L("The printer did not answer in time. The command may still run: look at the printer before you send it again."));
+    if (a.kind == Answer::Kind::Unsent)
+        throw Refusal(_u8L("The command was not sent.") + (a.error.empty() ? std::string() : "\n" + a.error));
     if (!a.ok())
         throw Refusal(Slic3r::format(_u8L("The printer refused the command: %1%"), a.error));
     return { { "sent", text(at(args, "action")) } };
@@ -1000,6 +1024,8 @@ json Session::command(Link& link, const json& args)
 
 json Session::files(Link& link)
 {
+    if (!link.on_network())
+        throw Refusal(needs_network());
     const Answer a = link.request("server.files.list", { { "root", "gcodes" } }, LIST_S);
     if (!a.ok())
         throw Refusal(why_of(a, link.name()));
@@ -1013,26 +1039,33 @@ json Session::files(Link& link)
     return { { "files", out } };
 }
 
-json Session::plate(Link& link, const std::string& file)
+json Session::plate(Link& link, const std::string& file, int width, size_t limit)
 {
     const json none = { { "picture", nullptr } };
-    if (!PrinterStorage::valid_path(file))
+    if (!link.on_network() || !PrinterStorage::valid_path(file))
         return none;
     const Answer a = link.request("server.files.metadata", { { "filename", file } }, ASK_S);
+    if (a.kind == Answer::Kind::Silent)
+        throw Refusal(why_of(a, link.name())); // not known, which is not "has none"
     if (!a.ok())
         return none;
     const PrinterStorage::FileMetadata meta = PrinterStorage::parse_metadata(a.result, file);
-    const PrinterStorage::Thumbnail*   best = PrinterStorage::pick_thumbnail(meta.thumbnails);
+    const PrinterStorage::Thumbnail*   best = PrinterStorage::pick_thumbnail(meta.thumbnails, width);
     if (best == nullptr)
         return none;
     std::string       error;
-    const std::string picture = picture_data(link.picture("server/files/gcodes/" + best->path, error));
+    const std::string bytes   = link.picture("server/files/gcodes/" + best->path, error, limit);
+    if (bytes.empty())
+        throw Refusal(error);
+    const std::string picture = bytes.size() > limit ? std::string() : picture_data(bytes);
     return picture.empty() ? none : json { { "picture", picture } };
 }
 
 json Session::films(Link& link)
 {
     const std::string address = link.address();
+    if (!link.on_network())
+        throw Refusal(needs_network());
     if (address.empty())
         throw Refusal(not_here());
     constexpr int ROWS = 20, PAGES = 10;
@@ -1077,6 +1110,8 @@ json Session::films(Link& link)
 
 json Session::camera(const std::shared_ptr<Link>& link, const std::string& action)
 {
+    if (!link->on_network())
+        throw Refusal(needs_network());
     if (action == "start")
         return m_monitors.start(link);
     if (action == "frame")

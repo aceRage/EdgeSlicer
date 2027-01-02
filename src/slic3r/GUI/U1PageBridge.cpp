@@ -2,7 +2,8 @@
 
 #include "I18N.hpp"
 #include "RemoteAccess.hpp"
-#include "U1LanLink.hpp"
+#include "SnapmakerAccount.hpp"
+#include "U1DeviceTab.hpp"
 #include "U1Page.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 
@@ -24,14 +25,10 @@ U1Page::Session& session()
     return one;
 }
 
-// The way to the printer `id` names; null when there is none (any more). A printer reached another way than by its
-// address gets its own U1Page::Link here.
-std::shared_ptr<U1Page::Link> link_of(const std::string& id)
+U1DeviceTab::Ways& ways()
 {
-    SnapmakerLan::Device device;
-    if (id.compare(0, 3, "sm:") != 0 || !SnapmakerLan::find(id.substr(3), device))
-        return nullptr;
-    return std::make_shared<U1LanLink>(device);
+    static U1DeviceTab::Ways all;
+    return all;
 }
 
 } // namespace
@@ -51,13 +48,23 @@ bool handle(const std::string& message, const std::string& id, std::weak_ptr<boo
         view.reply({ { "n", ask.n }, { "ok", true }, { "result", json::object() } });
         return true;
     }
-    std::thread([ask, alive, view]() {
+    if (ask.call == "instead" || ask.call == "account") {
+        if (ask.call == "instead")
+            ways().choose_account(ask.id);
+        view.reply({ { "n", ask.n }, { "ok", true }, { "result", json::object() } });
+        if (ask.call == "account")
+            view.account(ask.args.value("what", json("")).is_string() ? ask.args["what"].get<std::string>() : std::string());
+        return true;
+    }
+    const std::shared_ptr<SnapmakerAccount::Account> account = SnapmakerAccount::current();
+    const json                                       start   = ask.call == "read" ? view.start() : json();
+    std::thread([ask, alive, view, account, start]() {
         auto answer = std::make_shared<json>(json { { "n", ask.n }, { "ok", false } });
         try {
             // Agent test mode: no command reaches a printer (the question before it is only a reading).
             if (ask.call == "command" && ask.args.value("confirmed", json()) == true && AgentTestMode::refuse("printer control"))
                 throw U1Page::Refusal(AgentTestMode::refusal("printer control"));
-            (*answer)["result"] = session().call(link_of(ask.id), ask.call, ask.args);
+            (*answer)["result"] = U1DeviceTab::serve(session(), ways(), account, ask, start);
             (*answer)["ok"]     = true;
         } catch (const U1Page::Refusal& e) {
             (*answer)["error"] = e.what();
@@ -73,10 +80,13 @@ bool handle(const std::string& message, const std::string& id, std::weak_ptr<boo
             if (result.is_object() && result.contains("caps") && result["caps"].is_object())
                 result["caps"]["storage"] = view.has_storage();
             view.reply(*answer);
+            view.answered();
         });
     }).detach();
     return true;
 }
+
+void picked(const std::string& id) { ways().picked(id); }
 
 void stop() { session().stop_all(); }
 

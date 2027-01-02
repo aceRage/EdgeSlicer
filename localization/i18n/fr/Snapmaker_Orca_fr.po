@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 22:27-0600\n"
+"POT-Creation-Date: 2027-01-01 23:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -16779,6 +16779,16 @@ msgstr "Identique à la surface lissée"
 msgid "\"%1%\" did not report its toolheads."
 msgstr ""
 
+msgid "Snapmaker account"
+msgstr ""
+
+#, boost-format
+msgid "Asking \"%1%\" for its toolheads..."
+msgstr ""
+
+msgid "Login information expired. Please log in again."
+msgstr ""
+
 msgid "Click to collapse / expand"
 msgstr "Cliquez pour réduire / développer"
 
@@ -16947,9 +16957,6 @@ msgstr "Colonne en bas"
 
 msgid "Back to the sidebar"
 msgstr "Remettre dans la barre latérale"
-
-msgid "Snapmaker account"
-msgstr ""
 
 msgid "Pellet Configuration"
 msgstr "Configuration des granulés"
@@ -18662,9 +18669,6 @@ msgstr "Ne plus demander (uniquement si vous choisissez « Oui, continuer »)"
 msgid ""
 "The printer picked on the Device tab is not in the list of printers any "
 "more. Pick another one there."
-msgstr ""
-
-msgid "Login information expired. Please log in again."
 msgstr ""
 
 msgid "Open multiACE preflight"
@@ -46684,10 +46688,19 @@ msgstr ""
 "La page de vérification préalable de multiACE : vérifier les échanges de "
 "filament et lancer l’impression"
 
+msgid "Back to EdgeSlicer's page"
+msgstr ""
+
 msgid "Open in browser"
 msgstr "Ouvrir dans le navigateur"
 
 msgid "The printer's own web page, if its firmware has one"
+msgstr ""
+
+msgid "Log in"
+msgstr ""
+
+msgid "Open Snapmaker's page"
 msgstr ""
 
 msgid "Snapmaker U1"
@@ -57537,6 +57550,9 @@ msgstr ""
 msgid "There is a print on the printer: its toolheads cannot be changed now."
 msgstr ""
 
+msgid "Needs the printer on your network."
+msgstr ""
+
 msgid ""
 "Before you go on, look at the printer: the bed and the space around the "
 "toolhead should be clear, and nobody's hands near it."
@@ -57635,6 +57651,9 @@ msgstr ""
 msgid "All files"
 msgstr "Tous les fichiers"
 
+msgid "Add by IP address"
+msgstr ""
+
 msgid "Heated Bed"
 msgstr ""
 
@@ -57642,6 +57661,9 @@ msgid "Printing Task"
 msgstr ""
 
 msgid "Sent to the printer."
+msgstr ""
+
+msgid "Show it through the Snapmaker account instead"
 msgstr ""
 
 msgid "The film could not be played here."
@@ -57685,6 +57707,9 @@ msgstr ""
 msgid ""
 "The printer did not answer in time. The command may still run: look at the "
 "printer before you send it again."
+msgstr ""
+
+msgid "The command was not sent."
 msgstr ""
 
 #, boost-format
@@ -64604,12 +64629,6 @@ msgstr ""
 msgid "\"%1%\" answers."
 msgstr ""
 
-msgid "Log in"
-msgstr ""
-
-msgid "Add by IP address"
-msgstr ""
-
 msgid "Send through the Snapmaker account instead"
 msgstr ""
 
@@ -64689,6 +64708,32 @@ msgid ""
 msgstr ""
 
 msgid "The print was not started"
+msgstr ""
+
+msgid "Signing in to the Snapmaker account..."
+msgstr ""
+
+msgid "not refreshed"
+msgstr ""
+
+msgid ""
+"There is no Snapmaker U1 here yet. Log in to the Snapmaker account it is "
+"bound to, or add it by its IP address."
+msgstr ""
+
+msgid ""
+"The Snapmaker account has no U1. Bind the printer to it, or add it by its IP "
+"address."
+msgstr ""
+
+msgid ""
+"Nobody is logged in. Printers added by their IP address work without it."
+msgstr ""
+
+msgid "Snapmaker account: log in again"
+msgstr ""
+
+msgid "Logged in"
 msgstr ""
 
 #. hint:Precise wall

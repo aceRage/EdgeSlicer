@@ -5897,7 +5897,7 @@ void MainFrame::load_printer_url(wxString url, wxString apikey, bool reload)
 {
     BOOST_LOG_TRIVIAL(trace) << "load_printer_url:" << url;
     // Snapmaker's Device page is asked for from several places (a connect, a phone connect, a language change).
-    // While the Device tab is on a U1 added by IP address, its picker and the page must not part.
+    // Unless a person chose that page, a U1 has EdgeSlicer's own, and its picker and the page must not part.
     if (url.find("/web/flutter_web/index.html?path=2") != wxString::npos)
         if (const wxString by_ip = PrinterWebView::by_ip_page_url(); !by_ip.empty()) {
             url    = by_ip;

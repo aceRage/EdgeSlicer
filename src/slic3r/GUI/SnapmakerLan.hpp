@@ -184,15 +184,12 @@ void                search_in_background();
 // ---- printers added by IP address ----
 //
 // The Devices window of a Snapmaker U1 preset: printers a person added by address, which the Device tab's
-// picker lists beside the "Snapmaker account" row. Such a printer is an ordinary entry of the list above
+// picker lists before those of the Snapmaker account (U1DeviceTab.hpp). Such a printer is an ordinary entry of the list above
 // (one printer, one card); what is kept besides is the mark that a person added it here, in the same file:
 //   "by_ip":      [ { id, name, model, ip, port, own_card } ]
-//   "by_ip_pick": "sm:<serial>" - the row the picker was last on; absent = the account
+//   "by_ip_pick": "sm:<serial>" - the row a person picked last, also one of the account
 // Versions without this rewrite "devices" only and leave both keys alone. A mark keeps the printer's own
 // serial number and address, since an entry of the list is re-keyed when another printer answers there.
-
-// The row id of the "Snapmaker account" row.
-extern const char* const ACCOUNT_ROW;
 
 enum class U1Check {
     Ok,
@@ -219,16 +216,15 @@ bool                by_ip_find(const std::string& row_id, Device& out); // "sm:<
 void                by_ip_add(const Device& identified);
 // Take the mark away; the list's entry goes too when adding the mark made it.
 bool                by_ip_remove(const std::string& row_id);
-// The picker's row: "sm:<serial>" of a printer added by address, or "" for the account. Read from the file once,
+// The picker's row: "sm:<serial>" of a printer added by address, or "" for another one or none. Read from the file once,
 // then this window's own: another window's pick never changes what this one shows or sends to.
 std::string         by_ip_pick();
-void                set_by_ip_pick(const std::string& row_id); // ACCOUNT_ROW or "" = the account
+void                set_by_ip_pick(const std::string& row_id);
+// The same as it was stored: also a printer that only the Snapmaker account leads to.
+std::string         stored_pick();
 // The printer the send dialog last sent to ("sm:<serial>", "" = none), kept beside the pick ("by_ip_last_sent").
 std::string         last_sent_to();
 void                set_last_sent_to(const std::string& row_id);
-// The picker's rows: the printers added by address, then the account; none at all without such a printer.
-struct PickerRow { std::string id, name, address; };
-std::vector<PickerRow> picker_rows(const std::vector<Device>& by_ip, const std::string& account_printer);
 // "ip", or "ip:port" when it is not Moonraker's port 80.
 std::string         address_of(const Device& d);
 
