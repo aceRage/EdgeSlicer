@@ -2929,7 +2929,7 @@ Sidebar::Sidebar(Plater *parent)
             }
 
             const auto& sync_nozzle_slots = wxGetApp().preset_bundle->m_connect_machine_info_list;
-            if (!by_ip && !sync_nozzle_slots.empty()) {
+            if (!by_ip && !by_account && !sync_nozzle_slots.empty()) { // what Snapmaker's page last said of its printer
                 nozzle_diameters.clear();
                 for (const auto& slot : sync_nozzle_slots) {
                     std::string nd = slot.nozzle_info;

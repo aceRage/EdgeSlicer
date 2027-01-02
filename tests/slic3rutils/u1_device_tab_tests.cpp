@@ -254,7 +254,7 @@ TEST_CASE("U1 Device tab: a printer that only the account leads to", "[U1DeviceT
     }
 }
 
-TEST_CASE("U1 Device tab: a printer with an address never goes through the account by itself", "[U1DeviceTab][slow]")
+TEST_CASE("U1 Device tab: a printer with an address never goes through the account by itself", "[U1DeviceTab]")
 {
     Lists       lists;
     FakeAccount fake;
@@ -283,20 +283,6 @@ TEST_CASE("U1 Device tab: a printer with an address never goes through the accou
         CHECK(silent["instead"] == true);
         CHECK_FALSE(refusal_of([&] { serve(session, ways, account, ask("sm:FAKE0001", "command", { { "action", "home" }, { "confirmed", true } }), nullptr); }).empty());
         CHECK(fake.broker->connections() == 0);
-
-        // A person's click, for this printer.
-        ways.choose_account("sm:FAKE0001");
-        const json r = read();
-        CHECK(r["online"] == true);
-        CHECK(r["way"] == "account");
-        CHECK(r["name"] == "Workshop U1");
-        // Another pick ends it, the same one does not.
-        ways.picked("sm:FAKE0001");
-        CHECK(ways.chosen("sm:FAKE0001"));
-        ways.picked("sm:FAKE0002");
-        ways.picked("sm:FAKE0001");
-        REQUIRE(ways.of("sm:FAKE0001", account).link);
-        CHECK(ways.of("sm:FAKE0001", account).link->on_network());
     }
     SECTION("back at its address: the network again")
     {
@@ -316,6 +302,35 @@ TEST_CASE("U1 Device tab: a printer with an address never goes through the accou
         ways.choose_account("sm:FAKE0001");
         CHECK(read()["way"] == "account");
         CHECK(server.actions().empty());
+    }
+}
+
+// Each look at a port with nobody behind it takes Windows 2 s.
+TEST_CASE("U1 Device tab: a silent printer goes through the account once a person says so", "[U1DeviceTab][slow]")
+{
+    Lists       lists;
+    FakeAccount fake;
+    const auto  account = fake.sign_in();
+    account->refresh();
+    U1Page::Session session;
+    Ways            ways { std::chrono::milliseconds(0) };
+    const auto      read = [&] { return serve(session, ways, account, ask("sm:FAKE0001", "read"), nullptr); };
+
+    SECTION("for this printer, until another is picked")
+    {
+        Lists::add("FAKE0001", port_of_nobody());
+        ways.choose_account("sm:FAKE0001");
+        const json r = read();
+        CHECK(r["online"] == true);
+        CHECK(r["way"] == "account");
+        CHECK(r["name"] == "Workshop U1");
+        // Another pick ends it, the same one does not.
+        ways.picked("sm:FAKE0001");
+        CHECK(ways.chosen("sm:FAKE0001"));
+        ways.picked("sm:FAKE0002");
+        ways.picked("sm:FAKE0001");
+        REQUIRE(ways.of("sm:FAKE0001", account).link);
+        CHECK(ways.of("sm:FAKE0001", account).link->on_network());
     }
     SECTION("the account does not have it: nothing is offered")
     {
