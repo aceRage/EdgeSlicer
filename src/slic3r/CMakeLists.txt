@@ -1343,6 +1343,12 @@ set(SLIC3R_GUI_SOURCES
     Utils/MQTT.cpp
     Utils/MqttReconnectPolicy.hpp
     Utils/MqttLogRedact.hpp
+    Utils/MqttTls.cpp
+    Utils/MqttTls.hpp
+    Utils/MqttWire.cpp
+    Utils/MqttWire.hpp
+    Utils/SystemRoots.cpp
+    Utils/SystemRoots.hpp
     Utils/LogExport.cpp
     Utils/LogExport.hpp
     Utils/U1LocalFirst.cpp
@@ -1751,6 +1757,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/DeviceTab/uiDeviceUpdateVersion.cpp       # #define VERSION_STR breaks paho's async_client.h in neighbours
     Utils/Bonjour.cpp                             # optional becomes ambiguous (std vs boost) after a neighbour's using-directive
     Utils/HubAnnounce.cpp                         # windows.h with its own macros; file-local names (api, s_current)
+    Utils/MqttTls.cpp                             # Boost.Asio needs winsock2.h before any neighbour's windows.h; OpenSSL
+    Utils/SystemRoots.cpp                         # wincrypt.h redefines names OpenSSL has
     Utils/HubPairingReconnect.cpp                 # file-local OpenSSL helpers (EcKey, hmac_sha256) also in WebPush.cpp
     GUI/BitmapCache.cpp                           # defines NANOSVG(RAST)_IMPLEMENTATION before its include
     GUI/GLTexture.cpp                             # defines STB_DXT_IMPLEMENTATION before its include
