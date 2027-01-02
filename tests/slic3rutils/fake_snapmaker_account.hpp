@@ -138,6 +138,13 @@ struct AccountPrinter
 
 class FakeBroker
 {
+    // First: clang wants a deduced return type before its first use.
+    template<class F> auto locked(F f) const
+    {
+        std::lock_guard<std::mutex> l(m_mutex);
+        return f();
+    }
+
 public:
     FakeBroker(const TestCa& ca, const char* names = "DNS:localhost,IP:127.0.0.1") : FakeBroker(ca.issue(names), ca.pem()) {}
     FakeBroker(const TestCa::Issued& own, const std::string& clients_ca)
@@ -204,12 +211,6 @@ public:
 
 private:
     using Stream = boost::asio::ssl::stream<boost::asio::ip::tcp::socket>;
-
-    template<class F> auto locked(F f) const
-    {
-        std::lock_guard<std::mutex> l(m_mutex);
-        return f();
-    }
 
     void accept()
     {
