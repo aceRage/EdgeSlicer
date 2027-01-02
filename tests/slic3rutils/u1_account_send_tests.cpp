@@ -158,7 +158,11 @@ TEST_CASE("U1 through the account: the file, the toolheads and one start, to the
 TEST_CASE("U1 through the account: filaments numbered past the fourth go to the toolheads they were put on", "[U1AccountSend]")
 {
     Send s;
-    s.p->file_filaments = { filament(1), filament(6) };
+    s.p->file_filaments.clear(); // every filament of the project, as the dialog has them; the plate uses two
+    for (int i = 0; i < 7; ++i) {
+        s.p->file_filaments.push_back(filament(i));
+        s.p->file_filaments.back().used = i == 1 || i == 6;
+    }
     s.p->mapping        = { -1, 0, -1, -1, -1, -1, 2 };
     const Result r      = s.run();
     CHECK(r.error == "");
@@ -191,7 +195,7 @@ TEST_CASE("U1 through the account: nothing is sent when the printer cannot take 
     SECTION("it is off") { s.fake.broker->change("FAKE0001", [](AccountPrinter& p) { p.silent = { "printer.objects.query" }; }); says = "did not answer"; }
     SECTION("the account does not have it") { s.p->lan.id = "FAKE0009"; says = "does not list"; }
     SECTION("the account is signed out") { s.account->end(); says = "log in again"; }
-    SECTION("a filament numbered past the fourth is on no toolhead") { s.p->file_filaments[1] = filament(6); says = "toolhead"; }
+    SECTION("a filament has no toolhead") { s.p->mapping = { 2, -1 }; says = "has no toolhead"; }
     SECTION("another send has the printer")
     {
         const auto   hold = U1SendGate::take("fake0001"); // however it is spelled
@@ -374,8 +378,9 @@ TEST_CASE("U1 through the account: what the dialog shows of a printer", "[U1Acco
     CHECK(look.mapping[0] == 0);
     CHECK_FALSE(look.there); // not on the LAN
 
-    const size_t asked = s.fake.asked();
-    CHECK_FALSE(U1AccountSend::look_at(*s.account, "FAKE0001", "Garage", { filament(0, 5) }, s.file.path.string()).refusal.empty());
-    CHECK(s.fake.asked() == asked); // refused without asking anybody
+    // A tool past the fourth is matched to the toolheads like any other.
+    const auto past = U1AccountSend::look_at(*s.account, "FAKE0001", "Garage", { filament(0, 5) }, s.file.path.string());
+    CHECK(past.refusal == "");
+    CHECK(past.mapping == std::vector<int>{ 0 });
     CHECK_FALSE(U1AccountSend::look_at(*s.account, "FAKE0009", "Nobody", { filament(0) }, "").refusal.empty());
 }
