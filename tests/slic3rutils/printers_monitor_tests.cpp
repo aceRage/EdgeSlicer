@@ -261,6 +261,25 @@ TEST_CASE("printers monitor: the shared device page (owner D6)", "[PrintersMonit
     CHECK(device_page_id("http://127.0.0.1:1/web/orca/device.html?embed=1").empty());
 }
 
+TEST_CASE("printers monitor: a Snapmaker U1 on the LAN opens the U1 page", "[PrintersMonitor][U1Page]")
+{
+    const json rows = json::parse(R"([
+        {"id":"sm:MOCKU1PAGE0001","kind":"printhost","url":"http://127.0.0.1:1","model":"Snapmaker U1"},
+        {"id":"sm:MOCKJ1PAGE0001","kind":"printhost","url":"http://127.0.0.1:2","model":"Snapmaker J1"},
+        {"id":"ph:u1","kind":"printhost","url":"http://127.0.0.1:3","model":"Snapmaker U1"}])");
+    CHECK(uses_device_page(rows[0]));
+    CHECK_FALSE(uses_device_page(rows[1]));
+    CHECK_FALSE(uses_device_page(rows[2]));
+    const auto t = targets_of(rows);
+    CHECK(open_way(t.at("sm:MOCKU1PAGE0001"), false, true) == OpenWay::DevicePage);
+    // With the Device view not there, its address as before.
+    CHECK(open_way(t.at("sm:MOCKU1PAGE0001"), true, false) == OpenWay::Browser);
+
+    CHECK(device_page_path("sm:MOCKU1PAGE0001", true) == "/web/orca/u1.html?embed=1&theme=dark&id=sm%3AMOCKU1PAGE0001");
+    CHECK(device_page_id("http://127.0.0.1:1/web/orca/u1.html?embed=1&theme=dark&id=sm%3AMOCKU1PAGE0001") == "sm:MOCKU1PAGE0001");
+    CHECK(device_page_id("http://127.0.0.1:1/web/orca/u1.html?embed=1").empty());
+}
+
 TEST_CASE("printers monitor: printers_forget names one printer", "[PrintersMonitor]")
 {
     Message m = parse_message("printers_forget:sm:U1-0042");

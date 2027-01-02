@@ -1281,7 +1281,7 @@ bool IMSlider::vertical_slider(const char* str_id, int* higher_value, int* lower
     return value_changed;
 }
 
-bool IMSlider::render(int canvas_width, int canvas_height, float top_inset)
+bool IMSlider::render(int canvas_width, int canvas_height, float top_inset, bool low)
 {
     bool result = false;
     ImGuiWrapper &imgui = *wxGetApp().imgui();
@@ -1317,7 +1317,13 @@ bool IMSlider::render(int canvas_width, int canvas_height, float top_inset)
         imgui.end();
     } else {
         ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, 0.8f * (canvas_height - top_inset));
-        imgui.set_next_window_pos(canvas_width, top_inset + 0.5f * (static_cast<float>(canvas_height) - top_inset), ImGuiCond_Always, 1.0f, 0.5f);
+        if (low) {
+            const float top     = top_inset + 0.1f * (canvas_height - top_inset);
+            const float buttons = 2.0f * (ONE_LAYER_BUTTON_SIZE.y + ONE_LAYER_MARGIN.y) * m_scale;
+            size.y              = std::min(size.y, canvas_height - buttons - top);
+            imgui.set_next_window_pos(canvas_width, top, ImGuiCond_Always, 1.0f, 0.0f);
+        } else
+            imgui.set_next_window_pos(canvas_width, top_inset + 0.5f * (static_cast<float>(canvas_height) - top_inset), ImGuiCond_Always, 1.0f, 0.5f);
         imgui.begin(std::string("laysers_slider"), windows_flag);
         imgui.name_window("Layers slider");
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -1337,7 +1343,7 @@ bool IMSlider::render(int canvas_width, int canvas_height, float top_inset)
             result = true;
         }
         imgui.record_named_item("Layers slider", "slider", at, at + size, -1, lower_label + "-" + higher_label);
-        render_menu();
+        render_menu(top_inset, float(canvas_height));
         imgui.end();
 
         imgui.set_next_window_pos(canvas_width, canvas_height, ImGuiCond_Always, 1.0f, 1.0f);
@@ -1564,7 +1570,7 @@ void IMSlider::render_go_to_layer_dialog()
     imgui.pop_menu_style();
 }
 
-void IMSlider::render_menu() {
+void IMSlider::render_menu(float top, float bottom) {
     if (!m_menu_enable)
         return;
 
@@ -1575,7 +1581,7 @@ void IMSlider::render_menu() {
         GetSelection() == ssLower ? m_ticks.ticks.find(TickCode{ GetLowerValue() }) :
         m_ticks.ticks.end();
     std::string custom_code;
-    if (tick_it != m_ticks.ticks.end()) {
+    if (const PopupArea area(top, bottom); tick_it != m_ticks.ticks.end()) {
         if (tick_it->type == CustomGCode::Custom)
             custom_code = tick_it->extra;
         render_edit_menu(*tick_it);

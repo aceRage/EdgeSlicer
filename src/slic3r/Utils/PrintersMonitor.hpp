@@ -206,10 +206,13 @@ std::string not_here_reason(const Target& t);
 // Centauri Carbon 2 uses it (it has no LAN web page of its own); the other vendors converge on it
 // later (tests/design_shared_device_page.md).
 //
-// Whether a row is drawn by it: a row that says so ("device_page": true) or carries the CC2's
-// "cc2" details.
+// A Snapmaker U1 on the LAN ("sm:<serial>") has a page of its own beside it, u1.html, which looks like
+// Snapmaker's (GUI/U1Page.hpp); every rule here holds for both.
+//
+// Whether a row is drawn by one of them: a row that says so ("device_page": true), carries the CC2's
+// "cc2" details, or is such a U1.
 bool uses_device_page(const nlohmann::json& row);
-// "/web/orca/device.html?embed=1&theme=<dark|light>&id=<the row id, percent-encoded>". Empty for
+// "/web/orca/device.html?embed=1&theme=<dark|light>&id=<the row id, percent-encoded>", u1.html for a U1. Empty for
 // an id valid_printer_id refuses.
 std::string device_page_path(const std::string& id, bool dark);
 // The row id a device page URL names (the inverse; "" when it names none or a bad one).

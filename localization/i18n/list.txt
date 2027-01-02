@@ -339,6 +339,8 @@ src/slic3r/GUI/QuadRemeshDialog.cpp
 src/slic3r/GUI/RammingChart.cpp
 src/slic3r/GUI/RemeshDialog.cpp
 src/slic3r/GUI/RemoteAccess.cpp
+src/slic3r/GUI/U1Page.cpp
+src/slic3r/GUI/U1PageBridge.cpp
 src/slic3r/GUI/RoundDialog.cpp
 src/slic3r/GUI/SMPhysicalPrinterDialog.cpp
 src/slic3r/GUI/ScaleToVolumeDialog.cpp
@@ -484,5 +486,7 @@ src/slic3r/GUI/SettingsPageTabs.cpp
 src/libslic3r/PrimeIntoModel.cpp
 src/slic3r/GUI/PluginPageTabs.cpp
 src/slic3r/plugin/host/PluginHostUi.cpp
+src/slic3r/GUI/SnapmakerAccount.cpp
+src/slic3r/GUI/U1AccountSend.cpp
 src/slic3r/GUI/U1LanSend.cpp
 src/slic3r/GUI/U1Printers.cpp

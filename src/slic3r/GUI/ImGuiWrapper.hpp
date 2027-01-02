@@ -50,6 +50,20 @@ void end_menu();
 bool menu_item_with_icon(const char *label, const char *shortcut, ImVec2 icon_size = ImVec2(0, 0), ImU32 icon_color = 0, bool selected = false, bool enabled = true, bool* hovered = nullptr);
 
 
+// Edge: popups opened in its scope stay between two heights of the view. The sidebar's compact columns are windows over the view,
+// so what ImGui draws under them cannot be seen.
+class PopupArea
+{
+public:
+    PopupArea(float top, float bottom);
+    ~PopupArea();
+    PopupArea(const PopupArea &) = delete;
+    PopupArea &operator=(const PopupArea &) = delete;
+
+private:
+    ImVec2 m_pos, m_size;
+};
+
 class ImGuiWrapper
 {
 public:

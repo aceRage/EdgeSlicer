@@ -528,6 +528,11 @@ struct Pull
     }
 };
 
+bool same_file(const std::string& a, const std::string& b)
+{
+    return boost::filesystem::path(a).filename() == boost::filesystem::path(b).filename();
+}
+
 struct Watching
 {
     Session& session;
@@ -543,7 +548,7 @@ struct Watching
 } // namespace
 
 Outcome run_print(const Job& job, Session& session, Storage& storage, const Progress& progress, const std::function<void()>& on_arrived,
-                  const Limits& limits)
+                  const Limits& limits, const Options& options)
 {
     Outcome    out;
     const auto say  = [&](int pct, const std::string& text) { if (progress) progress(pct, text); };
@@ -554,23 +559,40 @@ Outcome run_print(const Job& job, Session& session, Storage& storage, const Prog
     // Nothing was started: the person selects the printer again and presses Start.
     const auto give_back = [&]() {
         out.returned = true;
-        out.error    = "Not started: the Device tab is no longer connected to " + job.printer_name + " through the Snapmaker cloud.";
+        out.error    = session.why();
+        if (out.error.empty())
+            out.error = "Not started: the Device tab is no longer connected to " + job.printer_name + " through the Snapmaker cloud.";
         return out;
     };
+    const auto stopped = [&]() {
+        out.cancelled = options.cancelled && options.cancelled();
+        return out.cancelled;
+    };
+    // What stands against going on, by what the printer says it is doing.
+    const auto against = [&](const State& s) { return options.start || !s.answered ? not_ready(s, job.printer_name) : std::string(); };
     const auto here = [&]() { return session.serial() == job.serial; };
 
     const long long began = steady_ms();
     if (!here()) return give_back();
     State state = read_state(session, job.serial, limits.state_ms);
     if (!here()) return give_back();
-    if (const std::string why = not_ready(state, job.printer_name); !why.empty()) return fail(why + ", so nothing was sent");
+    if (const std::string why = against(state); !why.empty()) return fail(why + ", so nothing was sent");
+    // Without its news nobody would learn that it has the file.
+    if (!session.keep_watch()) return give_back();
 
     // 1. The file, to Snapmaker's servers.
+    if (stopped()) return out;
+    if (options.another_way && options.another_way()) {
+        out.another_way = true;
+        return out;
+    }
     say(2, "uploading " + job.filename);
     std::string url, error;
     if (!here()) return give_back();
+    out.left = true;
     if (!storage.put(job.path, job.filename, job.serial, [&](int pct) { say(2 + pct * 58 / 100, "uploading " + std::to_string(pct) + "%"); }, url, error))
-        return fail(error.empty() ? std::string("the upload failed") : error);
+        return stopped() ? out : fail(error.empty() ? std::string("the upload failed") : error);
+    if (stopped()) return out;
 
     // 2. The printer fetches it. It never starts by itself: auto_start stays off.
     long long size = 0;
@@ -607,6 +629,8 @@ Outcome run_print(const Job& job, Session& session, Storage& storage, const Prog
             if (pull->ready || !pull->error.empty()) break;
             lock.unlock();
             if (!here()) return give_back();
+            if (stopped()) return out;
+            session.keep_watch(); // whatever it says: the silence below ends it
             say(61 + pct * 30 / 100, "the printer is fetching the file, " + std::to_string(pct) + "%");
             lock.lock();
             if (std::chrono::steady_clock::now() - last_news > std::chrono::milliseconds(limits.pull_silence_ms))
@@ -640,6 +664,11 @@ Outcome run_print(const Job& job, Session& session, Storage& storage, const Prog
     }
     out.on_printer = true;
     if (on_arrived) on_arrived();
+    if (!options.start) {
+        out.ok = true;
+        say(100, "uploaded");
+        return out;
+    }
 
     // 4. The last look before anything moves: the upload may have taken minutes.
     if (steady_ms() - began > limits.total_ms)
@@ -647,6 +676,7 @@ Outcome run_print(const Job& job, Session& session, Storage& storage, const Prog
     if (!here()) return give_back();
     state = read_state(session, job.serial, limits.state_ms);
     if (!here()) return give_back();
+    if (stopped()) return out;
     if (const std::string why = not_ready(state, job.printer_name); !why.empty()) return fail(why + ", so the print was not started (the file is on the printer)");
 
     say(95, "setting the toolheads");
@@ -662,11 +692,23 @@ Outcome run_print(const Job& job, Session& session, Storage& storage, const Prog
 
     // 5. The start: once, whatever comes back.
     if (!here()) return give_back();
+    if (stopped()) return out;
     say(97, "starting the print");
     json       reply;
     const Sent sent = session.request(job.serial, "printer.print.start", { { "filename", out.filename } }, limits.request_ms, reply);
     if (sent == Sent::Refused) return give_back();
     if (sent == Sent::NoAnswer || reply.contains("error")) {
+        for (int i = 0; options.look_after_start && i < limits.follow_count; ++i) {
+            say(98, "the printer did not confirm the start, looking at it");
+            std::this_thread::sleep_for(std::chrono::milliseconds(limits.follow_ms));
+            const State after = read_state(session, job.serial, limits.state_ms);
+            if (after.answered && after.st.printing() && same_file(after.st.filename, out.filename)) {
+                out.printer_state = after.st.state;
+                out.ok            = true;
+                say(100, "printing");
+                return out;
+            }
+        }
         out.start_in_doubt = true; // as over the LAN: a start that failed may still have run
         return fail(sent == Sent::NoAnswer ? std::string("the printer did not answer the print start (the file is on the printer)")
                                            : "the printer refused the print start: " + error_words(reply) + " (the file is on the printer)");

@@ -407,6 +407,47 @@ int panels_bottom(const std::array<std::vector<Covered>, 2> &covered, int view_w
     return view_height - toolbars_top(upside_down, view_width, view_height, view_height - top, enough);
 }
 
+bool preview_panels_left(const Arrangement &arrangement, const Placements &places)
+{
+    const Placement &process = places[arrangement.column_of(Section::Process)];
+    return !process.floating && process.side == Side::Right && compact_on(arrangement, places, Side::Right, COUNT) &&
+           !compact_on(arrangement, places, Side::Left, COUNT);
+}
+
+Span free_edge(const std::array<std::vector<Covered>, 2> &covered, Side side, int view_width, int bottom, int enough)
+{
+    const size_t         own = side == Side::Left ? 0 : 1;
+    std::vector<Covered> in_the_way = covered[own];
+    for (const Covered &column : covered[1 - own])
+        if (view_width - column.width < enough)
+            in_the_way.push_back(column);
+    std::sort(in_the_way.begin(), in_the_way.end(), [](const Covered &a, const Covered &b) { return a.top < b.top; });
+    Span best;
+    int  free_from = 0;
+    const auto free_to = [&](int to) {
+        if (to - free_from > best.height())
+            best = {free_from, to};
+    };
+    for (const Covered &column : in_the_way) {
+        free_to(std::min(column.top, bottom));
+        free_from = std::max(free_from, column.bottom);
+    }
+    free_to(bottom);
+    return best;
+}
+
+PreviewPanels preview_panels(const std::array<std::vector<Covered>, 2> &covered, bool left, int view_width, int left_bottom, int bottom, int enough, int need, int slack,
+                             const PreviewPanels &now)
+{
+    const auto fits = [&](bool at_left, const Span &span) { return span.height() >= need - (now.fits && now.left == at_left ? slack : 0); };
+    if (left)
+        if (const Span span = free_edge(covered, Side::Left, view_width, left_bottom, enough); fits(true, span))
+            return {true, true, span};
+    if (const Span span = free_edge(covered, Side::Right, view_width, bottom, enough); fits(false, span))
+        return {false, true, span};
+    return {false, false, {0, bottom}};
+}
+
 Drop drop_at(const Arrangement &arrangement, const Placements &places, const Dragged &what, int x, int y, bool may_dock, const Scene &scene)
 {
     const bool whole = whole_column(arrangement, what);

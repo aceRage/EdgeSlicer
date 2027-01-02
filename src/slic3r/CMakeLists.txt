@@ -730,6 +730,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/RemoteTimelapse.hpp
     GUI/RemoteSnapmaker.cpp
     GUI/RemoteSnapmaker.hpp
+    GUI/SnapmakerAccount.cpp
+    GUI/SnapmakerAccount.hpp
     GUI/SnapmakerCloudRoute.cpp
     GUI/SnapmakerCloudRoute.hpp
     GUI/SnapmakerLan.cpp
@@ -757,6 +759,14 @@ set(SLIC3R_GUI_SOURCES
     GUI/BirdsEyeCamera.hpp
     GUI/FilamentCommands.hpp
     GUI/SnapmakerLan.hpp
+    GUI/U1AccountSend.cpp
+    GUI/U1AccountSend.hpp
+    GUI/U1LanLink.cpp
+    GUI/U1LanLink.hpp
+    GUI/U1Page.cpp
+    GUI/U1Page.hpp
+    GUI/U1PageBridge.cpp
+    GUI/U1PageBridge.hpp
     GUI/U1LanSend.cpp
     GUI/U1LanSend.hpp
     GUI/U1Printers.cpp
@@ -1343,6 +1353,12 @@ set(SLIC3R_GUI_SOURCES
     Utils/MQTT.cpp
     Utils/MqttReconnectPolicy.hpp
     Utils/MqttLogRedact.hpp
+    Utils/MqttTls.cpp
+    Utils/MqttTls.hpp
+    Utils/MqttWire.cpp
+    Utils/MqttWire.hpp
+    Utils/SystemRoots.cpp
+    Utils/SystemRoots.hpp
     Utils/LogExport.cpp
     Utils/LogExport.hpp
     Utils/U1LocalFirst.cpp
@@ -1754,6 +1770,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/DeviceTab/uiDeviceUpdateVersion.cpp       # #define VERSION_STR breaks paho's async_client.h in neighbours
     Utils/Bonjour.cpp                             # optional becomes ambiguous (std vs boost) after a neighbour's using-directive
     Utils/HubAnnounce.cpp                         # windows.h with its own macros; file-local names (api, s_current)
+    Utils/MqttTls.cpp                             # Boost.Asio needs winsock2.h before any neighbour's windows.h; OpenSSL
+    Utils/SystemRoots.cpp                         # wincrypt.h redefines names OpenSSL has
     Utils/HubPairingReconnect.cpp                 # file-local OpenSSL helpers (EcKey, hmac_sha256) also in WebPush.cpp
     GUI/BitmapCache.cpp                           # defines NANOSVG(RAST)_IMPLEMENTATION before its include
     GUI/GLTexture.cpp                             # defines STB_DXT_IMPLEMENTATION before its include

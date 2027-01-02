@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Slic3rPE\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 21:15-0600\n"
+"POT-Creation-Date: 2027-01-01 23:14-0600\n"
 "PO-Revision-Date: 2026-04-03 17:31+0800\n"
 "Last-Translator: Handle <mail@bysb.net>\n"
 "Language-Team: \n"
@@ -16981,6 +16981,9 @@ msgstr "不再询问（仅当您选择“是，继续”时）"
 msgid ""
 "The printer picked on the Device tab is not in the list of printers any "
 "more. Pick another one there."
+msgstr ""
+
+msgid "Login information expired. Please log in again."
 msgstr ""
 
 msgid "Open multiACE preflight"
@@ -50803,6 +50806,177 @@ msgstr "三角形：%llu"
 msgid "Triangles: %llu -> about %llu"
 msgstr "三角形：%llu -> 约 %llu"
 
+msgid "This printer cannot do that from here."
+msgstr ""
+
+msgid "The printer is printing: the axes and the extruder cannot be moved now."
+msgstr ""
+
+msgid "There is a print on the printer: its toolheads cannot be changed now."
+msgstr ""
+
+msgid ""
+"Before you go on, look at the printer: the bed and the space around the "
+"toolhead should be clear, and nobody's hands near it."
+msgstr ""
+
+#, boost-format
+msgid "%1% does not answer."
+msgstr ""
+
+#, boost-format
+msgid ""
+"%1% cannot be told from another printer: its serial number is not known. "
+"Nothing is sent to it."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Another printer answers in the place of %1%, so nothing is sent to it. Add "
+"the printer again at its current address."
+msgstr ""
+
+msgid "The printer does not know this filament."
+msgstr ""
+
+#, boost-format
+msgid "Set %1% to %2% on %3%?"
+msgstr ""
+
+msgid "The printer is not printing, so there is nothing to pause."
+msgstr ""
+
+#, boost-format
+msgid "Pause the print on %1%?"
+msgstr ""
+
+msgid "The printer has no paused print to resume."
+msgstr ""
+
+#, boost-format
+msgid "Resume the print on %1%?"
+msgstr ""
+
+msgid "The printer is not printing, so there is nothing to stop."
+msgstr ""
+
+msgid "A temperature below 0 °C cannot be set."
+msgstr ""
+
+#, boost-format
+msgid "Move %1% by %2% mm on %3%?"
+msgstr ""
+
+msgid ""
+"This axis is not homed: the printer does not know where it stands and may "
+"move past its end. Home it first."
+msgstr ""
+
+#, boost-format
+msgid "Home X and Y on %1%?"
+msgstr ""
+
+#, boost-format
+msgid "Home all axes on %1%?"
+msgstr ""
+
+msgid "Park Extruder"
+msgstr ""
+
+#, boost-format
+msgid "Put toolhead %1% back on %2%?"
+msgstr ""
+
+msgid "Pick Extruder"
+msgstr ""
+
+#, boost-format
+msgid "Pick up toolhead %1% on %2%?"
+msgstr ""
+
+msgid "Current filament not loaded, please load filament first"
+msgstr ""
+
+msgid ""
+"The printer has read this spool itself: what it holds is not changed from "
+"here."
+msgstr ""
+
+#, boost-format
+msgid "Push %1% mm of filament through the nozzle on %2%?"
+msgstr ""
+
+#, boost-format
+msgid "Draw %1% mm of filament back from the nozzle on %2%?"
+msgstr ""
+
+msgid "All files"
+msgstr "所有文件"
+
+msgid "Heated Bed"
+msgstr ""
+
+msgid "Printing Task"
+msgstr ""
+
+msgid "Sent to the printer."
+msgstr ""
+
+msgid "The film could not be played here."
+msgstr ""
+
+msgid "Toolheads"
+msgstr ""
+
+msgid "Try again"
+msgstr "重试"
+
+msgid "This printer's firmware does not offer its camera on the local network."
+msgstr ""
+
+msgid "The printer could not start its camera."
+msgstr ""
+
+msgid "The printer named no camera picture that can be shown here."
+msgstr ""
+
+msgid "The camera is not running."
+msgstr ""
+
+msgid "The printer's camera sends the same picture again and again."
+msgstr ""
+
+msgid "The printer's camera sent no picture."
+msgstr ""
+
+msgid "This printer is not in the list any more."
+msgstr "此打印机已不在列表中。"
+
+msgid "The printer did not report its print state (is Klipper running?)."
+msgstr "打印机未上报其打印状态（Klipper是否在运行？）。"
+
+msgid "The printer is still busy with the command before this one."
+msgstr ""
+
+msgid ""
+"The printer did not answer in time. The command may still run: look at the "
+"printer before you send it again."
+msgstr ""
+
+#, boost-format
+msgid "The printer refused the command: %1%"
+msgstr ""
+
+msgid ""
+"This printer's firmware does not offer its time-lapses on the local network."
+msgstr ""
+
+msgid "The printer did not list its time-lapses."
+msgstr ""
+
+msgid "The printer's answer could not be read."
+msgstr ""
+
 msgid "Round all edges"
 msgstr "全部边倒圆角"
 
@@ -53523,9 +53697,6 @@ msgid ""
 "Another background task is running. Wait for it to finish, then try again."
 msgstr "另一个后台任务正在运行。请等待其完成后重试。"
 
-msgid "Try again"
-msgstr "重试"
-
 #, boost-format
 msgid "The exact shape could not be recovered from the STEP file (%1%)."
 msgstr "无法从STEP文件恢复精确形状（%1%）。"
@@ -54982,9 +55153,6 @@ msgstr "选择G-code或3MF文件"
 msgid "G-code/3MF files"
 msgstr "G-code/3MF文件"
 
-msgid "All files"
-msgstr "所有文件"
-
 msgid "Failed to load the selected file."
 msgstr "无法加载所选文件。"
 
@@ -56303,9 +56471,6 @@ msgstr "生成的稳定件网格为空"
 msgid "That printer is not on the list any more."
 msgstr "该打印机已不在列表中。"
 
-msgid "This printer is not in the list any more."
-msgstr "此打印机已不在列表中。"
-
 msgid ""
 "The printing task exceeds the limit, supporting a maximum of 6 printers."
 msgstr "打印任务超出限制，最多支持 6 台打印机。"
@@ -56518,9 +56683,6 @@ msgstr "此打印机的应答不是Moonraker文件列表。"
 
 msgid "The printer's state is not JSON."
 msgstr "打印机状态不是JSON。"
-
-msgid "The printer did not report its print state (is Klipper running?)."
-msgstr "打印机未上报其打印状态（Klipper是否在运行？）。"
 
 msgid "theme.json is not a JSON object"
 msgstr "theme.json不是JSON对象"
@@ -56832,6 +56994,96 @@ msgid ""
 "needs the prime tower."
 msgstr "平滑延时摄影需要擦拭塔，因此换刀后不会在填充中预挤出。"
 
+msgid "Snapmaker's service could not be reached."
+msgstr ""
+
+msgid "The certificate of Snapmaker's service is not trusted."
+msgstr ""
+
+msgid ""
+"Snapmaker's service no longer takes the account's certificate for its broker."
+msgstr ""
+
+#, boost-format
+msgid "Snapmaker's service refused (%1%)."
+msgstr ""
+
+#, boost-format
+msgid "Snapmaker's service refused (%1%): %2%"
+msgstr ""
+
+msgid "Snapmaker's service answered without a list of printers."
+msgstr ""
+
+msgid "Snapmaker's service answered without a way to its broker."
+msgstr ""
+
+msgid ""
+"Snapmaker's broker broke the connection off when the printer was to be "
+"listened to."
+msgstr ""
+
+msgid "Snapmaker's broker broke the connection off when the printer was asked."
+msgstr ""
+
+msgid "The connection to Snapmaker's broker broke off."
+msgstr ""
+
+msgid "Snapmaker's service named a broker that EdgeSlicer does not connect to."
+msgstr ""
+
+msgid "Snapmaker's broker could not be reached."
+msgstr ""
+
+msgid "Snapmaker's broker did not answer in time."
+msgstr ""
+
+msgid "The certificate of Snapmaker's broker is not trusted."
+msgstr ""
+
+msgid "The certificate of Snapmaker's broker belongs to another server."
+msgstr ""
+
+msgid "The account's certificate for Snapmaker's broker could not be read."
+msgstr ""
+
+msgid "Snapmaker's broker did not accept the account's certificate."
+msgstr ""
+
+msgid "Snapmaker's broker did not let the account in."
+msgstr ""
+
+msgid "Snapmaker's broker does not let this account hear the printer."
+msgstr ""
+
+msgid "The printer did not answer through Snapmaker's broker."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" did not answer through the Snapmaker account."
+msgstr ""
+
+#, boost-format
+msgid "The signed-in Snapmaker account does not list \"%1%\"."
+msgstr ""
+
+msgid ""
+"This plate uses more filaments than the Snapmaker account can send. It needs "
+"the printer on your network."
+msgstr ""
+
+msgid "Nothing was sent."
+msgstr ""
+
+msgid "The print was not started."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" answers on your network, so the file goes there directly and not "
+"through the Snapmaker account."
+msgstr ""
+
 #, boost-format
 msgid "\"%1%\" is paused in a print (%2%)."
 msgstr ""
@@ -56895,9 +57147,6 @@ msgstr ""
 msgid "A print is already being sent to \"%1%\"."
 msgstr ""
 
-msgid "Nothing was sent."
-msgstr ""
-
 msgid "The file was uploaded, but the print was not started."
 msgstr ""
 
@@ -56911,7 +57160,13 @@ msgstr ""
 msgid "\"%1%\" answers."
 msgstr ""
 
-msgid "Snapmaker account (Snapmaker's print dialog)"
+msgid "Log in"
+msgstr ""
+
+msgid "Add by IP address"
+msgstr ""
+
+msgid "Send through the Snapmaker account instead"
 msgstr ""
 
 msgid "Print Preferences"
@@ -56934,10 +57189,31 @@ msgstr ""
 msgid "The printer records a time-lapse of this print with its camera."
 msgstr ""
 
+msgid ""
+"Snapmaker's print dialog prints to the printer that the Device tab shows, "
+"not to the one picked here."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Snapmaker's print dialog prints to the printer that the Device tab shows "
+"(\"%1%\"), not to the one picked here."
+msgstr ""
+
+msgid "Snapmaker's print dialog"
+msgstr ""
+
 msgid "Send to a Snapmaker U1"
 msgstr ""
 
-msgid "Snapmaker's print dialog opens next."
+#, boost-format
+msgid "Send to \"%1%\""
+msgstr ""
+
+#, boost-format
+msgid ""
+"To %1%, through the Snapmaker account: the file goes to Snapmaker's service, "
+"and the printer fetches it there."
 msgstr ""
 
 #, boost-format
@@ -56946,6 +57222,22 @@ msgstr ""
 
 #, boost-format
 msgid "To %1%, over your network."
+msgstr ""
+
+msgid ""
+"No Snapmaker U1 to send to yet. Log in to the Snapmaker account it is bound "
+"to, or add it by its IP address."
+msgstr ""
+
+msgid "Reading the printers of the Snapmaker account..."
+msgstr ""
+
+msgid "The printers of the Snapmaker account could not be read."
+msgstr ""
+
+msgid ""
+"No Snapmaker U1 is bound to the signed-in Snapmaker account. Add the printer "
+"by its IP address."
 msgstr ""
 
 msgid ""
