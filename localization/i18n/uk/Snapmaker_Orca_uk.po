@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicerua\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:23-0600\n"
+"POT-Creation-Date: 2027-01-02 00:34-0600\n"
 "PO-Revision-Date: 2025-03-07 09:30+0200\n"
 "Last-Translator: \n"
 "Language-Team: Ukrainian\n"
@@ -17700,12 +17700,6 @@ msgstr "Помилка під час перезавантаження"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "Налаштування принтера не знайдено. Будь ласка, перевиберіть його."
-
-msgid "There are warnings after slicing models:"
-msgstr "Є попередження після нарізки моделей:"
-
-msgid "warnings"
-msgstr "попередження"
 
 #, boost-format
 msgid ""
@@ -63407,6 +63401,12 @@ msgstr ""
 "Чи знаєте ви, що під час друку матеріалами, схильними до деформації, такими "
 "як ABS, відповідне підвищення температури нагрівального столу може зменшити "
 "ймовірність деформації?"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Є попередження після нарізки моделей:"
+
+#~ msgid "warnings"
+#~ msgstr "попередження"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

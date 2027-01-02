@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer 2.3.0-rc\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:23-0600\n"
+"POT-Creation-Date: 2027-01-02 00:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: Krzysztof Morga <<tlumaczeniebs@gmail.com>>\n"
 "Language-Team: \n"
@@ -17738,12 +17738,6 @@ msgstr "Błąd podczas przeładowywania"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "Profil drukarki nie został znaleziony, proszę wybrać ponownie."
-
-msgid "There are warnings after slicing models:"
-msgstr "Po wykonaniu cięcia modeli występują ostrzeżenia:"
-
-msgid "warnings"
-msgstr "ostrzeżenia"
 
 #, boost-format
 msgid ""
@@ -63585,6 +63579,12 @@ msgstr ""
 "Czy wiesz, że przy drukowaniu materiałami podatnymi na odkształcenia, takimi "
 "jak ABS, odpowiednie zwiększenie temperatury stołu grzewczego może "
 "zmniejszyć prawdopodobieństwo odkształceń?"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Po wykonaniu cięcia modeli występują ostrzeżenia:"
+
+#~ msgid "warnings"
+#~ msgstr "ostrzeżenia"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

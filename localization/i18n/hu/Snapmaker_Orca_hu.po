@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:23-0600\n"
+"POT-Creation-Date: 2027-01-02 00:34-0600\n"
 "Language: hu\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -17733,12 +17733,6 @@ msgstr "Hiba az újratöltés során"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "A nyomtatóbeállítás nem található, kérjük, válaszd ki újra."
-
-msgid "There are warnings after slicing models:"
-msgstr "A modellek szeletelése a következő figyelmeztetéseket generálta:"
-
-msgid "warnings"
-msgstr "figyelmeztetések"
 
 #, boost-format
 msgid ""
@@ -63677,6 +63671,12 @@ msgstr ""
 "Tudtad, hogy a vetemedésre hajlamos anyagok (például ABS) nyomtatásakor az "
 "asztal hőmérsékletének megfelelő növelése csökkentheti a vetemedés "
 "valószínűségét?"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "A modellek szeletelése a következő figyelmeztetéseket generálta:"
+
+#~ msgid "warnings"
+#~ msgstr "figyelmeztetések"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

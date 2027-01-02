@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:23-0600\n"
+"POT-Creation-Date: 2027-01-02 00:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -17305,12 +17305,6 @@ msgstr "再読み込み中のエラー"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "プリンタープリセットが見つかりません。選び直してください。"
-
-msgid "There are warnings after slicing models:"
-msgstr "スライスの警告:"
-
-msgid "warnings"
-msgstr "警告"
 
 #, boost-format
 msgid ""
@@ -61669,6 +61663,12 @@ msgstr ""
 "反りを避ける\n"
 "ABSのような反りやすい材料を造形する場合、ヒートベッドの温度を適切に上げると、"
 "反りが起こる可能性を減らせることをご存知ですか？"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "スライスの警告:"
+
+#~ msgid "warnings"
+#~ msgstr "警告"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 00:23-0600\n"
+"POT-Creation-Date: 2027-01-02 00:34-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -17901,12 +17901,6 @@ msgstr "Fout tijdens herladen"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "The printer preset was not found; please reselect."
-
-msgid "There are warnings after slicing models:"
-msgstr "Er zijn waarschuwingen na het slicen van modellen:"
-
-msgid "warnings"
-msgstr "waarschuwingen"
 
 #, boost-format
 msgid ""
@@ -64285,6 +64279,12 @@ msgstr ""
 "Wist u dat bij het printen van materialen die gevoelig zijn voor "
 "kromtrekken, zoals ABS, een passende verhoging van de printbedtemperatuur de "
 "kans op kromtrekken kan verkleinen?"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Er zijn waarschuwingen na het slicen van modellen:"
+
+#~ msgid "warnings"
+#~ msgstr "waarschuwingen"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "
