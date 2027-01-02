@@ -1149,6 +1149,8 @@ TEST_CASE("Plugin project copy: a sandboxed plugin exports and reads the 3MF wit
 
     // The helper stops: its copies go, what the plugin made of them stays.
     const fs::path storage = fx.storage();
+    CHECK(fx.run({"r = " + ask})[0].is_null());
+    CHECK(fx.user.ui.project_asked.size() == 3);
     CHECK(fs::exists(storage / "p.3mf"));
     PluginManager::instance().unload_plugin(k_plugin);
     plugin_ipc::PluginHostClient::instance().shutdown();

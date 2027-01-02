@@ -657,7 +657,7 @@ void take_answer(const std::string& plugin_key, const std::wstring& folder, Fold
 }
 
 // What every question of a plugin goes through: one at a time, a few in a minute, and none after a few
-// refusals. "" when it may be asked now; then the question counts as open until close_question().
+// refusals. "" when it may be asked now; then the question counts as open until CloseQuestion ends it.
 std::string open_question(const std::string& plugin_key, const std::function<bool(const Session&)>& was_refused, const char* refused_text)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
