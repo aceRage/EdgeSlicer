@@ -194,6 +194,14 @@ TEST_CASE("U1 printers: toolheads for the filament and the nozzle sync", "[U1Pri
     CHECK_FALSE(is_none_filament(f[0]));
     CHECK(is_none_filament(f[3]));
 
+    // The colours as the printer reports them, not the fallback.
+    const auto reported = nlohmann::json::parse(R"({"print_task_config": {"filament_type": ["PLA", "PETG"],
+        "filament_color_rgba": ["E03030FF", "3060D0FF"], "filament_exist": [true, true]}, "extruder": {}, "extruder1": {}})");
+    const std::vector<FilamentData> coloured = machine_filaments(SnapmakerLan::toolheads_of(reported));
+    REQUIRE(coloured.size() >= 2);
+    CHECK(coloured[0].m_color.PrimaryColor() == "#E03030");
+    CHECK(coloured[1].m_color.PrimaryColor() == "#3060D0");
+
     CHECK(nozzle_diameters(heads) == std::vector<std::string>{ "0.4", "0.6", "", "0.4" });
     CHECK(nozzle_diameters({ head(0, "", "PLA", "", 0) }).empty());
 }
