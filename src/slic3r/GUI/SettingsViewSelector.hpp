@@ -26,6 +26,8 @@ public:
     void sys_color_changed();
     // Lower than its own height, for the sidebar's title bar (pixels).
     void set_height(int height);
+    // As the dropdown.
+    int  narrow_width() const;
 
 private:
     void choose(int index);

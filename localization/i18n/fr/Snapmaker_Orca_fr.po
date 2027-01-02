@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:55-0600\n"
+"POT-Creation-Date: 2027-01-01 18:15-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: Guislain Cyril, Thomas Lété\n"
@@ -16934,6 +16934,12 @@ msgstr "Colonne séparée à gauche"
 
 msgid "Own column on the right"
 msgstr "Colonne séparée à droite"
+
+msgid "Column at the top"
+msgstr "Colonne en haut"
+
+msgid "Column at the bottom"
+msgstr "Colonne en bas"
 
 msgid "Back to the sidebar"
 msgstr "Remettre dans la barre latérale"

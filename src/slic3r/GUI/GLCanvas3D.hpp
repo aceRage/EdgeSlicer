@@ -686,10 +686,12 @@ private:
     mutable IMToolbar m_sel_plate_toolbar;
     mutable GLToolbar m_assemble_view_toolbar;
     mutable IMReturnToolbar m_return_toolbar;
-    mutable float m_paint_toolbar_width;
+    mutable float m_paint_toolbar_right{ 0.f }; // Edge: where the gizmos start beside it
     // Edge: the sidebar's settings pages as icons at the edge the sidebar is at.
     SettingsPageTabs m_page_tabs;
     float            m_toolbars_top{ 0.f };
+    float            m_panels_below{ 0.f }; // what Preview's panels leave free at the lower edge, for columns at the bottom
+    Vec4f            m_assemble_control{ Vec4f::Zero() }; // Edge: left, top, right, bottom of "Assemble Control" in the last frame
 
     //BBS: add canvas type for assemble view usage
     ECanvasType m_canvas_type;
@@ -1138,25 +1140,27 @@ public:
     int get_main_toolbar_width() const { return m_main_toolbar.get_width(); }
     float get_assemble_view_toolbar_width() const { return m_assemble_view_toolbar.get_width(); }
     float get_assemble_view_toolbar_height() const { return m_assemble_view_toolbar.get_height(); }
-    float get_assembly_paint_toolbar_width() const { return m_paint_toolbar_width; }
+    float get_assembly_paint_toolbar_right() const { return m_paint_toolbar_right; }
     float get_separator_toolbar_width() const { return m_separator_toolbar.get_width(); }
     float get_separator_toolbar_height() const { return m_separator_toolbar.get_height(); }
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
     float get_collapse_toolbar_height() const;
-    // Edge: what the sidebar's columns over the view take of its width, those that reach further down than `below`.
-    float get_covered_left(float below = 0.f) const;
-    float get_covered_right(float below = 0.f) const;
-    // Edge: the left and right end of the width that is free for the view's own panels (below a height): all of it, or beside
-    // the sidebar's columns and the settings pages' icons (SettingsPageTabs) where those stick into the view.
-    float get_free_left(float below = 0.f) const { return m_page_tabs.inset(SettingsPageTabs::Side::Left) + get_covered_left(below); }
-    float get_free_right(float below = 0.f) const { return float(get_canvas_size().get_width()) - m_page_tabs.inset(SettingsPageTabs::Side::Right) - get_covered_right(below); }
+    float get_toolbars_bottom() const { return m_toolbars_top + std::max(get_top_toolbar_height(), get_collapse_toolbar_height()); }
+    // Edge: what the sidebar's columns over the view take of its width between two heights.
+    float get_covered_left(float from = 0.f, float to = 1e6f) const;
+    float get_covered_right(float from = 0.f, float to = 1e6f) const;
+    // Edge: the right end of the width that is free for the view's own panels (between two heights): all of it, or beside the
+    // sidebar's columns and the settings pages' icons (SettingsPageTabs) where those stick into the view.
+    float get_free_right(float from = 0.f, float to = 1e6f) const { return float(get_canvas_size().get_width()) - m_page_tabs.inset(SettingsPageTabs::Side::Right) - get_covered_right(from, to); }
     const SettingsPageTabs& get_page_tabs() const { return m_page_tabs; }
     // Edge: the height where the toolbars at the top start: 0, or below the sidebar's columns over the view when those leave
     // too little of its width. As of the last frame.
     float get_toolbars_top() const { return m_toolbars_top; }
     // Edge: as get_free_right(), for what opens below the toolbars.
-    float get_panels_right() const { return get_free_right(m_toolbars_top); }
+    float get_panels_right() const { return get_free_right(m_toolbars_top, get_panels_bottom()); }
+    float get_panels_bottom() const { return float(get_canvas_size().get_height()) - m_panels_below; }
+    float get_panels_left() const { return get_covered_left(m_toolbars_top); }
 
     void update_volumes_colors_by_extruder();
 
@@ -1637,9 +1641,14 @@ private:
 #if ENABLE_RENDER_SELECTION_CENTER
     void _render_selection_center();
 #endif // ENABLE_RENDER_SELECTION_CENTER
+    // Edge: the view cube's corner at the lower left, between the sidebar's columns at the bottom or above them, and where the row
+    // of round buttons starts: beside the cube, or above it where there is no room.
+    struct CubePlace { float left, bottom, buttons_x, buttons_y; };
+    CubePlace _cube_place(float size, float button_size, float gap) const;
     void _check_and_update_toolbar_icon_scale();
-    // Edge: m_toolbars_top, for toolbars that want `enough` of the width (at a display scaling of 100 %).
-    void _place_toolbars(float enough);
+    // Edge: m_toolbars_top, for toolbars `height` high that want `enough` of the width (at a display scaling of 100 %); in
+    // Preview m_panels_below too.
+    void _place_toolbars(float enough, float height);
     void _render_overlays();
     void _render_style_editor();
     void _render_volumes_for_picking(const Camera& camera) const;

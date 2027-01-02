@@ -126,9 +126,7 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
     //float space_width = GLGizmosManager::Default_Icons_Size * wxGetApp().toolbar_icon_scale();;
     float top_x;
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        const float cnv_w = (float)m_parent.get_canvas_size().get_width();
-
-        top_x = 0.5f * cnv_w + 0.5f * (m_parent.get_assembly_paint_toolbar_width());
+        top_x = m_parent.get_assembly_paint_toolbar_right();
     } else {
         const float separator_width = m_parent.get_separator_toolbar_width();
 
@@ -1439,7 +1437,7 @@ void GLGizmosManager::do_render_overlay() const
 
     float top_x;
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        top_x = m_parent.get_assembly_paint_toolbar_width() * inv_cnv_w;
+        top_x = 2.0f * m_parent.get_assembly_paint_toolbar_right() * inv_cnv_w - 1.0f;
     }
     else {
         //BBS: GUI refactor: GLToolbar&&Gizmo adjust
@@ -1500,7 +1498,8 @@ void GLGizmosManager::do_render_overlay() const
             //render_input_window uses a different coordination(imgui)
             //1. no need to scale by camera zoom, set {0,0} at left-up corner for imgui
             //gizmo->render_input_window(width, 0.5f * cnv_h - zoomed_top_y * zoom, toolbar_top);
-            m_gizmos[m_current]->render_input_window(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
+            // Edge: and beside a column of the sidebar at the lower left.
+            m_gizmos[m_current]->render_input_window(std::max<float>(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_panels_left()), m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
 
             is_render_current = true;
         }
@@ -1509,7 +1508,7 @@ void GLGizmosManager::do_render_overlay() const
 
     // BBS simplify gizmo is not a selected gizmo and need to render input window
     if (!is_render_current && m_current != Undefined) {
-        m_gizmos[m_current]->render_input_window(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
+        m_gizmos[m_current]->render_input_window(std::max<float>(0.5 * cnv_w + 0.5f * top_x * cnv_w, m_parent.get_panels_left()), m_parent.get_toolbars_top() + get_scaled_total_height(), cnv_h);
     }
 }
 

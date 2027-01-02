@@ -34,6 +34,7 @@
 #include <wx/imaglist.h>
 #include <wx/settings.h>
 #include <wx/filedlg.h>
+#include <wx/textentry.h>
 #include <algorithm>
 #include <cstdint>
 #include <iomanip>
@@ -70,6 +71,7 @@
 #endif
 
 #include "Widgets/Label.hpp"
+#include "Widgets/SidebarColumn.hpp"
 #include "Widgets/TabCtrl.hpp"
 #include "Widgets/TabWrap.hpp"
 #include "SettingsPageIcons.hpp"
@@ -628,8 +630,19 @@ void Tab::create_preset_tab()
 #ifdef __linux__
         // Events queue is opposite On Linux. wxEVT_SET_FOCUS invokes after wxEVT_TAB_SEL_CHANGED,
         // and a result wxEVT_KILL_FOCUS doesn't invoke for the TextCtrls.
-        // So, call SetFocus explicitly for this control before changing of the selection
-        m_tabctrl->SetFocus();
+        // So, call SetFocus explicitly for this control before changing of the selection.
+        // Only do it when a text field has the focus: this event is also sent when the page tree is rebuilt after
+        // an object is selected, and taking the focus from the 3D canvas would break its keyboard shortcuts.
+        // Edge settings fields wrap wxTextCtrl in TextInput/SpinInput, so walk parents the way MainFrame does.
+        bool text_field_focused = false;
+        for (wxWindow *window = wxWindow::FindFocus(); window != nullptr; window = window->GetParent()) {
+            if (dynamic_cast<wxTextEntry *>(window) != nullptr) {
+                text_field_focused = true;
+                break;
+            }
+        }
+        if (text_field_focused)
+            m_tabctrl->SetFocus();
 #endif
             if (!m_disable_tree_sel_changed_event && !m_pages.empty()) {
                 if (m_page_switch_running)
@@ -1945,6 +1958,7 @@ void Tab::update_flow_variant_view_visibility()
                     != m_flow_variant_view->modes.end();
             m_flow_variant_view->copy_btn->Show(show_copy);
         }
+        fit_page_header();
         host->Layout();
     }
 
@@ -12443,6 +12457,72 @@ void Page::ensure_view_footer()
     m_view_footer_text   = text;
     m_view_footer_button = show_all;
     m_view_footer_customize = customize;
+}
+
+void Page::fit_width()
+{
+    for (const auto& group : m_optgroups)
+        if (group->custom_ctrl)
+            group->custom_ctrl->fit_width();
+    if (m_view_footer && m_view_footer->IsShown())
+        fit_view_footer();
+}
+
+// In a narrowed sidebar the parts of a row above the page that is too wide stand below each other.
+void Tab::fit_page_header()
+{
+    wxWindow* host = m_flow_variant_view ? m_flow_variant_view->host : nullptr;
+    if (host == nullptr || !in_sidebar())
+        return;
+    wxWindow* column = m_parent->get_page_header()->GetParent();
+    const int width = column->GetClientSize().x, room = width - 2 * FromDIP(10);
+    const bool narrow = width < (SidebarLayout::COLUMN_EM - 1) * em_unit(this);
+    bool changed = false;
+    for (wxSizerItem* item : host->GetSizer()->GetChildren())
+        if (auto* row = dynamic_cast<wxBoxSizer*>(item->GetSizer())) {
+            const int orientation = row->GetOrientation();
+            row->SetOrientation(wxHORIZONTAL);
+            if (narrow && row->CalcMin().x > room)
+                row->SetOrientation(wxVERTICAL);
+            changed |= row->GetOrientation() != orientation;
+        }
+    if (changed) {
+        host->InvalidateBestSize();
+        column->CallAfter([column]() { column->Layout(); });
+    }
+}
+
+int Tab::min_width()
+{
+    const int em = em_unit(this);
+    // The words of the labels stay whole, but for the longest ones of 2 % of the labels. They change with the language, a restart.
+    static int measured_font = 0, longest = 0;
+    if (const int font = Label::Body_14.GetPixelSize().y * 1000 + em; font != measured_font && !m_pages.empty()) {
+        measured_font = font;
+        std::vector<int> widths;
+        const auto measure = [this, &widths](const wxString& text) {
+            int longest_word = 0;
+            for (const wxString& word : wxSplit(text, ' ', '\0')) {
+                int width = 0;
+                GetTextExtent(word, &width, nullptr, nullptr, nullptr, &Label::Body_14);
+                longest_word = std::max(longest_word, width);
+            }
+            widths.push_back(longest_word);
+        };
+        for (const PageShp& page : m_pages)
+            for (const auto& group : page->m_optgroups)
+                for (const Line& line : group->get_lines()) {
+                    measure(line.label);
+                    if (line.get_options().size() > 1)
+                        for (const Option& option : line.get_options())
+                            if (!option.opt.label.empty())
+                                measure(_(option.opt.label));
+                }
+        std::sort(widths.begin(), widths.end());
+        longest = widths.empty() ? 0 : widths[(widths.size() - 1) * 98 / 100];
+    }
+    const int settings = std::clamp(longest + 1, 9 * em, 15 * em) + OG_CustomCtrl::width_beside_label(this);
+    return std::max(row_min_width(*m_top_sizer, 10 * em), settings);
 }
 
 void Page::fit_view_footer()
