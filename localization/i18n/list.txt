@@ -339,6 +339,8 @@ src/slic3r/GUI/QuadRemeshDialog.cpp
 src/slic3r/GUI/RammingChart.cpp
 src/slic3r/GUI/RemeshDialog.cpp
 src/slic3r/GUI/RemoteAccess.cpp
+src/slic3r/GUI/U1Page.cpp
+src/slic3r/GUI/U1PageBridge.cpp
 src/slic3r/GUI/RoundDialog.cpp
 src/slic3r/GUI/SMPhysicalPrinterDialog.cpp
 src/slic3r/GUI/ScaleToVolumeDialog.cpp

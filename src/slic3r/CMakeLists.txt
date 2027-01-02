@@ -757,6 +757,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/BirdsEyeCamera.hpp
     GUI/FilamentCommands.hpp
     GUI/SnapmakerLan.hpp
+    GUI/U1LanLink.cpp
+    GUI/U1LanLink.hpp
+    GUI/U1Page.cpp
+    GUI/U1Page.hpp
+    GUI/U1PageBridge.cpp
+    GUI/U1PageBridge.hpp
     GUI/U1LanSend.cpp
     GUI/U1LanSend.hpp
     GUI/U1Printers.cpp
