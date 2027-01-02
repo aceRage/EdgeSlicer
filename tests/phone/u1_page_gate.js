@@ -44,6 +44,9 @@ function check(label, cond, extra) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const ID = 'sm:MOCKU1PAGE0001';
+// What the app answers `texts` with (U1Page::texts), read from its source.
+const CPP = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'slic3r', 'GUI', 'U1Page.cpp'), 'utf8');
+const WORDS = [...CPP.slice(CPP.indexOf('words[] = {'), CPP.indexOf('};', CPP.indexOf('words[] = {'))).matchAll(/L\("([^"]*)"\)/g)].map(m => m[1]);
 
 // The stand-in for the app. Runs in the page.
 function shim() {
@@ -69,6 +72,9 @@ function shim() {
     states.printing.slots[0].active = true;
     const svg = (text, hue) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="hsl(${hue},30%,35%)"/><text x="320" y="190" fill="#fff" font-size="40" text-anchor="middle">${text}</text></svg>`);
     const M = window.__mock = { state: new URLSearchParams(location.search).get('mock') || 'idle', calls: [], sent: [], fail: null, words: {}, storage: 0, frames: 0, caps, states };
+    // ?words=1: a language in which every word ends in #.
+    const marked = new Proxy({}, { ownKeys: () => WORDS, getOwnPropertyDescriptor: (o, k) => ({ value: k + '#', enumerable: true, configurable: true }), get: (o, k) => (typeof k === 'string' && WORDS.includes(k) ? k + '#' : undefined) });
+    if (new URLSearchParams(location.search).has('words')) M.words = Object.assign({}, marked);
     const answers = {
         texts: () => M.words,
         read: () => (M.state === 'offline' ? { online: false, name: 'Workshop U1', said: 'Offline', error: 'Workshop U1 does not answer.', caps: null, reading: null }
@@ -102,7 +108,7 @@ const server = http.createServer((req, res) => {
     const m = /^\/web\/orca\/(u1\.(html|js|css))$/.exec(u.pathname);
     if (!m) return send('text/plain', 'not found', 404);
     const body = fs.readFileSync(path.join(WEB, m[1]), 'utf8');
-    if (m[2] === 'html') return send('text/html; charset=utf-8', body.replace('<script src="u1.js">', () => '<script>(' + shim + ')();</script>\n<script src="u1.js">'));
+    if (m[2] === 'html') return send('text/html; charset=utf-8', body.replace('<script src="u1.js">', () => '<script>const WORDS = ' + JSON.stringify(WORDS) + ';(' + shim + ')();</script>\n<script src="u1.js">'));
     send(m[2] === 'js' ? 'application/javascript' : 'text/css', body);
 });
 
@@ -167,7 +173,7 @@ async function main() {
             if (!ok) check('can be pressed: ' + sel, false);
             await sleep(80);
         };
-        const until = async expr => { for (let i = 0; i < 40 && !await js(expr); i++) await sleep(50); await sleep(60); };
+        const until = async expr => { for (let i = 0; i < 120 && !await js(expr); i++) await sleep(50); await sleep(60); };
         const sent = () => js('JSON.stringify(window.__mock.sent)').then(JSON.parse);
         const size = (width, height) => S('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
         const shot = async name => {
@@ -180,7 +186,9 @@ async function main() {
         await S('Page.bringToFront'); await S('Emulation.setFocusEmulationEnabled', { enabled: true });
         const open = async (mock, theme) => {
             await S('Page.navigate', { url: `http://127.0.0.1:${port}/web/orca/u1.html?embed=1&theme=${theme || 'dark'}&mock=${mock}&id=${encodeURIComponent(ID)}` });
-            await sleep(700);
+            await sleep(200);
+            await until("typeof page === 'object' && page.asked && page.caps !== undefined");
+            await sleep(500);
         };
         // Asked first, nothing sent; Cancel sends nothing; confirmed, it is sent once.
         const asks = async (label, press, want) => {
@@ -238,10 +246,11 @@ async function main() {
         await js("window.__mock.sent.length = 0; document.getElementById('u1-home').click(); document.getElementById('u1-xy').click()");
         await until("document.getElementById('confirm').open");
         await click('#confirm-ok');
-        await sleep(300);
+        await until('window.__mock.sent.length > 0 && !questioning');
         check('two pressed at once: one question, one command', JSON.stringify(await sent()) === '[{"action":"home","confirmed":true}]', JSON.stringify(await sent()));
         await js('window.__mock.sent.length = 0');
         await click('#u1-light');
+        await until('window.__mock.sent.length > 0');
         check('the lamp is switched at once', JSON.stringify(await sent()) === '[{"action":"light","on":false,"confirmed":true}]');
         await js('window.__mock.sent.length = 0');
         await click('.u1-head:nth-child(2) .u1-head-edit');
@@ -249,10 +258,12 @@ async function main() {
         await shot('edit_filament');
         await click('.u1-swatches .swatch:nth-child(4)');
         await click('#u1-filament-dialog .primary');
+        await until('window.__mock.sent.length > 0');
         check('Edit Filament is its own question, sent once', JSON.stringify(await sent()) ===
             '[{"action":"filament","index":1,"vendor":"Generic","type":"PETG","sub":"","color":"#000000","confirmed":true}]', JSON.stringify(await sent()));
         await js("window.__mock.fail = 'Another <b>printer</b> answers'; window.__mock.sent.length = 0");
         await click('#u1-home');
+        await until("!document.getElementById('status-line').hidden && document.getElementById('status-line').classList.contains('error')");
         check('a refusal is said, as text', await text('status') === 'Another <b>printer</b> answers' && await shown('status-line') && (await sent()).length === 0);
 
         // ---- files and time-lapses ----
@@ -327,6 +338,17 @@ async function main() {
             check('nothing past its panel at ' + width + ' px', over.length === 0, over.slice(0, 5).join('; '));
             await shot('printing_light_' + width);
         }
+        // ---- the app's words ----
+        await size(1280, 900);
+        await open('idle&words=1');
+        await js("document.getElementById('u1-filament-dialog').showModal()");
+        const english = await js(`(() => { const out = []; const own = /^(XY|T[1-4]|T[1-4]:? .*|Bed: .*|[1-4]|[0-9.]+ ?mm|[0-9].*|×|PLA|PETG|PLA Matte|Snapmaker.*|Generic|Workshop U1|Part|Cham|Idle|)$/;
+            for (const n of document.querySelectorAll('main *, dialog *')) {
+                for (const a of ['title', 'aria-label']) if (n.hasAttribute(a) && !/#/.test(n.getAttribute(a)) && !own.test(n.getAttribute(a)) && !/^(.* )?[XYZ] [+-]/.test(n.getAttribute(a))) out.push(a + '=' + n.getAttribute(a));
+                if (!n.closest('option')) for (const c of n.childNodes) if (c.nodeType === 3 && !own.test(c.data.trim()) && !/#/.test(c.data)) out.push(c.data.trim());
+            } return out; })()`);
+        check("every text is in the app's language", english.length === 0, english.join('; '));
+        await open('printing', 'light');
         await size(1280, 900);
         await js("window.__edgeTheme('dark')");
         check('the theme switches in place', await js("document.documentElement.getAttribute('data-theme') + new URL(location.href).searchParams.get('theme')") === 'darkdark');

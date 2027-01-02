@@ -1,15 +1,15 @@
 """A stand-in Snapmaker U1 for its Device page (resources/web/orca/u1.html) in a running EdgeSlicer.
 
 It answers what GUI/U1Page.cpp and SnapmakerLan ask a U1, over HTTP and, for camera.*, over /websocket: who it is, its
-objects, its state, its files with a plate picture, a camera picture that moves, and two time-lapses (pictures only: the
-films themselves are not there). What is sent to it changes its state where the page would show that.
+objects, its state, its files with a plate picture, a camera picture that moves, and two time-lapses (the first is the
+film given on the command line, the second is not there). What is sent to it changes its state where the page would show that.
 
   GET /fake/set?state=printing&serial=X&camera=0   the print's state (standby, printing, paused, ...), another serial
                                                    number, a camera that does not start
   GET /fake/log                                    every POST in order, and the websocket calls
 
 Binds 127.0.0.1 only; nothing here talks to a real printer. Needs Pillow for the pictures.
-usage: mock_u1_page.py <port>     (prints "READY <port>", runs until killed)
+usage: mock_u1_page.py <port> [film.mp4]     (prints "READY <port>", runs until killed)
 """
 import base64
 import io
@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from fake_moonraker_ws import GUID, read_frame, send_frame  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 18191
+FILM = sys.argv[2] if len(sys.argv) > 2 else ""
 S = {"state": "standby", "serial": "MOCKU1PAGE0001", "camera": True, "light": 0.5, "speed": 1.0, "fan": 0.0, "held": 0, "targets": {}}
 LOG = []
 HEADS = ["extruder", "extruder1", "extruder2", "extruder3"]
@@ -91,6 +92,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def film(self):
+        with open(FILM, "rb") as f:
+            data = f.read()
+        start, _, end = (self.headers.get("Range") or "bytes=0-").partition("=")[2].partition("-")
+        first, last = int(start or 0), min(int(end or len(data) - 1), len(data) - 1)
+        LOG.append("film %d-%d" % (first, last))
+        self.send_response(206 if self.headers.get("Range") else 200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Range", "bytes %d-%d/%d" % (first, last, len(data)))
+        self.send_header("Content-Length", str(last + 1 - first))
+        self.end_headers()
+        self.wfile.write(data[first:last + 1])
+
     def websocket(self):
         import hashlib
         self.send_response(101, "Switching Protocols")
@@ -128,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(LOG)
         if path == "/server/files/camera/monitor.jpg":
             return self.reply(picture("camera " + time.strftime("%H:%M:%S"), (62, 98, 115)), kind="image/jpeg")
+        if path == "/server/files/camera/film1.mp4" and FILM:
+            return self.film()
         if path.startswith("/server/files/gcodes/.thumbs/"):
             return self.reply(picture("plate", (120, 80, 60), (300, 300), "PNG"), kind="image/png")
         answers = {
