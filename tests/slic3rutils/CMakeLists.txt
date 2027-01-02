@@ -25,6 +25,8 @@ add_executable(${_TEST_NAME}_tests
     snapmaker_unload_tests.cpp
     u1_device_page_tests.cpp
     u1_send_mapping_tests.cpp
+    u1_by_ip_tests.cpp
+    u1_lan_send_tests.cpp
     snapmaker_probe_tests.cpp
     wizard_networking_tests.cpp
     print_host_sending_tests.cpp
@@ -184,6 +186,7 @@ add_executable(${_TEST_NAME}_tests
     bambu_config_compat_tests.cpp
     preset_quarantine_tests.cpp
     test_flow_variant_edit.cpp
+    test_extruder_sync.cpp
     change_opt_value_tests.cpp
     test_config_value_formatter.cpp
     option_group_line_tests.cpp

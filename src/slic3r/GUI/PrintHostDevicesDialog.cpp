@@ -8,6 +8,8 @@
 #include <wx/textctrl.h>
 #include <wx/utils.h>
 
+#include <thread>
+
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -18,11 +20,14 @@
 #include "PhysicalPrinterDialog.hpp"
 #include "ElegooCanvasUI.hpp"
 #include "CrealityDiscoveryDialog.hpp"
+#include "RemoteHub.hpp"
+#include "SnapmakerLan.hpp"
 #include "Tab.hpp"
 #include "format.hpp"
 #include "Widgets/Button.hpp"
 #include "../Utils/PrintHost.hpp"
 #include "../Utils/CrealityHostDiscovery.hpp"
+#include "../Utils/PrintersMonitor.hpp"
 
 namespace Slic3r {
 namespace GUI {
@@ -175,6 +180,172 @@ private:
     wxTextCtrl*              m_serial { nullptr };
 };
 
+// ------------------------------------------- a Snapmaker U1 by IP address ----
+
+// What a person reads for a U1 that was not accepted. `detail`: identify_u1()'s.
+static wxString u1_check_text(SnapmakerLan::U1Check check, const std::string& address, const std::string& detail)
+{
+    using Check = SnapmakerLan::U1Check;
+    switch (check) {
+    case Check::Ok: break;
+    case Check::BadAddress:
+        return format_wxstr(_L("\"%1%\" is not an address. Type the printer's IP address or host name."), from_u8(address));
+    case Check::Cloud:
+        return _L("This is the address of the Snapmaker cloud, not of the printer. Type the printer's own address on your network.");
+    case Check::NoAnswer:
+        return format_wxstr(_L("No printer answered at %1%. Check that it is switched on and on the same network."), from_u8(address)) +
+               (detail.empty() ? wxString() : "\n\n" + from_u8(detail));
+    case Check::NotU1:
+        return format_wxstr(_L("The device at %1% is not a Snapmaker U1, or it does not report its serial number. It was not added."),
+                            from_u8(address));
+    case Check::OtherU1:
+        return format_wxstr(_L("Another U1 (\"%2%\") answers at %1%. Edit the address of this printer, or add the other one as a new device."),
+                            from_u8(address), from_u8(detail));
+    }
+    return wxString();
+}
+
+// Name and address of one U1. OK asks the address who it is (only when it is a new address) and keeps the window
+// open with the reason when that is not the printer wanted.
+class U1AddressDialog : public DPIDialog
+{
+public:
+    // `serial`: the printer being edited, "" to add one.
+    U1AddressDialog(wxWindow* parent, const wxString& title, const std::string& name, const std::string& address, const std::string& serial)
+        : DPIDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE)
+        , m_serial(serial)
+        , m_known_address(address)
+    {
+        auto* grid = new wxFlexGridSizer(2, FromDIP(6), FromDIP(8));
+        grid->AddGrowableCol(1, 1);
+        m_address = new wxTextCtrl(this, wxID_ANY, from_u8(address), wxDefaultPosition, wxSize(FromDIP(280), -1));
+        m_address->SetName("u1_address");
+        m_name = new wxTextCtrl(this, wxID_ANY, from_u8(name));
+        m_name->SetName("u1_name");
+        m_name->SetToolTip(_L("Leave it empty to use the name the printer gives"));
+        auto* check_btn = new ::Button(this, _L("Check"));
+        check_btn->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+        check_btn->SetToolTip(_L("Ask the printer at this address who it is"));
+        auto* address_row = new wxBoxSizer(wxHORIZONTAL);
+        address_row->Add(m_address, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+        address_row->Add(check_btn, 0, wxALIGN_CENTER_VERTICAL);
+        grid->Add(new wxStaticText(this, wxID_ANY, _L("IP address")), 0, wxALIGN_CENTER_VERTICAL);
+        grid->Add(address_row, 1, wxEXPAND);
+        grid->Add(new wxStaticText(this, wxID_ANY, _L("Name")), 0, wxALIGN_CENTER_VERTICAL);
+        grid->Add(m_name, 1, wxEXPAND);
+
+        auto* top = new wxBoxSizer(wxVERTICAL);
+        top->Add(grid, 0, wxEXPAND | wxALL, FromDIP(12));
+        m_answer = new wxStaticText(this, wxID_ANY, wxString());
+        top->Add(m_answer, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
+        auto* btns = new wxBoxSizer(wxHORIZONTAL);
+        btns->AddStretchSpacer();
+        auto* ok_btn = new ::Button(this, _L("OK"));
+        ok_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
+        ok_btn->SetId(wxID_OK);
+        auto* cancel_btn = new ::Button(this, _L("Cancel"));
+        cancel_btn->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+        cancel_btn->SetId(wxID_CANCEL);
+        btns->Add(ok_btn, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(ButtonProps::ChoiceButtonGap()));
+        btns->Add(cancel_btn, 0, wxALIGN_CENTER_VERTICAL);
+        top->Add(btns, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
+        SetEscapeId(wxID_CANCEL);
+        SetAffirmativeId(wxID_OK);
+        SetSizer(top);
+        show_answer(wxString(" \n ")); // room for two lines from the start
+        top->SetSizeHints(this);
+        show_answer(wxString());
+        CenterOnParent();
+
+        check_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { check(); });
+        ok_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            if (asks_printer() && !check())
+                return;
+            EndModal(wxID_OK);
+        });
+        cancel_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CANCEL); });
+        m_address->SetFocus();
+        wxGetApp().UpdateDlgDarkUI(this);
+    }
+
+    // The printer that answered, when the address was asked; has_device() says so.
+    bool                        has_device() const { return m_checked; }
+    const SnapmakerLan::Device& device() const { return m_device; }
+    std::string                 name() const { return into_u8(m_name->GetValue()); }
+
+protected:
+    void on_dpi_changed(const wxRect&) override { Refresh(); }
+    void on_sys_color_changed() override {}
+
+private:
+    std::string address() const { return into_u8(m_address->GetValue()); }
+    // Only a changed address has to be asked again: a printer that is switched off can still be renamed.
+    bool asks_printer() const
+    {
+        if (m_checked && address() == m_checked_address)
+            return false;
+        return m_serial.empty() || address() != m_known_address;
+    }
+    void show_answer(const wxString& text)
+    {
+        m_answer->SetLabel(text);
+        m_answer->Wrap(FromDIP(420));
+        Layout();
+        Fit();
+    }
+    bool check()
+    {
+        std::string           detail;
+        SnapmakerLan::Device  found;
+        SnapmakerLan::U1Check result;
+        {
+            wxBusyCursor wait;
+            result = SnapmakerLan::identify_u1(address(), m_serial, found, detail);
+        }
+        m_checked = result == SnapmakerLan::U1Check::Ok;
+        if (!m_checked) {
+            show_answer(u1_check_text(result, address(), detail));
+            return false;
+        }
+        m_device          = found;
+        m_checked_address = address();
+        if (m_name->GetValue().Trim().IsEmpty())
+            m_name->SetValue(from_u8(found.name));
+        show_answer(format_wxstr(_L("Found \"%1%\" (%2%)."), from_u8(found.name), from_u8(found.model)));
+        return true;
+    }
+
+    std::string          m_serial, m_known_address, m_checked_address;
+    bool                 m_checked { false };
+    SnapmakerLan::Device m_device;
+    wxTextCtrl*          m_address { nullptr };
+    wxTextCtrl*          m_name { nullptr };
+    wxStaticText*        m_answer { nullptr };
+};
+
+// The person's own name for a printer, where the Printers tab's Rename keeps it; the printer's own name needs none.
+static void store_u1_name(const std::string& row_id, const std::string& name, const std::string& printers_name)
+{
+    nlohmann::json    store = PrintersMonitor::load_store_file(RemoteHub::printer_aliases_path());
+    const std::string own   = PrintersMonitor::clean_alias(name) == printers_name ? std::string() : PrintersMonitor::clean_alias(name);
+    if (own == PrintersMonitor::alias_of(store, row_id))
+        return;
+    if (PrintersMonitor::set_alias(store, row_id, own))
+        PrintersMonitor::save_store_file(RemoteHub::printer_aliases_path(), store);
+}
+
+static wxString u1_status_text(const SnapmakerLan::Device& d)
+{
+    SnapmakerLan::Status st;
+    if (!SnapmakerLan::cached_status(d, st))
+        return _L("unknown");
+    if (!st.online)
+        return _L("Offline");
+    if (st.login_required)
+        return _L("Asks for a login");
+    return st.state == "printing" ? _L("Printing") : st.state == "paused" ? _L("Paused") : _L("Online");
+}
+
 // ----------------------------------------------------------------- the list ----
 
 PrintHostDevicesDialog::PrintHostDevicesDialog(wxWindow* parent, DynamicPrintConfig* config, const std::string& model_key, const wxString& model_label,
@@ -183,6 +354,7 @@ PrintHostDevicesDialog::PrintHostDevicesDialog(wxWindow* parent, DynamicPrintCon
     , m_config(config)
     , m_model_key(model_key)
     , m_allow_preset_switch(allow_preset_switch)
+    , m_u1(m_config && PrintHostDevices::is_snapmaker_u1_model(PrintHostDevices::from_config(*m_config).printer_model))
 {
     const int em = GetTextExtent("m").x;
 
@@ -192,6 +364,9 @@ PrintHostDevicesDialog::PrintHostDevicesDialog(wxWindow* parent, DynamicPrintCon
                                     model_label.IsEmpty() ?
                                         _L("The printers of this model, by address.") :
                                         format_wxstr(_L("The printers of %1%, by address. One plate can go to any of them."), model_label));
+    if (m_u1)
+        header->SetLabel(_L("Snapmaker U1 printers on your network, added by IP address. A printer of your Snapmaker account can be added too.\n"
+                            "Once one is listed, the Device tab shows a list to choose between them and the Snapmaker account."));
     top->Add(header, 0, wxEXPAND | wxALL, FromDIP(10));
 
     m_list = new wxDataViewListCtrl(this, wxID_ANY);
@@ -233,6 +408,8 @@ PrintHostDevicesDialog::PrintHostDevicesDialog(wxWindow* parent, DynamicPrintCon
     m_btn_connection->SetToolTip(_L("The printer preset's own address and credentials"));
     m_btn_close      = make(_L("Close"), ButtonStyle::Confirm);
     m_btn_close->SetId(wxID_CANCEL);
+    // The preset's own address is not used for a U1.
+    m_btn_connection->Show(!m_u1);
     const int gap = FromDIP(ButtonProps::ChoiceButtonGap());
     btns->Add(m_btn_add, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, gap);
     btns->Add(m_btn_find, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, gap);
@@ -276,10 +453,16 @@ PrintHostDevicesDialog::PrintHostDevicesDialog(wxWindow* parent, DynamicPrintCon
     wxGetApp().UpdateDVCDarkUI(m_list);
 
     reload();
+    if (m_u1)
+        read_u1_status();
 }
 
 void PrintHostDevicesDialog::reload()
 {
+    if (m_u1) {
+        reload_u1();
+        return;
+    }
     const int keep = m_list->GetSelectedRow();
     m_devices      = PrintHostDevices::devices(m_model_key);
     m_last_used    = PrintHostDevices::last_used_id(m_model_key);
@@ -321,8 +504,117 @@ void PrintHostDevicesDialog::update_buttons()
     m_btn_canvas->Enable(has && selected(d) && d.host_type == "elegoolink");
 }
 
+void PrintHostDevicesDialog::reload_u1()
+{
+    const int keep = m_list->GetSelectedRow();
+    m_devices.clear();
+    m_list->DeleteAllItems();
+    for (const SnapmakerLan::Device& u : SnapmakerLan::by_ip_devices()) {
+        Device d;
+        d.id      = "sm:" + u.id;
+        d.alias   = u.name;
+        d.address = SnapmakerLan::address_of(u);
+        m_devices.push_back(d);
+        wxVector<wxVariant> row;
+        row.push_back(wxVariant(from_u8(d.alias)));
+        row.push_back(wxVariant(from_u8(d.address)));
+        row.push_back(wxVariant(from_u8(u.model)));
+        row.push_back(wxVariant(u1_status_text(u)));
+        m_list->AppendItem(row);
+    }
+    if (keep != wxNOT_FOUND && keep < (int) m_devices.size())
+        m_list->SelectRow(keep);
+    update_buttons();
+}
+
+void PrintHostDevicesDialog::read_u1_status()
+{
+    const std::vector<SnapmakerLan::Device> list = SnapmakerLan::by_ip_devices();
+    if (list.empty())
+        return;
+    std::thread([this, list, alive = std::weak_ptr<bool>(m_alive)]() {
+        try {
+            SnapmakerLan::status_all(list, 6000);
+        } catch (...) {}
+        wxGetApp().CallAfter([this, alive]() {
+            auto a = alive.lock();
+            if (a && *a)
+                reload_u1();
+        });
+    }).detach();
+}
+
+void PrintHostDevicesDialog::on_add_u1()
+{
+    U1AddressDialog dlg(this, _L("Add a U1 by IP address"), std::string(), std::string(), std::string());
+    if (dlg.ShowModal() != wxID_OK || !dlg.has_device())
+        return;
+    const std::string row_id = "sm:" + dlg.device().id;
+    SnapmakerLan::by_ip_add(dlg.device());
+    store_u1_name(row_id, dlg.name(), dlg.device().name);
+    // The Device tab goes to the printer that was just added.
+    SnapmakerLan::set_by_ip_pick(row_id);
+    reload();
+    read_u1_status();
+}
+
+void PrintHostDevicesDialog::on_edit_u1()
+{
+    Device d;
+    if (!selected(d))
+        return;
+    U1AddressDialog dlg(this, _L("Edit the device"), d.alias, d.address, d.id.substr(3));
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+    if (dlg.has_device())
+        SnapmakerLan::by_ip_add(dlg.device());
+    SnapmakerLan::Device card;
+    const bool           known = SnapmakerLan::find(d.id.substr(3), card);
+    // An unchanged name is not a name of the person's own: the printer may still be renamed on its screen.
+    if (dlg.name() != d.alias)
+        store_u1_name(d.id, dlg.name(), known ? card.name : std::string());
+    reload();
+    read_u1_status();
+}
+
+void PrintHostDevicesDialog::on_remove_u1()
+{
+    Device d;
+    if (!selected(d))
+        return;
+    MessageDialog ask(this, format_wxstr(_L("Remove \"%1%\" from the printers added by IP address?"), from_u8(d.alias)), _L("Devices"),
+                      wxICON_QUESTION | wxYES_NO);
+    if (ask.ShowModal() != wxID_YES)
+        return;
+    SnapmakerLan::by_ip_remove(d.id);
+    reload();
+}
+
+void PrintHostDevicesDialog::on_test_u1()
+{
+    Device d;
+    if (!selected(d))
+        return;
+    std::string           detail;
+    SnapmakerLan::Device  found;
+    SnapmakerLan::U1Check check;
+    {
+        wxBusyCursor wait;
+        check = SnapmakerLan::identify_u1(d.address, d.id.substr(3), found, detail);
+    }
+    if (check == SnapmakerLan::U1Check::Ok)
+        show_info(this, format_wxstr(_L("\"%1%\" answers at %2%."), from_u8(d.alias), from_u8(d.address)), _L("Success!"));
+    else
+        show_error(this, u1_check_text(check, d.address, detail));
+    read_u1_status();
+}
+
 void PrintHostDevicesDialog::on_add()
 {
+    if (m_u1) {
+        on_add_u1();
+        return;
+    }
     Device seed;
     // A new device starts from the preset's own host type and model, which is nearly always right.
     if (m_config) {
@@ -422,6 +714,10 @@ void PrintHostDevicesDialog::on_find()
 
 void PrintHostDevicesDialog::on_edit()
 {
+    if (m_u1) {
+        on_edit_u1();
+        return;
+    }
     Device d;
     if (!selected(d))
         return;
@@ -439,6 +735,10 @@ void PrintHostDevicesDialog::on_edit()
 
 void PrintHostDevicesDialog::on_remove()
 {
+    if (m_u1) {
+        on_remove_u1();
+        return;
+    }
     Device d;
     if (!selected(d))
         return;
@@ -452,6 +752,10 @@ void PrintHostDevicesDialog::on_remove()
 
 void PrintHostDevicesDialog::on_test()
 {
+    if (m_u1) {
+        on_test_u1();
+        return;
+    }
     Device d;
     if (!selected(d))
         return;
@@ -516,13 +820,15 @@ void show_print_host_devices_dialog(wxWindow* parent, DynamicPrintConfig* config
     PresetBundle* bundle = wxGetApp().preset_bundle;
     if (!bundle)
         return;
-    // First time this model is looked at, the preset's own address becomes device 1.
-    try {
-        PrintHostDevices::migrate_from_presets(*bundle);
-    } catch (...) {}
     const Preset&     preset = bundle->printers.get_edited_preset();
     const std::string key    = PrintHostDevices::model_key_for(preset);
     const std::string label  = PrintHostDevices::from_config(preset.config).printer_model;
+    // First time this model is looked at, the preset's own address becomes device 1 (a U1 has a list of its own).
+    if (!PrintHostDevices::is_snapmaker_u1_model(label)) {
+        try {
+            PrintHostDevices::migrate_from_presets(*bundle);
+        } catch (...) {}
+    }
     // Opened with a config, it sits on top of the host editor, which is editing the selected preset:
     // switching presets underneath that is not allowed.
     PrintHostDevicesDialog dlg(parent, config ? config : &bundle->printers.get_edited_preset().config, key,

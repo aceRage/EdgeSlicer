@@ -173,6 +173,15 @@ struct Prepared
     // archive_sent() archives it with source "worklist", and records plate history only for the
     // matching open plate (`plate`, -1 when none).
     std::string worklist_job;
+    // The desktop's send to a U1 added by IP address (U1LanSend), the same transfer with the person at the PC:
+    // asked between the steps and during the upload, true ends the send; asked right before the start, a text
+    // refuses it. Both unset for the phone and the Work List.
+    std::function<bool()>        cancelled;
+    std::function<std::string()> before_start;
+    // The plate print history's connection for a send of the open project.
+    std::string history_connection { "phone_hub" };
+    // false: no archive copy and no plate print history (the tests, which run without the app).
+    bool        records { true };
 };
 
 struct Sink
@@ -261,6 +270,15 @@ std::vector<SnapmakerLan::FileFilament> file_filaments_of_record(const nlohmann:
 // Worker thread. The upload / print start (or the dry run); reports through the sink and always
 // ends with sink.done.
 void run(std::shared_ptr<Prepared> p, Sink sink);
+
+// The desktop's send to a U1 added by IP address, through the same code. U1LanSend asks the printer first.
+// GUI thread. The plate's filaments as a Snapmaker send maps them: the project's, and which tool each prints on.
+std::vector<SnapmakerLan::FileFilament> plate_filaments(int plate);
+// GUI thread; asks the printer nothing. `mode` upload | print; `mapping` a toolhead per project filament, -1 = none.
+std::shared_ptr<Prepared> prepare_by_ip(const SnapmakerLan::Device& printer, int plate, const std::string& mode, const std::string& file_name,
+                                        const std::vector<int>& mapping, bool unload_at_end);
+// Worker thread. The transfer to a LAN Snapmaker alone: the plug-in events are the caller's (the print-host queue's).
+void run_on_lan(std::shared_ptr<Prepared> p, Sink sink);
 
 // GUI thread. The file name the desktop's own export gives a plate ("<project>_plate_2.gcode"),
 // for any plate, without making it the current one on the PC. `plate` out of range = the current

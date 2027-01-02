@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 19:12-0600\n"
+"POT-Creation-Date: 2027-01-01 19:19-0600\n"
 "PO-Revision-Date: 2025-05-18 09:32-0300\n"
 "Last-Translator: Alexandre Folle de Menezes\n"
 "Language-Team: \n"
@@ -14726,6 +14726,9 @@ msgstr ""
 msgid "Back to the sidebar"
 msgstr ""
 
+msgid "Snapmaker account"
+msgstr ""
+
 msgid "Pellet Configuration"
 msgstr ""
 
@@ -16131,6 +16134,11 @@ msgid "No, Stop"
 msgstr ""
 
 msgid "Don't ask again (only if you choose \"Yes, Continue\")"
+msgstr ""
+
+msgid ""
+"The printer picked on the Device tab is not in the list of printers any "
+"more. Pick another one there."
 msgstr ""
 
 msgid "Open multiACE preflight"
@@ -18533,6 +18541,9 @@ msgstr ""
 msgid "Bambu defaults"
 msgstr ""
 
+msgid "Copy this extruder's settings to the other extruders"
+msgstr ""
+
 #. TRN "Save current Settings"
 #, c-format
 msgid "Save current %s"
@@ -19754,6 +19765,12 @@ msgid "Z-Hop"
 msgstr ""
 
 msgid "Retraction when switching material"
+msgstr ""
+
+msgid "No parameters need to be copied."
+msgstr ""
+
+msgid "Copy parameters"
 msgstr ""
 
 msgid "Ending sound"
@@ -37363,11 +37380,64 @@ msgid ""
 "code in API Key, to speak their local API. Other host types ignore it."
 msgstr ""
 
+#, boost-format
+msgid "\"%1%\" is not an address. Type the printer's IP address or host name."
+msgstr ""
+
+msgid ""
+"This is the address of the Snapmaker cloud, not of the printer. Type the "
+"printer's own address on your network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"No printer answered at %1%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not a Snapmaker U1, or it does not report its serial "
+"number. It was not added."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Another U1 (\"%2%\") answers at %1%. Edit the address of this printer, or "
+"add the other one as a new device."
+msgstr ""
+
+msgid "Leave it empty to use the name the printer gives"
+msgstr ""
+
+msgid "Check"
+msgstr ""
+
+msgid "Ask the printer at this address who it is"
+msgstr ""
+
+msgid "IP address"
+msgstr ""
+
+#, boost-format
+msgid "Found \"%1%\" (%2%)."
+msgstr ""
+
+msgid "Asks for a login"
+msgstr ""
+
 msgid "The printers of this model, by address."
 msgstr ""
 
 #, boost-format
 msgid "The printers of %1%, by address. One plate can go to any of them."
+msgstr ""
+
+msgid ""
+"Snapmaker U1 printers on your network, added by IP address. A printer of "
+"your Snapmaker account can be added too.\n"
+"Once one is listed, the Device tab shows a list to choose between them and "
+"the Snapmaker account."
 msgstr ""
 
 msgid "Find on network"
@@ -37389,6 +37459,20 @@ msgid "The printer preset's own address and credentials"
 msgstr ""
 
 msgid "(last used)"
+msgstr ""
+
+msgid "Add a U1 by IP address"
+msgstr ""
+
+msgid "Edit the device"
+msgstr ""
+
+#, boost-format
+msgid "Remove \"%1%\" from the printers added by IP address?"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers at %2%."
 msgstr ""
 
 msgid "Add a device"
@@ -37417,9 +37501,6 @@ msgid ""
 "Switch the printer preset to \"%2%\" now?"
 msgstr ""
 
-msgid "Edit the device"
-msgstr ""
-
 #, boost-format
 msgid "Remove \"%1%\" from this printer's devices?"
 msgstr ""
@@ -37442,6 +37523,12 @@ msgid "multiACE preflight"
 msgstr ""
 
 msgid "multiACE's preflight page: check the filament swaps and start the print"
+msgstr ""
+
+msgid "Open in browser"
+msgstr ""
+
+msgid "The printer's own web page, if its firmware has one"
 msgstr ""
 
 msgid "Snapmaker U1"
@@ -41712,6 +41799,18 @@ msgstr ""
 msgid "nozzle rack"
 msgstr ""
 
+#, c-format
+msgid "Copy the following parameters of %s to %s?"
+msgstr ""
+
+msgid "Only show modified values"
+msgstr ""
+
+msgid ""
+"Some settings differ but cannot be copied: the extruders have a different "
+"drive or nozzle flow type."
+msgstr ""
+
 msgid "The printer move out of range.Please go home again!"
 msgstr ""
 
@@ -44931,9 +45030,6 @@ msgstr ""
 msgid "My own Layerling at this address:"
 msgstr ""
 
-msgid "Check"
-msgstr ""
-
 msgid "Find on this computer"
 msgstr ""
 
@@ -45335,9 +45431,6 @@ msgid "Reload the page"
 msgstr ""
 
 msgid "The site's home page"
-msgstr ""
-
-msgid "Open in browser"
 msgstr ""
 
 msgid "Open this page in your web browser"
@@ -48036,9 +48129,6 @@ msgid "Choose a printer set up in Printer settings..."
 msgstr ""
 
 msgid "Serial number"
-msgstr ""
-
-msgid "IP address"
 msgstr ""
 
 msgid "Check code"
@@ -52166,6 +52256,90 @@ msgstr ""
 msgid ""
 "Tool changes are not primed in the infill with a smooth timelapse, which "
 "needs the prime tower."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" is paused in a print (%2%)."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" is printing (%2%)."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% has no toolhead."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is set to toolhead %2%, which this printer does not have."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is set to toolhead %2%, which is empty."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but toolhead %3% has a %4% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a High Flow nozzle, but toolhead %2% has a "
+"Standard one."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The printer at %1% is not \"%2%\" any more: another U1 (\"%3%\") answers "
+"there. Correct the address in the Devices window."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not \"%2%\" any more: it does not answer as a Snapmaker "
+"U1. Correct the address in the Devices window."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" does not answer at %2%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" asks for a login, so nothing can be sent to it by its IP address."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" does not say what it is doing, so no print is started on it."
+msgstr ""
+
+msgid "Nothing was sent."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" did not report its toolheads."
+msgstr ""
+
+msgid "The file was uploaded, but the print was not started."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers."
+msgstr ""
+
+#, boost-format
+msgid "Send to \"%1%\" (%2%)"
+msgstr ""
+
+msgid ""
+"Pick another toolhead, or press Upload to send the file without starting it."
+msgstr ""
+
+msgid "The print was not started"
 msgstr ""
 
 msgid "A plugin wants to save a file"

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 19:12-0600\n"
+"POT-Creation-Date: 2027-01-01 19:19-0600\n"
 "PO-Revision-Date: 2025-06-02 17:12+0900\n"
 "Last-Translator: crwusiz <crwusiz@gmail.com>\n"
 "Language-Team: \n"
@@ -16157,6 +16157,9 @@ msgstr "열을 아래쪽에 배치"
 msgid "Back to the sidebar"
 msgstr "사이드바로 되돌리기"
 
+msgid "Snapmaker account"
+msgstr ""
+
 msgid "Pellet Configuration"
 msgstr "펠릿 구성"
 
@@ -17771,6 +17774,11 @@ msgstr "아니요, 중지"
 
 msgid "Don't ask again (only if you choose \"Yes, Continue\")"
 msgstr "다시 묻지 않음(\"예, 계속\"을 선택한 경우에만)"
+
+msgid ""
+"The printer picked on the Device tab is not in the list of printers any "
+"more. Pick another one there."
+msgstr ""
 
 msgid "Open multiACE preflight"
 msgstr "multiACE 사전 점검 열기"
@@ -20559,6 +20567,9 @@ msgstr "로그아웃에 실패했습니다."
 msgid "Bambu defaults"
 msgstr "Bambu 기본값"
 
+msgid "Copy this extruder's settings to the other extruders"
+msgstr ""
+
 #. TRN "Save current Settings"
 #, c-format
 msgid "Save current %s"
@@ -21921,6 +21932,12 @@ msgstr "Z올리기"
 
 msgid "Retraction when switching material"
 msgstr "재료 전환 시 후퇴"
+
+msgid "No parameters need to be copied."
+msgstr ""
+
+msgid "Copy parameters"
+msgstr ""
 
 msgid "Ending sound"
 msgstr "종료음"
@@ -43458,6 +43475,52 @@ msgstr ""
 "Key'의 확인 코드와 함께 일련번호가 필요합니다. 다른 호스트 유형에서는 무시합"
 "니다."
 
+#, boost-format
+msgid "\"%1%\" is not an address. Type the printer's IP address or host name."
+msgstr ""
+
+msgid ""
+"This is the address of the Snapmaker cloud, not of the printer. Type the "
+"printer's own address on your network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"No printer answered at %1%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not a Snapmaker U1, or it does not report its serial "
+"number. It was not added."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Another U1 (\"%2%\") answers at %1%. Edit the address of this printer, or "
+"add the other one as a new device."
+msgstr ""
+
+msgid "Leave it empty to use the name the printer gives"
+msgstr ""
+
+msgid "Check"
+msgstr "확인"
+
+msgid "Ask the printer at this address who it is"
+msgstr ""
+
+msgid "IP address"
+msgstr "IP 주소"
+
+#, boost-format
+msgid "Found \"%1%\" (%2%)."
+msgstr ""
+
+msgid "Asks for a login"
+msgstr ""
+
 msgid "The printers of this model, by address."
 msgstr "이 모델의 프린터(주소별)입니다."
 
@@ -43466,6 +43529,13 @@ msgid "The printers of %1%, by address. One plate can go to any of them."
 msgstr ""
 "%1%의 프린터(주소별)입니다. 플레이트 하나를 그중 어느 프린터로든 보낼 수 있습"
 "니다."
+
+msgid ""
+"Snapmaker U1 printers on your network, added by IP address. A printer of "
+"your Snapmaker account can be added too.\n"
+"Once one is listed, the Device tab shows a list to choose between them and "
+"the Snapmaker account."
+msgstr ""
 
 msgid "Find on network"
 msgstr "네트워크에서 찾기"
@@ -43491,6 +43561,20 @@ msgstr "프린터 사전 설정 자체의 주소와 자격 증명"
 
 msgid "(last used)"
 msgstr "(마지막 사용)"
+
+msgid "Add a U1 by IP address"
+msgstr ""
+
+msgid "Edit the device"
+msgstr "장치 편집"
+
+#, boost-format
+msgid "Remove \"%1%\" from the printers added by IP address?"
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers at %2%."
+msgstr ""
 
 msgid "Add a device"
 msgstr "장치 추가"
@@ -43525,9 +43609,6 @@ msgstr ""
 "\n"
 "지금 프린터 사전 설정을 \"%2%\"(으)로 전환하시겠습니까?"
 
-msgid "Edit the device"
-msgstr "장치 편집"
-
 #, boost-format
 msgid "Remove \"%1%\" from this printer's devices?"
 msgstr "이 프린터의 장치에서 \"%1%\"을(를) 제거하시겠습니까?"
@@ -43552,6 +43633,12 @@ msgstr "multiACE 사전 점검"
 msgid "multiACE's preflight page: check the filament swaps and start the print"
 msgstr ""
 "multiACE의 사전 점검 페이지: 필라멘트 교체를 확인하고 출력을 시작합니다"
+
+msgid "Open in browser"
+msgstr "브라우저에서 열기"
+
+msgid "The printer's own web page, if its firmware has one"
+msgstr ""
 
 msgid "Snapmaker U1"
 msgstr "Snapmaker U1"
@@ -48467,6 +48554,18 @@ msgstr "툴헤드 T%d"
 msgid "nozzle rack"
 msgstr "노즐 랙"
 
+#, c-format
+msgid "Copy the following parameters of %s to %s?"
+msgstr ""
+
+msgid "Only show modified values"
+msgstr ""
+
+msgid ""
+"Some settings differ but cannot be copied: the extruders have a different "
+"drive or nozzle flow type."
+msgstr ""
+
 msgid "The printer move out of range.Please go home again!"
 msgstr "프린터 이동 범위를 벗어났습니다. 다시 홈으로 이동하세요!"
 
@@ -52136,9 +52235,6 @@ msgstr "다운로드한 사본(이 컴퓨터에서 오프라인으로도 실행)
 msgid "My own Layerling at this address:"
 msgstr "다음 주소의 자체 Layerling:"
 
-msgid "Check"
-msgstr "확인"
-
 msgid "Find on this computer"
 msgstr "이 컴퓨터에서 찾기"
 
@@ -52613,9 +52709,6 @@ msgstr "페이지 새로 고침"
 
 msgid "The site's home page"
 msgstr "사이트의 홈 페이지"
-
-msgid "Open in browser"
-msgstr "브라우저에서 열기"
 
 msgid "Open this page in your web browser"
 msgstr "웹 브라우저에서 이 페이지 열기"
@@ -55668,9 +55761,6 @@ msgstr "프린터 설정에서 구성한 프린터 선택..."
 
 msgid "Serial number"
 msgstr "일련번호"
-
-msgid "IP address"
-msgstr "IP 주소"
 
 msgid "Check code"
 msgstr "확인 코드"
@@ -60165,6 +60255,90 @@ msgid ""
 msgstr ""
 "부드러운 타임랩스에는 프라임 타워가 필요하므로 툴 교체 시 채우기에서 프라이밍"
 "하지 않습니다."
+
+#, boost-format
+msgid "\"%1%\" is paused in a print (%2%)."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" is printing (%2%)."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% has no toolhead."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is set to toolhead %2%, which this printer does not have."
+msgstr ""
+
+#, boost-format
+msgid "Filament %1% is set to toolhead %2%, which is empty."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a %2% mm nozzle, but toolhead %3% has a %4% mm "
+"nozzle."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Filament %1% was sliced for a High Flow nozzle, but toolhead %2% has a "
+"Standard one."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The printer at %1% is not \"%2%\" any more: another U1 (\"%3%\") answers "
+"there. Correct the address in the Devices window."
+msgstr ""
+
+#, boost-format
+msgid ""
+"The device at %1% is not \"%2%\" any more: it does not answer as a Snapmaker "
+"U1. Correct the address in the Devices window."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" does not answer at %2%. Check that it is switched on and on the same "
+"network."
+msgstr ""
+
+#, boost-format
+msgid ""
+"\"%1%\" asks for a login, so nothing can be sent to it by its IP address."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" does not say what it is doing, so no print is started on it."
+msgstr ""
+
+msgid "Nothing was sent."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" did not report its toolheads."
+msgstr ""
+
+msgid "The file was uploaded, but the print was not started."
+msgstr ""
+
+#, boost-format
+msgid "\"%1%\" answers."
+msgstr ""
+
+#, boost-format
+msgid "Send to \"%1%\" (%2%)"
+msgstr ""
+
+msgid ""
+"Pick another toolhead, or press Upload to send the file without starting it."
+msgstr ""
+
+msgid "The print was not started"
+msgstr ""
 
 msgid "A plugin wants to save a file"
 msgstr ""

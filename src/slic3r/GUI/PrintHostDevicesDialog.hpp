@@ -1,6 +1,7 @@
 #ifndef slic3r_PrintHostDevicesDialog_hpp_
 #define slic3r_PrintHostDevicesDialog_hpp_
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,10 @@ namespace GUI {
 // dialog never writes to it; a send picks a device from this list at send time, and the only thing
 // the store remembers is which one that was last time (last_used_id), so the next send can
 // preselect it.
+//
+// For a Snapmaker U1 the list is the printers added by IP address (SnapmakerLan::by_ip_devices): Add asks the
+// address who it is and takes a U1 only, and the row ids are "sm:<serial>". The printers of the Snapmaker account
+// are not listed here; the Device tab's picker shows both.
 class PrintHostDevicesDialog : public DPIDialog
 {
 public:
@@ -30,7 +35,7 @@ public:
     // (only when nothing else is editing the current preset, i.e. not opened from the host editor).
     PrintHostDevicesDialog(wxWindow* parent, DynamicPrintConfig* config, const std::string& model_key, const wxString& model_label,
                            bool allow_preset_switch = false);
-    ~PrintHostDevicesDialog() override = default;
+    ~PrintHostDevicesDialog() override { *m_alive = false; }
 
     // The printer preset to select once this dialog has closed, "" for none.
     const std::string& preset_to_select() const { return m_preset_to_select; }
@@ -55,6 +60,14 @@ private:
     // Creality K-series: search the LAN and add the printer picked (CrealityDiscoveryDialog).
     void on_find();
     void update_buttons();
+    // The Snapmaker U1's versions of the above.
+    void reload_u1();
+    void on_add_u1();
+    void on_edit_u1();
+    void on_remove_u1();
+    void on_test_u1();
+    // Asks the listed printers how they are, off the GUI thread, and shows it in the Status column.
+    void read_u1_status();
     // The device the row is on, false when nothing is selected.
     bool selected(PrintHostDevices::Device& out) const;
 
@@ -63,6 +76,8 @@ private:
     std::vector<PrintHostDevices::Device>   m_devices;
     std::string                             m_last_used;
     bool                                    m_allow_preset_switch { false };
+    bool                                    m_u1 { false }; // the preset is a Snapmaker U1's
+    std::shared_ptr<bool>                   m_alive { std::make_shared<bool>(true) };
     std::string                             m_preset_to_select;
 
     wxDataViewListCtrl* m_list { nullptr };
