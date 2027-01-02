@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 22:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:13-0600\n"
 "PO-Revision-Date: 2025-03-21 21:00+0200\n"
 "Last-Translator: Gintaras Kučinskas <sharanchius@gmail.com>\n"
 "Language-Team: \n"
@@ -17714,12 +17714,6 @@ msgstr "Klaida įkeliant iš naujo"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "Spausdintuvo išankstinis nustatymas nerastas, pasirinkite iš naujo."
-
-msgid "There are warnings after slicing models:"
-msgstr "Po sluoksniavimo yra įspėjimų:"
-
-msgid "warnings"
-msgstr "įspėjimai"
 
 #, boost-format
 msgid ""
@@ -63508,6 +63502,12 @@ msgstr ""
 "Ar žinojote, kad spausdinant medžiagas, kurios linkusios deformuotis, "
 "pavyzdžiui, ABS, tinkamai padidinus kaitinimo pagrindo temperatūrą galima "
 "sumažinti deformavimosi tikimybę."
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Po sluoksniavimo yra įspėjimų:"
+
+#~ msgid "warnings"
+#~ msgstr "įspėjimai"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

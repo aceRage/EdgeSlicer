@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 22:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:13-0600\n"
 "PO-Revision-Date: 2024-11-03 20:59+0100\n"
 "Last-Translator: René Mošner <Renemosner@seznam.cz>\n"
 "Language-Team: \n"
@@ -17536,12 +17536,6 @@ msgstr "Chyba při opětovném načtení souboru"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "Předvolba tiskárny nebyla nalezena, vyberte ji prosím znovu."
-
-msgid "There are warnings after slicing models:"
-msgstr "Po slicování modelů jsou varování:"
-
-msgid "warnings"
-msgstr "varování"
 
 #, boost-format
 msgid ""
@@ -62515,6 +62509,12 @@ msgstr ""
 "Věděli jste, že při tisku materiálů náchylných ke kroucení, jako je ABS, "
 "může vhodné zvýšení teploty vyhřívané podložky snížit pravděpodobnost "
 "kroucení?"
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Po slicování modelů jsou varování:"
+
+#~ msgid "warnings"
+#~ msgstr "varování"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 22:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:13-0600\n"
 "Language: sv\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -17542,12 +17542,6 @@ msgstr "Fel vid omladdning"
 
 msgid "The printer preset was not found, please reselect."
 msgstr "Skrivarförinställningen hittades inte, välj igen."
-
-msgid "There are warnings after slicing models:"
-msgstr "Varningar efter beredning:"
-
-msgid "warnings"
-msgstr "varningar"
 
 #, boost-format
 msgid ""
@@ -62876,6 +62870,12 @@ msgstr ""
 "Visste du att när du skriver ut material som lätt blir skeva, till exempel "
 "ABS, kan en lämplig höjning av byggplattans temperatur minska risken för "
 "skevhet."
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Varningar efter beredning:"
+
+#~ msgid "warnings"
+#~ msgstr "varningar"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "

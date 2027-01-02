@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: EdgeSlicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 22:27-0600\n"
+"POT-Creation-Date: 2027-01-02 00:13-0600\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -17932,12 +17932,6 @@ msgid "The printer preset was not found, please reselect."
 msgstr ""
 "La configurazione predefinita della stampante non è stata trovata. Si prega "
 "di selezionare nuovamente."
-
-msgid "There are warnings after slicing models:"
-msgstr "Ci sono avvisi dopo aver elaborato i modelli:"
-
-msgid "warnings"
-msgstr "avvisi"
 
 #, boost-format
 msgid ""
@@ -64597,6 +64591,12 @@ msgstr ""
 "Sapevi che quando stampi materiali soggetti a deformazione come l'ABS, "
 "aumentare in modo appropriato la temperatura del piatto riscaldato può "
 "ridurre la probabilità di deformazione."
+
+#~ msgid "There are warnings after slicing models:"
+#~ msgstr "Ci sono avvisi dopo aver elaborato i modelli:"
+
+#~ msgid "warnings"
+#~ msgstr "avvisi"
 
 #~ msgid ""
 #~ "Purging after filament change will be done inside objects' infills. This "
