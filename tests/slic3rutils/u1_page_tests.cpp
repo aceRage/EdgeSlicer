@@ -52,7 +52,7 @@ json status_json(const std::string& state)
 struct FakeLink : Link
 {
     std::string              m_serial { "FAKE0001" }, answers_as { "FAKE0001" }, m_address { "http://192.0.2.7" };
-    json                     status { status_json("standby") };
+    json                     status = status_json("standby"); // in braces clang makes an array of it
     std::map<std::string, Answer> answers; // what a method answers instead
     std::vector<std::string> asked;        // the methods
     std::vector<json>        params;
