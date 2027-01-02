@@ -419,7 +419,7 @@ struct FakeAccount
     static Slic3r::GUI::SnapmakerCloudRoute::HttpAnswer good(const nlohmann::json& data)
     {
         Slic3r::GUI::SnapmakerCloudRoute::HttpAnswer a;
-        a.status = 200;
+        a.status = 201; // as the service answers a POST
         a.body   = nlohmann::json{ { "code", 200 }, { "msg", "ok" }, { "data", data } }.dump();
         return a;
     }
