@@ -385,7 +385,7 @@ TEST_CASE("cloud route: storing a file under the account", "[WorkList]")
     };
     auto answer = [](const json& data, int code = 200) {
         Route::HttpAnswer a;
-        a.status = 200;
+        a.status = 201; // what the service sends for a POST that went well
         a.body   = json{ { "code", code }, { "msg", "no" }, { "data", data } }.dump();
         return a;
     };
@@ -448,6 +448,41 @@ TEST_CASE("cloud route: storing a file under the account", "[WorkList]")
             CHECK(calls.back().url == "https://api.example/api/user/device/upload/cancel");
             CHECK(url.empty());
         }
+    }
+    SECTION("its own code decides, not which 2xx it comes with")
+    {
+        const std::string path = t.write("a.gcode", "abc");
+        replies["/one"].status = 200;
+        for (unsigned status : { 200u, 201u, 202u })
+            for (int code : { 0, 200 }) {
+                replies["/upload/create"]           = answer({ { "url", "https://s3.example/one" } }, code);
+                replies["/upload/create"].status    = status;
+                replies["/upload/completed"]        = answer({ { "url", "https://s3.example/get" } }, code);
+                replies["/upload/completed"].status = status;
+                url.clear();
+                INFO("HTTP " << status << ", code " << code);
+                CHECK(storage.put(path, "a.gcode", SN, {}, url, error));
+                CHECK(url == "https://s3.example/get");
+            }
+        // A 2xx with a no, a session that is over, and a 2xx that is no answer of the service: nothing is stored.
+        calls.clear();
+        replies["/upload/create"] = answer(json(), 4001);
+        CHECK_FALSE(storage.put(path, "a.gcode", SN, {}, url, error));
+        CHECK(error.find("refused the file (4001)") != std::string::npos);
+        replies["/upload/create"].body = R"({"code":"4002","msg":"no, tok"})"; // a text that is a number
+        CHECK_FALSE(storage.put(path, "a.gcode", SN, {}, url, error));
+        CHECK(error.find("(4002): no, ***") != std::string::npos);
+        replies["/upload/create"] = answer(json(), 100001);
+        CHECK_FALSE(storage.put(path, "a.gcode", SN, {}, url, error));
+        CHECK(error.find("sign in again") != std::string::npos);
+        replies["/upload/create"].body = "<html>";
+        CHECK_FALSE(storage.put(path, "a.gcode", SN, {}, url, error));
+        CHECK(error.find("could not read") != std::string::npos);
+        replies["/upload/create"].status = 502;
+        CHECK_FALSE(storage.put(path, "a.gcode", SN, {}, url, error));
+        CHECK(error.find("(502)") != std::string::npos);
+        for (const Call& c : calls)
+            CHECK(c.method == "POST");
     }
     SECTION("the account does not list the printer: nothing is uploaded")
     {

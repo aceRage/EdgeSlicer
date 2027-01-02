@@ -294,23 +294,34 @@ bool AccountStorage::ask(const std::string& path, const json& body, json& data, 
                                   { "Content-Type", "application/json" },
                                   { "Authorization", m_token.compare(0, 7, "Bearer ") == 0 ? m_token : "Bearer " + m_token } },
                                 body.dump());
-    if (a.status == 401 || a.status == 403) {
+    if (a.status == 0) {
+        error = "Snapmaker's upload service did not answer";
+        return false;
+    }
+    // 0 and 200 are its yes. The HTTP status is no more than a hint: what it makes, it answers with 201.
+    const json r     = json::parse(a.body, nullptr, false);
+    long long  code  = a.status;
+    bool       coded = false;
+    if (r.is_object() && r.contains("code")) {
+        const std::string said = r["code"].is_number_integer() ? r["code"].dump() : text_of(r, "code");
+        coded = !said.empty() && said.size() <= 18 && said.find_first_not_of("0123456789", said[0] == '-' && said.size() > 1 ? 1 : 0) == std::string::npos;
+        if (coded) code = std::stoll(said);
+    }
+    const bool good = coded ? code == 0 || code == 200 : a.status >= 200 && a.status < 300;
+    if (!good || !r.is_object())
+        BOOST_LOG_TRIVIAL(warning) << "[SnapmakerCloudRoute] " << path << " failed: HTTP " << a.status << ", code " << (coded ? std::to_string(code) : "none");
+    if (a.status == 401 || a.status == 403 || (coded && (code == 401 || (code >= 100000 && code <= 199999)))) {
         error = "the Snapmaker account did not accept the upload; sign in again on the Device tab";
         return false;
     }
-    if (a.status != 200) {
-        error = "Snapmaker's upload service did not answer" + (a.status ? " (HTTP " + std::to_string(a.status) + ")" : std::string());
+    if (!good) {
+        std::string msg = text_of(r, "msg");
+        if (!m_token.empty()) boost::replace_all(msg, m_token, "***");
+        error = "Snapmaker's upload service refused the file (" + std::to_string(code) + ")" + (msg.empty() ? std::string() : ": " + msg);
         return false;
     }
-    const json r = json::parse(a.body, nullptr, false);
     if (!r.is_object()) {
         error = "Snapmaker's upload service gave an answer EdgeSlicer could not read";
-        return false;
-    }
-    const long long code = r.contains("code") && r["code"].is_number_integer() ? r["code"].get<long long>() : -1;
-    if (code != 0 && code != 200) {
-        const std::string msg = text_of(r, "msg");
-        error = "Snapmaker's upload service refused the file" + (msg.empty() ? std::string() : ": " + msg);
         return false;
     }
     data = r.contains("data") ? r["data"] : json();
