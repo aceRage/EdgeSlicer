@@ -88,14 +88,7 @@ struct FileMeta
     // filament was put on (1-based, 0 = its own) and the extruder map, as the file writes them.
     std::vector<std::string> filament_flows;
     std::vector<int>         nozzle_assignment, filament_map;
-    // .gcode only: how many tools `physical_extruder_map` names; 0 = the file does not say.
-    size_t                   mapped_tools { 0 };
 };
-
-// Whether a G-code tool `tool` (0-based) past the printer's own toolheads may be put on one of them by the printer's
-// map commands. Not for a multiACE plate (has_virtual_tools): multiACE decides what feeds those tools. Also false when
-// the file does not say what it was sliced for.
-bool        tool_can_be_mapped(const FileMeta& meta, int tool, int toolheads);
 
 // The nozzle diameter the G-code's tool `tool` (0-based) was sliced for, by the slicer's own rule
 // (physical_extruder_for_filament). 0 when the file does not say.

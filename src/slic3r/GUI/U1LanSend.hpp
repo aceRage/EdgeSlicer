@@ -43,7 +43,6 @@ struct Look
     std::vector<SnapmakerLan::Toolhead>     heads;
     std::vector<SnapmakerLan::FileFilament> filaments; // the plate's, with the nozzles the file was sliced for
     std::vector<int>                        mapping;   // SnapmakerLan::auto_match of the two
-    std::string                             not_by_account; // why this plate cannot go through the account, "" = it can
 };
 Look look_at(const SnapmakerLan::Device& printer, std::vector<SnapmakerLan::FileFilament> filaments, const std::string& gcode_path);
 

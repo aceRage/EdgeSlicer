@@ -1978,12 +1978,6 @@ static std::pair<int, std::string> prepare_archived(const Request& req, const Gc
                     return { 409, "the job does not say which filament prints on the file's tool " + std::to_string(t + 1) +
                                       "; add the plate or file to the Work List again" };
         }
-        // multiACE plates (T4 and up) are the LAN's: nothing over the cloud says what feeds those tools.
-        if (p->cloud)
-            for (const SnapmakerLan::FileFilament& f : p->file_filaments)
-                if (f.used && !WorkListPage::tool_can_be_mapped(meta, f.gcode_tool(), SnapmakerLan::TOOLHEAD_COUNT))
-                    return { 409, "this file prints with tool T" + std::to_string(f.gcode_tool()) +
-                                      ", which multiACE feeds; through the Snapmaker cloud the Work List sends only files for the U1's own toolheads" };
         SnapmakerLan::apply_sliced_nozzles(p->file_filaments, p->toolheads, meta);
         // A reprint unloads if the print it replays did. A record written before this existed has
         // no such key and reprints the way it always has.

@@ -503,10 +503,8 @@ void U1LanSendDialog::read_printer(U1Printers::AccountUse use)
         auto look = std::make_shared<U1LanSend::Look>();
         bool through_account = false;
         try {
-            if (lan) {
+            if (lan)
                 *look = U1LanSend::look_at(row.lan, filaments, gcode_path);
-                look->not_by_account = U1AccountSend::plate_refusal(filaments, WorkListPage::read_file_meta(gcode_path));
-            }
             through_account = U1Printers::route_for(row, look->there, use).via == U1Printers::Route::Via::Account;
             if (through_account && account)
                 *look = U1AccountSend::look_at(*account, row.account_serial, row.name, filaments, gcode_path);
@@ -578,17 +576,14 @@ void U1LanSendDialog::show_look(U1LanSend::Look look, bool through_account)
         m_device_status.note = into_u8(format_wxstr(_L("\"%1%\" did not report its toolheads."), from_u8(row.name)));
     m_ready = m_device_status.online && !m_heads.empty() && !look.status.printing();
     // Silent at its address, and the account has it: a way for a person to choose, not one this dialog takes.
-    const std::string misfit   = look.not_by_account;
-    const bool        silent   = !through_account && !look.there;
-    const bool        instead  = silent && (row.ways & U1Printers::WAY_ACCOUNT);
-    m_retry->Show(!m_ready && (!through_account || misfit.empty()));
-    m_instead->Show(instead && misfit.empty());
-    if (instead && !misfit.empty())
-        m_device_status.note += " " + misfit;
+    const bool silent  = !through_account && !look.there;
+    const bool instead = silent && (row.ways & U1Printers::WAY_ACCOUNT);
+    m_retry->Show(!m_ready);
+    m_instead->Show(instead);
     show_way(through_account);
     if (!through_account)
         U1Printers::set_lan_presence(row, look.there);
-    else if (misfit.empty())
+    else
         row.presence = m_answered ? U1Printers::Presence::Online : U1Printers::Presence::Offline;
     update_labels();
     apply_device_status();
